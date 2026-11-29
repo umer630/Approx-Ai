@@ -1541,9 +1541,12 @@ public class MainActivity extends Activity {
             // API 1.7: the server reports `selectable` (available && status "online"); older servers: lifecycle ACTIVE.
             boolean notActive = m.has("selectable") ? !m.optBoolean("selectable") : (lc != null && !"ACTIVE".equals(lc.optString("state")));
             String why = m.has("status") ? m.optString("status") : (lc != null ? lc.optString("label", lc.optString("state")) : "unavailable");
+            // API 1.13: the server sends availability (status_label) and training (training_label) separately — any model
+            // in the registry, including ones added later, is shown without app changes.
+            if (m.has("status_label")) why = m.optString("status_label") + (m.has("training_label") ? " · Training: " + m.optString("training_label") : "");
             if (!m.optBoolean("available")) { labels.add(m.optString("name") + " — locked (" + m.optString("tier") + ")"); ids.add(null); }
             else if (notActive) { labels.add(m.optString("name") + " — " + why); ids.add("#status:" + m.optString("name") + " is not available yet (" + why + ")."); }
-            else { ids.add(m.optString("id")); labels.add(m.optString("name") + ("unavailable".equals(m.optString("backend")) ? " (backend offline)" : "")); }
+            else { ids.add(m.optString("id")); labels.add(m.optString("name") + (m.has("status_label") ? " — " + why : "unavailable".equals(m.optString("backend")) ? " (backend offline)" : "")); }
         }
         for (String md : MODES) { ids.add("#mode:" + md); labels.add((md.equals(mode) ? "●  " : "○  ") + "Efficiency: " + cap(md)); }
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)

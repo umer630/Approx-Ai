@@ -68,7 +68,35 @@ export const catalog = load();
 export const MODES = Object.freeze(Object.keys(catalog.efficiency_modes));
 export const DEFAULT_MODE = catalog.default_mode;
 
-export function catalogModel(id) { return catalog.models.find((m) => m.id === id) || null; }
+// ---------------------------------------------------------------- dynamic registry
+// The canonical registry = catalog file (models.json) + rows in the `models` table. Administrators can add models
+// (source 'admin') and override registry fields of catalog models (meta JSON). Clients never hardcode models: they
+// render whatever /api/models returns. Provider/endpoint details are never part of a public response.
+export const REGISTRY_FIELDS = ['description', 'training_status', 'runtime_type', 'selector_visibility', 'router_enabled', 'fallback_priority',
+  'role', 'capabilities', 'access', 'kind', 'languages'];
+export const TRAINING_STATUSES = ['training', 'trained', 'not_trained', 'training_failed'];
+export const RUNTIME_TYPES = ['inference-server', 'openai-compatible', 'ollama-device', 'external'];
+const overrides = new Map();   // id → registry field overrides for catalog models
+const extra = new Map();       // id → admin-added model (full registry entry)
+/** Called with rows of the `models` table whenever they are read (keeps the in-memory registry current). */
+export function setRegistryRows(rows) {
+  for (const r of rows) {
+    let meta = {};
+    try { meta = r.meta ? JSON.parse(r.meta) : {}; } catch { meta = {}; }
+    const clean = Object.fromEntries(Object.entries(meta).filter(([k]) => REGISTRY_FIELDS.includes(k)));
+    if (r.source === 'admin') extra.set(r.id, { id: r.id, name: r.name, family: r.family, tier: r.tier, description: r.description, kind: 'language_model', capabilities: [], ...clean, admin_added: true });
+    else if (Object.keys(clean).length) overrides.set(r.id, clean); else overrides.delete(r.id);
+  }
+  const ids = new Set(rows.map((r) => r.id));
+  for (const id of [...extra.keys()]) if (!ids.has(id)) extra.delete(id);
+}
+export function catalogModel(id) {
+  const base = catalog.models.find((m) => m.id === id);
+  if (base) return overrides.has(id) ? { ...base, ...overrides.get(id) } : base;
+  return extra.get(id) || null;
+}
+/** Every registry entry (catalog + admin-added), with overrides applied. */
+export function registryModels() { return [...catalog.models.map((m) => catalogModel(m.id)), ...extra.values()]; }
 export function catalogPipeline(id) { return catalog.pipelines.find((p) => p.id === id) || null; }
 
 /** Inference parameters for a model in a given efficiency mode (catalog defaults + per-model overrides). */

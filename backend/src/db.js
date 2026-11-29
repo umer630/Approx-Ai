@@ -717,6 +717,13 @@ async function migrate(c) {
     }
     await apply('2026-11-lala-transform', stmts);
   }
+  if (!applied.has('2026-11-model-registry')) {
+    // Dynamic model registry: admin-added models (source 'admin') and registry-field overrides (meta JSON).
+    const stmts = [];
+    if (!(await hasColumn(c, 'models', 'meta'))) stmts.push({ sql: "ALTER TABLE models ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'" });
+    if (!(await hasColumn(c, 'models', 'source'))) stmts.push({ sql: "ALTER TABLE models ADD COLUMN source TEXT NOT NULL DEFAULT 'catalog'" });
+    await apply('2026-11-model-registry', stmts);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

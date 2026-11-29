@@ -380,6 +380,17 @@ public class AppScreensTest {
         MainActivity a = signedIn(); set(a, "api", api);
         View root = a.findViewById(android.R.id.content);
         Hub hub = (Hub) get(a, "hub");
+        // 0. Model picker = the server's registry: a model that only exists in the registry ("Nova 2.0", added by the
+        //    test backend) appears with the server's labels; Lala 3.5 shows its real runtime state, never "Not trained".
+        set(a, "models", api.get("/api/models").getJSONArray("models"));
+        java.lang.reflect.Method pick = MainActivity.class.getDeclaredMethod("pickModel"); pick.setAccessible(true); pick.invoke(a); idle();
+        android.app.AlertDialog pd = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        java.util.List<String> items = new java.util.ArrayList<>();
+        for (int i = 0; i < pd.getListView().getAdapter().getCount(); i++) items.add(String.valueOf(pd.getListView().getAdapter().getItem(i)));
+        assertTrue("registry model listed: " + items, items.contains("Nova 2.0 — Training · Training: Training"));
+        assertTrue("Lala real state: " + items, items.contains("Lala 3.5 — Offline · Training: Trained"));
+        for (String it : items) assertFalse("no Gaga / provider in the picker: " + it, it.contains("Gaga") || it.toLowerCase().contains("gemini"));
+        pd.dismiss(); idle();
         // 1–2. Code → Add device: a real pairing code from the server.
         hub.code();
         tap(waitFor(root, "＋  Add device"));

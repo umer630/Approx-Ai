@@ -362,6 +362,7 @@ async function modelsPage(main) {
   const lifeBox = h('div', {}, h('div', { class: 'skeleton' }));
   const healthBox = h('div', {});
   const routerBox = h('div', {}, h('div', { class: 'skeleton' }));
+  const registryBox = h('div', {}, h('div', { class: 'skeleton' }));
   const statusCls = (st) => (st === 'online' ? 'approved' : st === 'failed' ? 'restricted' : st === 'offline' ? 'disabled' : 'pending');
   const rows = o.models.map((m) => h('tr', { class: 'static' },
     h('td', { class: 'who', 'data-label': 'Model' }, h('b', {}, m.name), h('span', {}, `${m.id} · ${m.role || ''}`)),
@@ -402,11 +403,67 @@ async function modelsPage(main) {
             try { await api(`/api/admin/clients/${g.user_id}/models/fab-500x`, { method: 'PUT', body: { access: 'default' } }); toast('Revoked'); modelsPage(main); } catch (e) { toast(e.message); }
           } }, 'Revoke')) : null)))) : empty('Nobody has FAB 500X access.'),
       h('p', { class: 'small muted' }, 'Grant access from a client’s page → Model permissions → FAB 500X → Enabled (superadmin).')),
+    card(['Model registry', h('span', { class: 'muted' }, 'one source for Web, Android and the router — no app update needed')], registryBox),
     card(['Model router', h('span', { class: 'muted' }, 'Lala 3.5 → Nick 4.8')], routerBox),
     card(['Deployment lifecycle', h('span', { class: 'muted' }, isSuper ? '' : 'read-only (superadmin can deploy)')], lifeBox),
     card(['GPU training'], await computeBox(isSuper)));
   renderLifecycle(lifeBox, isSuper);
   renderRouter(routerBox, isSuper);
+  renderRegistry(registryBox, isSuper);
+}
+
+// Registry management: add / edit / enable / hide / test / remove. Web and Android render whatever /api/models returns.
+async function renderRegistry(box, isSuper) {
+  let r;
+  try { r = await api('/api/admin/model-registry'); } catch (e) { box.replaceChildren(h('div', { class: 'alert error small' }, e.message)); return; }
+  const out = h('div', {});
+  const form = (m) => {
+    const f = (label, el) => h('label', { class: 'reg-field' }, h('span', {}, label), el);
+    const id = h('input', { class: 'input', value: m?.id || '', disabled: !!m, placeholder: 'nova-2.0', 'aria-label': 'Model id' });
+    const name = h('input', { class: 'input', value: m?.display_name || '', disabled: m && m.source !== 'admin', 'aria-label': 'Display name' });
+    const desc = h('input', { class: 'input', value: m?.description || '', 'aria-label': 'Description' });
+    const sel = (opts, cur, label) => h('select', { class: 'input', 'aria-label': label }, opts.map((o) => h('option', { value: o, selected: o === cur }, o)));
+    const train = sel(r.training_statuses, m?.training_status || 'not_trained', 'Training status');
+    const runtime = sel(r.runtime_types, m?.runtime_type || 'openai-compatible', 'Runtime');
+    const tier = sel(['default', 'advanced', 'premium', 'restricted'], m?.tier || 'default', 'Tier');
+    const access = sel(['standard', 'advanced', 'restricted'], m?.access || 'standard', 'Access level');
+    const prio = h('input', { class: 'input', type: 'number', min: '1', max: '999', value: m?.fallback_priority ?? '', placeholder: 'none', 'aria-label': 'Fallback priority' });
+    const vis = h('input', { type: 'checkbox', checked: m ? m.selector_visibility : true, 'aria-label': 'Show in model selector' });
+    const router = h('input', { type: 'checkbox', checked: m ? m.router_enabled : true, 'aria-label': 'Router enabled' });
+    const caps = h('input', { class: 'input', value: (m?.capabilities || []).join(', '), placeholder: 'general, coding', 'aria-label': 'Capabilities' });
+    const msg = h('div', {});
+    return h('div', { class: 'reg-form' }, h('b', {}, m ? `Edit ${m.display_name}` : 'Add model'),
+      h('div', { class: 'reg-grid' }, f('Id', id), f('Display name', name), f('Description', desc), f('Training', train), f('Runtime', runtime), f('Tier', tier), f('Access', access),
+        f('Fallback priority', prio), f('Capabilities', caps), h('label', { class: 'row' }, vis, 'In model selector'), h('label', { class: 'row' }, router, 'Router enabled')),
+      m?.inference_env || !m ? h('p', { class: 'small muted' }, `Inference endpoint and key are server environment variables (${m?.inference_env || 'APPROX_MODEL_<ID>_URL, _KEY, _NAME'}) — never stored here.`) : null,
+      msg, h('div', { class: 'row-wrap' }, h('button', { class: 'btn primary', onclick: async () => {
+        const body = { display_name: name.value.trim(), description: desc.value.trim(), training_status: train.value, runtime_type: runtime.value, tier: tier.value, access: access.value,
+          fallback_priority: prio.value === '' ? null : Number(prio.value), selector_visibility: vis.checked, router_enabled: router.checked, capabilities: caps.value };
+        try {
+          if (m) await api(`/api/admin/model-registry/${m.id}`, { method: 'PATCH', body }); else await api('/api/admin/model-registry', { method: 'POST', body: { id: id.value.trim(), ...body } });
+          toast(m ? 'Saved' : 'Model added'); renderRegistry(box, isSuper);
+        } catch (e) { msg.replaceChildren(h('div', { class: 'alert error small' }, e.message)); }
+      } }, m ? 'Save' : 'Add model'), h('button', { class: 'btn', onclick: () => out.replaceChildren() }, 'Cancel')));
+  };
+  const rows = r.models.map((m) => h('tr', { class: 'static' },
+    h('td', { class: 'who', 'data-label': 'Model' }, h('b', {}, m.display_name), h('span', {}, `${m.id}${m.source === 'admin' ? ' · added by admin' : ''}`)),
+    h('td', { 'data-label': 'Training' }, m.training_status || 'from lifecycle'),
+    h('td', { 'data-label': 'Runtime' }, `${m.runtime_type || 'inference-server'} · ${m.status}`),
+    h('td', { 'data-label': 'Selector' }, m.selector_visibility ? 'shown' : 'hidden'),
+    h('td', { 'data-label': 'Router' }, `${m.router_enabled ? 'on' : 'off'}${m.fallback_priority ? ` · fallback ${m.fallback_priority}` : ''}`),
+    h('td', { 'data-label': 'Enabled' }, m.available ? 'yes' : 'no'),
+    h('td', { 'data-label': 'Actions' }, isSuper ? h('div', { class: 'row-wrap' },
+      h('button', { class: 'btn small', onclick: () => out.replaceChildren(form(m)) }, 'Edit'),
+      h('button', { class: 'btn small', onclick: async () => { try { await api(`/api/admin/model-registry/${m.id}`, { method: 'PATCH', body: { available: !m.available } }); renderRegistry(box, isSuper); } catch (e) { toast(e.message); } } }, m.available ? 'Disable' : 'Enable'),
+      h('button', { class: 'btn small', onclick: async () => { const x = await api(`/api/admin/model-registry/${m.id}/test`, { method: 'POST', body: {} }).catch((e) => ({ ok: false, error: { message: e.message } })); toast(x.ok ? `OK in ${x.ms} ms: ${x.text.slice(0, 80)}` : `Failed: ${x.error.message}`); } }, 'Test'),
+      m.source === 'admin' ? h('button', { class: 'btn small danger', onclick: async () => {
+        if (!(await confirmDialog(`Remove ${m.display_name}?`, 'It disappears from Web and Android. Chats that used it keep their history.', 'Remove', true))) return;
+        try { await api(`/api/admin/model-registry/${m.id}`, { method: 'DELETE' }); toast('Removed'); renderRegistry(box, isSuper); } catch (e) { toast(e.message); }
+      } }, 'Remove') : null) : '—')));
+  box.replaceChildren(h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table' },
+    h('thead', {}, h('tr', {}, ['Model', 'Training', 'Runtime', 'Selector', 'Router', 'Enabled', ''].map((x) => h('th', {}, x)))), h('tbody', {}, rows))),
+    h('p', { class: 'small muted' }, `Fallback chain: ${r.fallback_chain.join(' → ') || '—'}`),
+    isSuper ? h('button', { class: 'btn', onclick: () => out.replaceChildren(form(null)) }, 'Add model') : h('p', { class: 'small muted' }, 'Superadmins can add and edit models.'), out);
 }
 
 // Lala 3.5 (temporary default, Ollama on the owner's computer via the device agent) and the Nick 4.8 transformation.

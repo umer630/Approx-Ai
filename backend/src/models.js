@@ -1,22 +1,37 @@
 // Model registry, access control, and the Master Router / Orchestrator (spec §7–15).
 import { one, all, run, now } from './db.js';
 import { forbidden, bad, HttpError } from './http.js';
-import { MODES, DEFAULT_MODE, modeParams, catalogModel, catalog } from './catalog.js';
+import { MODES, DEFAULT_MODE, modeParams, catalogModel, catalog, setRegistryRows, registryModels } from './catalog.js';
 import { publicModelState } from './registry.js';
-import { servingVersion, upstreamHealth, backendStatus, upstreamFor } from './providers/index.js';
+import { servingVersion, upstreamHealth, backendStatus, upstreamFor, isOllamaModel } from './providers/index.js';
+import { lastLalaHealth, lalaHealthCached } from './providers/ollama.js';
 import { config } from './config.js';
 import { lifecycleOf, lifecycleView, gateServed } from './lifecycle.js';
 import { effectiveDefault, lalaVisible, nickLive, LALA, NICK } from './transform.js';
 
 export const GAGA = 'gaga-1.5';
-/** Healthy Lala 3.5, else (only while Lala is unavailable) a reachable Gaga 1.5 — or null. Lala healthy ⇒ Gaga is
- *  disqualified automatically; nothing is stored, so Gaga can never stay active once Lala is back. */
+/** Registry models that serve as fallbacks, by fallback_priority (Lala 3.5 = 10, Gaga 1.5 = 20, admin-added …). */
+export function fallbackChain() {
+  return registryModels().filter((c) => c && c.router_enabled !== false && Number.isFinite(Number(c.fallback_priority)))
+    .sort((a, b) => Number(a.fallback_priority) - Number(b.fallback_priority)).map((c) => c.id);
+}
+/** Can this model answer right now (real health, never a stored flag)? */
+async function canAnswer(m) {
+  if (!m || m.available === 0) return false;
+  if (isOllamaModel(m)) return !!(await servingVersion(m));
+  if (!upstreamFor(m)) return backendStatus(m) === 'dev-simulator' && !catalogModel(m.id)?.runtime_type;
+  const up = upstreamFor(m);
+  if (up.managed && config.registry.source === 'inference') return !!(await servingVersion(m).catch(() => null));
+  return !!(await upstreamHealth(m)).reachable;
+}
+/** First healthy model of the fallback chain (Lala 3.5, else Gaga 1.5, …) — or null. A higher-priority healthy
+ *  fallback automatically disqualifies the ones after it; nothing is stored, so nothing "sticks". */
 export async function fallbackModel() {
-  const lala = await getModel(LALA);
-  if (lala && lala.available !== 0 && await servingVersion(lala)) return lala;
-  const gaga = await getModel(GAGA);
-  if (!gaga || gaga.available === 0 || !upstreamFor(gaga)) return null;
-  return (await upstreamHealth(gaga)).reachable ? gaga : null;
+  for (const id of fallbackChain()) {
+    const m = await getModel(id);
+    if (await canAnswer(m)) return m;
+  }
+  return null;
 }
 /** The temporary default (Nick 4.8 not live, or degraded): Lala 3.5 → Gaga 1.5. */
 async function lalaStandIn() {
@@ -29,8 +44,14 @@ const servable = (m, version) => !!version || ['dev-simulator', 'configured'].in
 // catalog and change real inference parameters (token budget, temperature, context size, guidance).
 export { MODES, DEFAULT_MODE, modeParams };
 
-export async function listModels() { return await all('SELECT * FROM models WHERE enabled = 1 ORDER BY rowid'); }
-export async function getModel(id) { return await one('SELECT * FROM models WHERE id = ? AND enabled = 1', id); }
+// Every read refreshes the in-memory registry (admin-added models + overrides), so a registry change made by an
+// administrator is visible on the next request on every instance — no app update, no redeploy.
+export async function listModels() { const rows = await all('SELECT * FROM models WHERE enabled = 1 ORDER BY rowid'); setRegistryRows(await all('SELECT id, name, family, tier, description, meta, source FROM models')); return rows; }
+export async function getModel(id) {
+  const m = await one('SELECT * FROM models WHERE id = ? AND enabled = 1', id);
+  if (m && (m.source === 'admin' || (m.meta && m.meta !== '{}'))) setRegistryRows([m]);
+  return m;
+}
 
 /** Private (admin-granted) models: catalog access 'admin-granted' or an administrator set visibility to private. */
 export const isPrivateModel = (model) => model?.visibility === 'private' || catalogModel(model?.id)?.access === 'admin-granted';
@@ -65,10 +86,16 @@ export const MODEL_STATUSES = ['configured', 'training', 'trained', 'packaged', 
  */
 export async function modelStatus(m) {
   if (m.available === 0) return { status: 'offline', reason: 'disabled by an administrator' };
+  if (isOllamaModel(m)) {
+    const h = await lalaHealthCached();
+    return h.state === 'LALA_READY' ? { status: 'online', reason: h.detail } : { status: 'offline', reason: h.availability || h.detail };
+  }
   const up = upstreamFor(m);
   if (up && (up.managed ? config.registry.source === 'inference' : true)) await upstreamHealth(m);
   if (up && up.managed && config.registry.source === 'inference') await servingVersion(m).catch(() => null);
   const bs = backendStatus(m);
+  // Admin-added registry models need a real endpoint: the development simulator never stands in for them.
+  if (bs === 'dev-simulator' && catalogModel(m.id)?.admin_added) return { status: 'configured', reason: 'no inference endpoint configured' };
   if (bs === 'dev-simulator') return { status: 'online', reason: 'development simulator (not a trained model)', simulator: true };
   if (bs === 'active') return { status: 'online', reason: 'serving a verified release' };
   if (bs === 'configured') {
@@ -81,14 +108,45 @@ export async function modelStatus(m) {
   return { status: st, reason: lc?.state === 'FAILED' ? (lc.detail || 'failed') : reason };
 }
 
+const TRAINING_LABEL = { training: 'Training', trained: 'Trained', not_trained: 'Not trained', training_failed: 'Training failed' };
+const RUNTIME_LABEL = { active: 'Active', ready: 'Ready', offline: 'Offline', unavailable: 'Unavailable', not_configured: 'Not configured' };
+const ROUTER_LABEL = { primary: 'Primary', fallback: 'Fallback', inactive: 'Inactive', disabled: 'Disabled' };
+function trainingStatus(c, lc) {
+  if (TRAINING_STATUSES_SET.has(c.training_status)) return c.training_status;
+  const s = lc?.state;
+  if (s === 'TRAINING') return 'training';
+  if (['TRAINING_COMPLETE', 'EVALUATING', 'VERIFIED', 'DEPLOYING', 'ACTIVE'].includes(s)) return 'trained';
+  if (s === 'FAILED' && (lc.failed_stage || '').toLowerCase().includes('train')) return 'training_failed';
+  return c.pinned_adapter_sha256 && s === 'REGISTERED' ? 'trained' : 'not_trained';
+}
+const TRAINING_STATUSES_SET = new Set(['training', 'trained', 'not_trained', 'training_failed']);
+/** Runtime availability from live evidence (health / serving), independent of training. */
+function runtimeStatus(m, st) {
+  if (m.available === 0) return 'unavailable';
+  if (st.status === 'online') return 'ready';
+  if (!isOllamaModel(m) && !upstreamFor(m) && !st.simulator) return 'not_configured';
+  return st.status === 'offline' ? 'offline' : 'unavailable';
+}
+/** The model ordinary traffic goes to right now (primary), from the router's own decision rules. */
+async function currentPrimary() {
+  const def = await effectiveDefault();
+  if (def !== LALA) return def;
+  return (await fallbackModel())?.id || null;
+}
+
 export async function modelsForUser(user) {
+  const primary = await currentPrimary();
+  const chain = fallbackChain();
+  let firstHealthyFallback = null;
+  for (const id of chain) { if (await canAnswer(await getModel(id))) { firstHealthyFallback = id; break; } }
   const out = await Promise.all((await listModels()).map(async (m) => {
     const c = catalogModel(m.id) || {};
     const available = await canUseModel(user, m);
     if (isPrivateModel(m) && !available) return null;   // private models are invisible without a grant
     if (m.id === LALA && !(await lalaVisible()) && user.role !== 'superadmin') return null;   // kept only as internal fallback
-    if (m.id === GAGA && user.role !== 'superadmin') return null;   // internal emergency fallback: never in a user's list
+    if (c.selector_visibility === false && user.role !== 'superadmin') return null;   // internal model (e.g. Gaga 1.5): never in a user's list
     const st = await modelStatus(m);
+    const lcRow = await lifecycleOf(m.id);
     return {
       id: m.id, name: m.name, family: m.family, tier: m.tier, description: m.description,
       role: c.role || null, access: c.access || null, private: isPrivateModel(m), workspace: c.workspace || null,
@@ -96,8 +154,20 @@ export async function modelsForUser(user) {
       languages: c.languages || [], pipelines: c.pipelines || [],
       available, status: st.status, status_reason: st.reason, simulator: !!st.simulator,
       selectable: available && st.status === 'online',
+      ...(() => {
+        const runtime0 = runtimeStatus(m, st);
+        const router = m.available === 0 || c.router_enabled === false ? 'disabled' : m.id === primary ? 'primary'
+          : chain.includes(m.id) ? (m.id === firstHealthyFallback || (firstHealthyFallback && chain.indexOf(m.id) < chain.indexOf(firstHealthyFallback)) ? 'fallback' : 'inactive') : 'inactive';
+        const runtime = runtime0 === 'ready' && router === 'primary' ? 'active' : runtime0;
+        const training = trainingStatus(c, lcRow);
+        const label = ['ready', 'active'].includes(runtime) ? RUNTIME_LABEL[runtime] : training === 'training' ? 'Training' : RUNTIME_LABEL[runtime];
+        return { display_name: m.name, training_status: training, training_label: TRAINING_LABEL[training], runtime_status: runtime, runtime_label: RUNTIME_LABEL[runtime],
+          router_status: router, router_label: ROUTER_LABEL[router], status_label: label };
+      })(),
       // Normal model picker: Nick 4.8 only once it is live (verified + not in fallback); until then Lala 3.5 answers for it.
-      in_selector: m.id === NICK ? await nickLive() : true,
+      // Hidden registry models (internal fallbacks, Lala while Nick 4.8 is live) never appear in the picker — for
+      // superadmins either; they manage them in the admin panel.
+      in_selector: m.id === NICK ? await nickLive() : m.id === LALA ? await lalaVisible() : c.selector_visibility !== false,
       history_training: !!m.history_training_allowed,
       ...(await modelState(m)),
     };
@@ -156,7 +226,7 @@ const SIGNALS = {
   analytics: /\b(analytics|google analytics|ga4|conversion rate|funnel|bounce rate|kpi|dashboard metrics|seo audit|traffic analysis)\b/i,
   urdu: /[؀-ۿ]|\b(kya|hai|kaise|mujhe|aap|nahi|kyun|batao)\b/i,
 };
-const byRole = (role) => catalog.models.filter((m) => m.role === role).map((m) => m.id);
+const byRole = (role) => registryModels().filter((m) => m && m.role === role && m.router_enabled !== false).map((m) => m.id);
 const DEEP = /\b(step[- ]by[- ]step|in depth|deep(ly)?|thorough|architecture|design a|trade-?offs?|multi-step|optimi[sz]e|analy[sz]e|strategy|plan)\b/i;
 
 export function classify(text) {
@@ -194,7 +264,7 @@ export async function route(user, { requestedModel = 'auto', requestedMode, requ
     }
     const version = await servingVersion(m, requestedVersion);
     // A chosen model that cannot answer right now (not served / unreachable): the next healthy fallback answers.
-    if (!requestedVersion && !servable(m, version) && ![LALA, GAGA].includes(m.id)) {
+    if (!requestedVersion && !servable(m, version) && !fallbackChain().includes(m.id)) {
       const fb = await fallbackModel();
       if (fb && await canUseModel(user, fb)) return { model: fb, mode, version: await servingVersion(fb), task, safety, reason: `${m.name} is unavailable right now — answered by ${fb.name}` };
     }

@@ -1,3 +1,4 @@
+import { catalogModel } from './catalog.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +23,7 @@ import { registerFab500xRoutes } from './routes/fab500x.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerWorkSessionRoutes } from './routes/worksessions.js';
 import { registerHubRoutes } from './routes/hub.js';
-import { registerModelRouterRoutes } from './routes/modelrouter.js';
+import { registerModelRouterRoutes, registerRegistryRoutes } from './routes/modelrouter.js';
 import { registerReleaseRoutes } from './routes/releases.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
@@ -34,7 +35,7 @@ export function buildRouter() {
   r.get('/healthz', async (req, res) => sendJson(res, 200, { ok: true }));
   r.get('/api/version', async (req, res) => sendJson(res, 200, {
     product: 'Approx AI', company: 'Approx Technology', versions: VERSIONS, build_id: config.buildId,
-    models: Object.fromEntries(await Promise.all((await listModels()).filter((m) => m.id !== 'gaga-1.5').map(async (m) => {
+    models: Object.fromEntries(await Promise.all((await listModels()).filter((m) => catalogModel(m.id)?.selector_visibility !== false).map(async (m) => {
       const lc = await lifecycleOf(m.id);
       return [m.id, { backend: backendStatus(m), active_version: config.registry.source === 'inference' ? null : (getActive(m.id)?.version ?? null), lifecycle_state: lc?.state ?? null }];
     }))),
@@ -47,6 +48,7 @@ export function buildRouter() {
   registerWorkSessionRoutes(r);
   registerHubRoutes(r);
   registerModelRouterRoutes(r);
+  registerRegistryRoutes(r);
   registerReleaseRoutes(r);
   registerFileRoutes(r);
   registerAccountRoutes(r);

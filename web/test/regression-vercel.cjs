@@ -244,6 +244,25 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('.sheet .option', { hasText: /^\s*Nick 4\.8/ }).click(); await p.waitForTimeout(300);
     const chip = await p.locator('#model-chip').innerText();
     ok('selected model + mode stay visible in the composer chip', chip.includes('Nick 4.8') && chip.includes('High'), chip);
+    // Dynamic registry: a model added by an administrator appears in the picker with no UI code change; removing it
+    // removes it. Lala 3.5 shows its runtime state (no paired device here → Offline), never "Not trained".
+    const adminCall = (method, url, body) => p.evaluate(async ([m, u, b]) => {
+      const me = await (await fetch('/api/admin/auth/me')).json();
+      const r = await fetch(u, { method: m, headers: { 'content-type': 'application/json', 'x-admin-csrf': me.csrf_token }, body: b ? JSON.stringify(b) : undefined });
+      return r.status;
+    }, [method, url, body]);
+    ok('registry: admin adds "Nova 2.0"', await adminCall('POST', '/api/admin/model-registry', { id: 'nova-2.0', display_name: 'Nova 2.0', description: 'Registry test model', training_status: 'training' }) === 201);
+    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(500);
+    const pick1 = await p.locator('.sheet').innerText();
+    ok('registry: new model appears in the web picker with server labels', /Nova 2\.0/.test(pick1) && /Registry test model/.test(pick1) && /Training: Training/.test(pick1), pick1.slice(0, 400));
+    // Here Nick 4.8 is live (router NICK_ACTIVE above), so Lala 3.5 is hidden and kept as the internal fallback; the
+    // "Lala Offline, never Not trained" case is covered by modelregistry.test.js and the Android e2e test.
+    ok('picker: Nick 4.8 Active; Lala 3.5 hidden while Nick is live; no Gaga / vendor; training shown separately', /Nick 4\.8\s+Active/.test(pick1) && !/Lala 3\.5/.test(pick1) && !/Gaga|Gemini|Google/i.test(pick1) && /Training: Trained/.test(pick1), pick1.slice(0, 600));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+    ok('registry: admin removes it', await adminCall('DELETE', '/api/admin/model-registry/nova-2.0') === 200);
+    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(500);
+    ok('registry: removed model disappears from the picker', !/Nova 2\.0/.test(await p.locator('.sheet').innerText()));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 
     // Plus menu: Photo / Files / Camera / Add to session / Add to project / Permissions — each wired.
     await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(300);

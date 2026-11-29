@@ -6,7 +6,8 @@ import { overview, advance, healthTick, registryUpsert, LALA } from '../transfor
 import { lalaHealth, ollamaRun, lalaConfig, resetLalaHealthCache } from '../providers/ollama.js';
 import { config } from '../config.js';
 import { upstreamFor, upstreamHealth, streamCompletion } from '../providers/index.js';
-import { getModel } from '../models.js';
+import { getModel, modelStatus, fallbackChain, listModels } from '../models.js';
+import { catalogModel, REGISTRY_FIELDS, TRAINING_STATUSES, RUNTIME_TYPES } from '../catalog.js';
 
 /** Gaga 1.5 (internal emergency fallback) — admin diagnostics only. */
 async function gagaStatus(lala) {
@@ -124,3 +125,99 @@ export function registerModelRouterRoutes(r) {
 }
 
 export { config };
+
+// ---------------------------------------------------------------- model registry management (admin)
+// Add / edit / remove registry entries. Web and Android render whatever /api/models returns, so a change here shows up
+// in both apps on their next model-list request — no app or UI code change. Secrets are never stored here: an
+// admin-added model's endpoint and key come from server environment variables (APPROX_MODEL_<ID>_URL / _KEY / _NAME).
+
+const ID_RE = /^[a-z0-9][a-z0-9.-]{1,40}$/;
+const TIERS = ['default', 'advanced', 'premium', 'restricted'];
+const ACCESS = ['standard', 'advanced', 'restricted'];
+function registryPatch(b) {
+  const meta = {};
+  if (b.description !== undefined) meta.description = String(b.description).slice(0, 300);
+  if (b.training_status !== undefined) { if (!TRAINING_STATUSES.includes(b.training_status)) throw bad(`training_status must be one of ${TRAINING_STATUSES.join(', ')}`); meta.training_status = b.training_status; }
+  if (b.runtime_type !== undefined) { if (!RUNTIME_TYPES.includes(b.runtime_type)) throw bad(`runtime_type must be one of ${RUNTIME_TYPES.join(', ')}`); meta.runtime_type = b.runtime_type; }
+  for (const k of ['selector_visibility', 'router_enabled']) if (b[k] !== undefined) meta[k] = !!b[k];
+  if (b.fallback_priority !== undefined) meta.fallback_priority = b.fallback_priority === null || b.fallback_priority === '' ? null : Math.max(1, Math.min(999, Math.round(Number(b.fallback_priority)) || 0)) || null;
+  if (b.access !== undefined) { if (!ACCESS.includes(b.access)) throw bad(`access must be one of ${ACCESS.join(', ')}`); meta.access = b.access; }
+  if (b.role !== undefined) meta.role = b.role ? String(b.role).toLowerCase().replace(/[^a-z-]/g, '').slice(0, 40) : undefined;
+  if (b.capabilities !== undefined) meta.capabilities = (Array.isArray(b.capabilities) ? b.capabilities : String(b.capabilities).split(',')).map((x) => String(x).trim().toLowerCase()).filter(Boolean).slice(0, 20);
+  return meta;
+}
+async function registryView() {
+  await listModels();   // refresh the in-memory registry
+  const rows = await all('SELECT id, name, tier, enabled, available, source, meta FROM models ORDER BY rowid');
+  return Promise.all(rows.map(async (r) => {
+    const c = catalogModel(r.id) || {};
+    const st = await modelStatus({ ...r, family: c.family || r.id }).catch((e) => ({ status: 'unknown', reason: e.message }));
+    const ENV = r.id.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    return { id: r.id, display_name: r.name, source: r.source || 'catalog', tier: r.tier, enabled: !!r.enabled, available: r.available !== 0,
+      description: c.description || '', training_status: c.training_status || null, runtime_type: c.runtime_type || null, selector_visibility: c.selector_visibility !== false,
+      router_enabled: c.router_enabled !== false, fallback_priority: c.fallback_priority ?? null, access: c.access || null, role: c.role || null, capabilities: c.capabilities || [],
+      status: st.status, status_reason: st.reason, inference_env: r.source === 'admin' ? `APPROX_MODEL_${ENV}_URL (+ _KEY, _NAME)` : null };
+  }));
+}
+
+export function registerRegistryRoutes(r) {
+  r.get('/api/admin/model-registry', async (req, res, ctx) => {
+    requireRole(ctx, 'admin', 'superadmin');
+    sendJson(res, 200, { models: await registryView(), fallback_chain: fallbackChain(), fields: REGISTRY_FIELDS, training_statuses: TRAINING_STATUSES, runtime_types: RUNTIME_TYPES });
+  });
+  r.post('/api/admin/model-registry', async (req, res, ctx) => {
+    const a = requireRole(ctx, 'superadmin');
+    const b = await readJson(req);
+    const id = String(b.id || '').trim().toLowerCase();
+    if (!ID_RE.test(id)) throw bad('id must look like nova-2.0 (lowercase letters, digits, dots, hyphens)');
+    if (await one('SELECT id FROM models WHERE id = ?', id)) throw new HttpError(409, 'exists', `${id} is already in the registry`);
+    const name = String(b.display_name || '').trim().slice(0, 40);
+    if (name.length < 2) throw bad('display_name is required');
+    const tier = TIERS.includes(b.tier) ? b.tier : 'default';
+    const meta = registryPatch({ training_status: 'not_trained', runtime_type: 'openai-compatible', selector_visibility: true, router_enabled: true, ...b });
+    await run("INSERT INTO models (id, name, family, tier, description, history_training_allowed, meta, source) VALUES (?,?,?,?,?,0,?,'admin')",
+      id, name, id.split('-')[0], tier, meta.description || name, JSON.stringify(meta));
+    await audit(a.id, a.id, 'admin.registry_add', id, clientIp(req), { name, tier });
+    sendJson(res, 201, { model: (await registryView()).find((x) => x.id === id) });
+  });
+  r.patch('/api/admin/model-registry/:id', async (req, res, ctx, p) => {
+    const a = requireRole(ctx, 'superadmin');
+    const row = await one('SELECT * FROM models WHERE id = ?', p.id);
+    if (!row) throw notFound('Model not found');
+    const b = await readJson(req);
+    let meta = {}; try { meta = JSON.parse(row.meta || '{}'); } catch { meta = {}; }
+    const next = Object.fromEntries(Object.entries({ ...meta, ...registryPatch(b) }).filter(([, v]) => v !== undefined && v !== null));
+    if (b.display_name !== undefined && row.source === 'admin') await run('UPDATE models SET name = ? WHERE id = ?', String(b.display_name).trim().slice(0, 40) || row.name, row.id);
+    if (b.description !== undefined && row.source === 'admin') await run('UPDATE models SET description = ? WHERE id = ?', String(b.description).slice(0, 300) || row.description, row.id);
+    if (b.tier !== undefined && TIERS.includes(b.tier) && row.source === 'admin') await run('UPDATE models SET tier = ? WHERE id = ?', b.tier, row.id);
+    if (b.available !== undefined) await run('UPDATE models SET available = ? WHERE id = ?', b.available ? 1 : 0, row.id);
+    await run('UPDATE models SET meta = ? WHERE id = ?', JSON.stringify(next), row.id);
+    await audit(a.id, a.id, 'admin.registry_edit', row.id, clientIp(req), { fields: Object.keys(b).slice(0, 20) });
+    sendJson(res, 200, { model: (await registryView()).find((x) => x.id === row.id) });
+  });
+  r.delete('/api/admin/model-registry/:id', async (req, res, ctx, p) => {
+    const a = requireRole(ctx, 'superadmin');
+    const row = await one('SELECT id, source FROM models WHERE id = ?', p.id);
+    if (!row) throw notFound('Model not found');
+    if (row.source !== 'admin') throw new HttpError(409, 'catalog_model', 'Built-in models cannot be removed — disable them or hide them from the selector instead');
+    if ((await one('SELECT COUNT(*) n FROM chats WHERE model_id = ?', row.id)).n) {
+      await run("UPDATE models SET enabled = 0, meta = json_set(meta, '$.selector_visibility', json('false')) WHERE id = ?", row.id);   // chats keep their history
+    } else {
+      await run('DELETE FROM model_access WHERE model_id = ?', row.id);
+      await run('DELETE FROM models WHERE id = ?', row.id);
+    }
+    await audit(a.id, a.id, 'admin.registry_remove', row.id, clientIp(req));
+    sendJson(res, 200, { status: 'removed' });
+  });
+  // Real test of any registry model through the normal provider path (short prompt, no user data).
+  r.post('/api/admin/model-registry/:id/test', async (req, res, ctx, p) => {
+    requireRole(ctx, 'admin', 'superadmin');
+    const m = await getModel(p.id);
+    if (!m) throw notFound('Model not found or disabled');
+    const t0 = Date.now();
+    try {
+      const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply with one short sentence: are you working?' }] });
+      sendJson(res, 200, { ok: !!out.text.trim(), ms: Date.now() - t0, text: out.text.slice(0, 300) });
+    } catch (e) { sendJson(res, 200, { ok: false, ms: Date.now() - t0, error: { code: e.code || 'error', status: e.status || 500, message: e.message } }); }
+  });
+}

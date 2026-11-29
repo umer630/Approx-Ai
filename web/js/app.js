@@ -545,7 +545,8 @@ export async function openModelPicker() {
     // Only models this account is allowed to use are listed; a permitted model that is not being served right now is
     // shown as unavailable rather than hidden or faked.
     for (const m of state.models.filter((x) => x.available && x.in_selector !== false)) {
-      const sub = [m.active_version ? `v${m.active_version}` : (m.lifecycle && m.lifecycle.state !== 'ACTIVE' ? m.lifecycle.label : null)].filter(Boolean).join(' · ');
+      // Training and availability are separate facts from the server (API 1.13) — never "Not trained" as an availability.
+      const sub = [m.active_version ? `v${m.active_version}` : null, m.training_label ? `Training: ${m.training_label}` : (m.lifecycle && m.lifecycle.state !== 'ACTIVE' ? m.lifecycle.label : null)].filter(Boolean).join(' · ');
       // Only models the server reports "online" are selectable (status comes from live serving evidence, never the catalog).
       const usable = m.selectable !== undefined ? m.selectable : (m.backend !== 'unavailable' && m.backend !== 'no_active_version');
       s.append(opt(m.id, m.name, m.description + (sub ? `  (${sub})` : '') + (!usable && m.status_reason ? ` — ${m.status_reason}` : ''), usable, modelBadge(m)));
@@ -568,6 +569,12 @@ export function modeToggle(after) {
 const STATUS_LABEL = { configured: 'Not trained', training: 'Training', trained: 'Trained', packaged: 'Packaged', deploying: 'Deploying', offline: 'Offline', failed: 'Failed' };
 function modelBadge(m) {
   if (!m.available) return h('span', { class: 'badge' }, m.tier === 'restricted' ? 'Restricted' : 'Premium');
+  // Server-made availability label (Ready / Active / Offline / Unavailable / Not configured / Training), same as Android.
+  if (m.status_label) {
+    if (m.simulator && ['ready', 'active'].includes(m.runtime_status)) return h('span', { class: 'badge warn' }, 'Simulator');
+    if (['ready', 'active'].includes(m.runtime_status)) return h('span', { class: 'badge green' }, m.production_ready ? 'Live' : m.status_label);
+    return h('span', { class: `badge ${m.runtime_status === 'not_configured' ? '' : 'warn'}` }, m.status_label);
+  }
   if (m.private) { /* FAB 500X: only visible because this account holds a grant */ }
   if (m.status && m.status !== 'online') return h('span', { class: `badge ${m.status === 'failed' ? 'error' : 'warn'}` }, STATUS_LABEL[m.status] || m.status);
   if (m.backend === 'unavailable') return h('span', { class: 'badge warn' }, 'Offline');

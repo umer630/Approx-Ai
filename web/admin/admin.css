@@ -150,3 +150,7 @@ table.adm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .steps { display: flex; flex-wrap: wrap; gap: 4px; }
 .row-wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .row-wrap .input { max-width: 260px; }
+
+.reg-form { border: 1px solid var(--border, #e3e8ef); border-radius: 12px; padding: 12px; margin-top: 10px; }
+.reg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
+.reg-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }

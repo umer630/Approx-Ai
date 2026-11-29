@@ -285,7 +285,12 @@
       "safety_profile": "standard",
       "role": "temporary-default",
       "access": "standard",
-      "visibility": "public"
+      "visibility": "public",
+      "training_status": "trained",
+      "runtime_type": "ollama-device",
+      "selector_visibility": true,
+      "router_enabled": true,
+      "fallback_priority": 10
     },
     {
       "id": "gaga-1.5",
@@ -321,7 +326,12 @@
       "safety_profile": "standard",
       "role": "emergency-fallback",
       "access": "standard",
-      "visibility": "public"
+      "visibility": "public",
+      "training_status": "trained",
+      "runtime_type": "external",
+      "selector_visibility": false,
+      "router_enabled": true,
+      "fallback_priority": 20
     }
   ],
   "pipelines": [
