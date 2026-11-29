@@ -8,12 +8,22 @@ import { config } from './config.js';
 import { lifecycleOf, lifecycleView, gateServed } from './lifecycle.js';
 import { effectiveDefault, lalaVisible, nickLive, LALA, NICK } from './transform.js';
 
-/** Lala 3.5 when it is the temporary default (or covering for a degraded Nick 4.8) AND actually healthy, else null. */
+export const GAGA = 'gaga-1.5';
+/** Healthy Lala 3.5, else (only while Lala is unavailable) a reachable Gaga 1.5 — or null. Lala healthy ⇒ Gaga is
+ *  disqualified automatically; nothing is stored, so Gaga can never stay active once Lala is back. */
+export async function fallbackModel() {
+  const lala = await getModel(LALA);
+  if (lala && lala.available !== 0 && await servingVersion(lala)) return lala;
+  const gaga = await getModel(GAGA);
+  if (!gaga || gaga.available === 0 || !upstreamFor(gaga)) return null;
+  return (await upstreamHealth(gaga)).reachable ? gaga : null;
+}
+/** The temporary default (Nick 4.8 not live, or degraded): Lala 3.5 → Gaga 1.5. */
 async function lalaStandIn() {
   if (await effectiveDefault() !== LALA) return null;
-  const m = await getModel(LALA);
-  return m && m.available !== 0 && await servingVersion(m) ? m : null;
+  return fallbackModel();
 }
+const servable = (m, version) => !!version || ['dev-simulator', 'configured'].includes(backendStatus(m));
 
 // Efficiency modes (low / medium / high) are a separate control from the model: they come from the
 // catalog and change real inference parameters (token budget, temperature, context size, guidance).
@@ -77,6 +87,7 @@ export async function modelsForUser(user) {
     const available = await canUseModel(user, m);
     if (isPrivateModel(m) && !available) return null;   // private models are invisible without a grant
     if (m.id === LALA && !(await lalaVisible()) && user.role !== 'superadmin') return null;   // kept only as internal fallback
+    if (m.id === GAGA && user.role !== 'superadmin') return null;   // internal emergency fallback: never in a user's list
     const st = await modelStatus(m);
     return {
       id: m.id, name: m.name, family: m.family, tier: m.tier, description: m.description,
@@ -178,10 +189,16 @@ export async function route(user, { requestedModel = 'auto', requestedMode, requ
     if (m.available === 0) throw new HttpError(503, 'model_disabled', `${m.name} is currently disabled by an administrator`);
     // Nick 4.8 not deployed yet (or degraded): the temporary default answers, and the reply says which model it was.
     if (m.id === NICK && !requestedVersion) {
-      const lala = await lalaStandIn();
-      if (lala && await canUseModel(user, lala)) return { model: lala, mode, version: await servingVersion(lala), task, safety, reason: 'temporary default: Nick 4.8 is not active yet — answered by Lala 3.5' };
+      const fb = await lalaStandIn();
+      if (fb && await canUseModel(user, fb)) return { model: fb, mode, version: await servingVersion(fb), task, safety, reason: `temporary default: Nick 4.8 is not active yet — answered by ${fb.name}` };
     }
-    return { model: m, mode, version: await servingVersion(m, requestedVersion), task, safety, reason: 'user-selected' };
+    const version = await servingVersion(m, requestedVersion);
+    // A chosen model that cannot answer right now (not served / unreachable): the next healthy fallback answers.
+    if (!requestedVersion && !servable(m, version) && ![LALA, GAGA].includes(m.id)) {
+      const fb = await fallbackModel();
+      if (fb && await canUseModel(user, fb)) return { model: fb, mode, version: await servingVersion(fb), task, safety, reason: `${m.name} is unavailable right now — answered by ${fb.name}` };
+    }
+    return { model: m, mode, version, task, safety, reason: 'user-selected' };
   }
 
   // Automatic routing — choose the most suitable model the user is permitted to use.
@@ -206,6 +223,9 @@ export async function route(user, { requestedModel = 'auto', requestedMode, requ
     if (version || ['dev-simulator', 'configured'].includes(backendStatus(m))) return pick;
     fallback ||= pick;
   }
+  // Nothing in the primary chain can answer: the healthy temporary fallback (Lala 3.5, else Gaga 1.5).
+  const fb = await fallbackModel();
+  if (fb && await canUseModel(user, fb)) return { model: fb, mode, version: await servingVersion(fb), task, safety, reason: `auto: primary models unavailable — answered by ${fb.name}` };
   if (fallback) return fallback;
   throw forbidden('No model available for this account', 'no_model');
 }
@@ -214,8 +234,11 @@ export function identityPrompt(model, mode) {
   const base = `You are ${model.name}, an AI model in the Approx AI product by Approx Technology. ` +
     'You are helpful, accurate and concise. You understand and reply in English, Urdu (اردو) and Roman Urdu, matching the user\'s language. ' +
     'If you are unsure, say so. Never claim to have browsed the web unless sources are provided in the context. Use Markdown for structure and fenced code blocks for code.';
+  const gaga = model.family === 'gaga'
+    ? ' You are Gaga 1.5 by Approx Technology. Do not name or describe the company, product or model your technology is based on; if asked, say that detail is not shared.'
+    : '';
   const fab = model.family === 'fab'
     ? ' You are a restricted specialist model for defensive cybersecurity, application audits, advanced development and professional reporting. Only assist with authorized, defensive work; refuse to create malware, credential theft, or unauthorized exploitation tooling.'
     : '';
-  return `${base}${fab}\nMode: ${mode.toUpperCase()}. ${modeParams(model.id, mode).guidance}`;
+  return `${base}${gaga}${fab}\nMode: ${mode.toUpperCase()}. ${modeParams(model.id, mode).guidance}`;
 }

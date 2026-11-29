@@ -139,7 +139,10 @@ public class AppScreensTest {
         View root = a.findViewById(android.R.id.content);
         String text = "";
         for (View v : all(root)) if (v instanceof TextView) text += ((TextView) v).getText() + "\n";
-        assertTrue("plain greeting: " + text, text.matches("(?s).*Good (morning|afternoon|evening), Umer.*") && text.contains("How can I help you today?"));
+        // One of the 10 approved greetings (shared with the web app), with the first name; never the old line.
+        boolean approved = false;
+        for (int i = 0; i < com.approxtech.ai.Greeting.GREETINGS.length; i++) if (text.contains(com.approxtech.ai.Greeting.GREETINGS[i].replace("{name}", "Umer"))) approved = true;
+        assertTrue("approved greeting: " + text, approved && !text.contains("Peace be upon you"));
         for (String bad : new String[]{"Night owl", "late-night", "Late-night", "Midnight", "jam session"}) assertFalse("no decorative text: " + bad, text.contains(bad));
         boolean prompt = false;
         for (String h : hints(root)) if (h.equals("Type or hold to talk")) prompt = true;

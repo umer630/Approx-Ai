@@ -5,6 +5,20 @@ import { requireRole } from '../security.js';
 import { overview, advance, healthTick, registryUpsert, LALA } from '../transform.js';
 import { lalaHealth, ollamaRun, lalaConfig, resetLalaHealthCache } from '../providers/ollama.js';
 import { config } from '../config.js';
+import { upstreamFor, upstreamHealth, streamCompletion } from '../providers/index.js';
+import { getModel } from '../models.js';
+
+/** Gaga 1.5 (internal emergency fallback) — admin diagnostics only. */
+async function gagaStatus(lala) {
+  const m = await getModel('gaga-1.5');
+  if (!m) return { state: 'NOT_REGISTERED' };
+  const up = upstreamFor(m);
+  if (!up) return { state: 'NOT_CONFIGURED', detail: 'GAGA_API_KEY / GEMINI_API_KEY is not set on the server' };
+  const h = await upstreamHealth(m);
+  const state = m.available === 0 ? 'DISABLED' : lala.ok ? 'DISQUALIFIED' : h.reachable ? 'ACTIVE_FALLBACK' : 'UNREACHABLE';
+  return { state, reachable: !!h.reachable, upstream_model: up.name,
+    detail: state === 'DISQUALIFIED' ? 'Lala 3.5 is healthy — Gaga 1.5 is not used' : state === 'ACTIVE_FALLBACK' ? 'Lala 3.5 is unavailable — Gaga 1.5 answers ordinary traffic' : h.status || '' };
+}
 
 const TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,100}(:[A-Za-z0-9._-]{1,60})?$/;
 let lastTick = 0;
@@ -26,6 +40,8 @@ export function registerModelRouterRoutes(r) {
     sendJson(res, 200, {
       ...(await overview()),
       lala: { ...lala, direct_url_configured: !!c.direct, gateway_device_id: c.device?.id || null },
+      gaga: await gagaStatus(lala),
+      fallback_order: ['nick-4.8', 'hike-6.5', 'fab (granted accounts only)', 'lala-3.5', 'gaga-1.5'],
       gateways: devices.map((d) => ({ id: d.id, name: d.name, hostname: d.hostname, platform: d.platform, owner: d.owner,
         online: !!d.last_seen_at && now() - d.last_seen_at < 45_000, ollama: d.ollama_status ? JSON.parse(d.ollama_status) : null, ollama_checked_at: d.ollama_checked_at })),
       recent_jobs: await all('SELECT id, op, model_tag, status, error, length(text) chars, created_at, started_at, finished_at FROM inference_jobs ORDER BY created_at DESC LIMIT 10'),
@@ -56,6 +72,16 @@ export function registerModelRouterRoutes(r) {
   r.post('/api/admin/model-router/lala/test', async (req, res, ctx) => {
     requireRole(ctx, 'admin', 'superadmin');
     const b = await readJson(req);
+    if (b.op === 'gaga') {
+      // Real check of the internal fallback (admin only): exact reply from the hosted model.
+      const t0 = Date.now(); const m = await getModel('gaga-1.5');
+      try {
+        if (!m || !upstreamFor(m)) throw new HttpError(503, 'not_configured', 'Gaga 1.5 has no server key configured');
+        const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply exactly with: GAGA_15_OK' }] });
+        const ok = out.text.includes('GAGA_15_OK');
+        return sendJson(res, 200, { ok, op: 'gaga', ms: Date.now() - t0, text: out.text.slice(0, 300), ...(ok ? {} : { error: { code: 'unexpected_reply', status: 200, message: 'Unexpected reply' } }) });
+      } catch (e) { return sendJson(res, 200, { ok: false, op: 'gaga', ms: Date.now() - t0, error: { code: e.code || 'error', status: e.status || 500, message: e.message } }); }
+    }
     if (b.op === 'verify') {
       // Real check: the exact reply can only come from a model that actually ran on the gateway's Ollama.
       const t0 = Date.now(); const c = await lalaConfig();

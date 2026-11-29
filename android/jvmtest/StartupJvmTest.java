@@ -36,6 +36,16 @@ public class StartupJvmTest {
         eq(Greeting.of("Umer", "", 2, true, 7)[0], "Good evening, Umer", "after midnight: plain");
         eq(Greeting.of("Umer", "", 9, true, 1)[1], "How can I help you today?", "subtitle never rotates");
         eq(Greeting.of("", "uq866108@gmail.com", 23, true, 0)[0], "Good evening", "random handle is not used as a name");
+        // Approved rotating greetings (same 10 as the web app), first name filled in, no name → no ", Name".
+        eq(String.valueOf(Greeting.GREETINGS.length), "10", "10 approved greetings");
+        eq(Greeting.rotating("Umer Khan", "", 0)[0], "Welcome back, Umer", "greeting 1");
+        eq(Greeting.rotating("Umer", "", 3)[0], "What can we build today, Umer?", "greeting 4");
+        eq(Greeting.rotating("Umer", "", 3)[1], "", "a question greeting has no extra subtitle");
+        eq(Greeting.rotating("Umer", "", 5)[1], "How can I help you today?", "statement greeting keeps the subtitle");
+        eq(Greeting.rotating("", "uq866108@gmail.com", 9)[0], "What\u2019s on your mind?", "no usable name: name part left out");
+        eq(Greeting.rotating("", "", 0)[0], "Welcome back", "no name at all");
+        eq(String.valueOf(Greeting.SESSION_INDEX >= 0 && Greeting.SESSION_INDEX < 10), "true", "session pick in range");
+        for (int i = 0; i < 10; i++) if (Greeting.rotating("Umer", "", i)[0].contains("Peace be upon you")) throw new AssertionError("old greeting");
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

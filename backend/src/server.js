@@ -34,7 +34,7 @@ export function buildRouter() {
   r.get('/healthz', async (req, res) => sendJson(res, 200, { ok: true }));
   r.get('/api/version', async (req, res) => sendJson(res, 200, {
     product: 'Approx AI', company: 'Approx Technology', versions: VERSIONS, build_id: config.buildId,
-    models: Object.fromEntries(await Promise.all((await listModels()).map(async (m) => {
+    models: Object.fromEntries(await Promise.all((await listModels()).filter((m) => m.id !== 'gaga-1.5').map(async (m) => {
       const lc = await lifecycleOf(m.id);
       return [m.id, { backend: backendStatus(m), active_version: config.registry.source === 'inference' ? null : (getActive(m.id)?.version ?? null), lifecycle_state: lc?.state ?? null }];
     }))),

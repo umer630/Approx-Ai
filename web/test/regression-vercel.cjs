@@ -189,7 +189,18 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     // Returning user: session restored straight into the workspace — no login, no questionnaire.
     ok('returning user lands in the chat workspace', await p.locator('#prompt').count() === 1 && !p.url().includes('login'));
     const welcome = await p.locator('.welcome').innerText().catch(() => '');
-    ok('welcome: "Peace be upon you, Owner" + "How can I help you today?"', welcome.includes('Peace be upon you, Owner') && welcome.includes('How can I help you today?'), welcome);
+    const APPROVED = ['Welcome back, Owner', 'Good to see you, Owner', 'Ready when you are, Owner', 'What can we build today, Owner?', 'What are we working on today, Owner?',
+      'Let’s get started, Owner', 'How can I help today, Owner?', 'Your workspace is ready, Owner', 'Let’s make something great, Owner', 'What’s on your mind, Owner?'];
+    const h1 = await p.locator('.welcome h1').innerText().catch(() => '');
+    ok('welcome: one of the 10 approved greetings, with the first name (no "Peace be upon you")', APPROVED.includes(h1) && !welcome.includes('Peace be upon you'), h1);
+    // A fresh open may change the greeting — and nothing else (model choice, settings, session).
+    const chip0 = await p.locator('#model-chip').innerText().catch(() => '');
+    const set0 = JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings)));
+    const seen = new Set([h1]);
+    for (let i = 0; i < 6; i++) { await p.reload({ waitUntil: 'networkidle' }); await p.waitForTimeout(500); seen.add(await p.locator('.welcome h1').innerText().catch(() => '')); }
+    ok('greeting rotates across app opens, always an approved one', seen.size >= 2 && [...seen].every((x) => APPROVED.includes(x)), [...seen].join(' | '));
+    ok('reopening keeps the session, model selection and settings', await p.locator('#prompt').count() === 1 && await p.locator('#model-chip').innerText().catch(() => '') === chip0
+      && JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings))) === set0);
     ok('welcome has no questionnaire / task categories', !/what do you want to build|what are you working on|choose a task|suggestion/i.test(welcome) && await p.locator('.suggestion').count() === 0);
     ok('can type immediately', await p.evaluate(() => { const t = document.getElementById('prompt'); t.focus(); return document.activeElement === t; }));
     ok('header logo uses the transparent mark', (await p.locator('.brand img').getAttribute('src')).includes('logo-mark'));

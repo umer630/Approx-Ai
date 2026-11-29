@@ -28,4 +28,21 @@ public final class Greeting {
     }
 
     private static String pick(int k, String... opts) { return opts[k % opts.length]; }
+
+    /** The approved greetings — identical to GREETINGS in web/js/greeting.js. {name} = the person's first name. */
+    public static final String[] GREETINGS = {
+        "Welcome back, {name}", "Good to see you, {name}", "Ready when you are, {name}", "What can we build today, {name}?",
+        "What are we working on today, {name}?", "Let\u2019s get started, {name}", "How can I help today, {name}?",
+        "Your workspace is ready, {name}", "Let\u2019s make something great, {name}", "What\u2019s on your mind, {name}?",
+    };
+    /** Picked once per app start (process), never stored: the greeting may change on the next open, nothing else does. */
+    public static final int SESSION_INDEX = new java.util.Random().nextInt(GREETINGS.length);
+
+    /** @return {title, subtitle}; subtitle is empty when the greeting is already a question. */
+    public static String[] rotating(String displayName, String email, int index) {
+        String n = firstName(displayName, email);
+        String tpl = GREETINGS[((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length];
+        String title = n.isEmpty() ? tpl.replaceFirst(",? ?\\{name\\}", "") : tpl.replace("{name}", n);
+        return new String[]{title, title.endsWith("?") ? "" : "How can I help you today?"};
+    }
 }

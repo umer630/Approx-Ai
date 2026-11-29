@@ -26,8 +26,19 @@ export const LALA_VERSION = '3.5';
 // "Managed" upstream = the Approx inference server, which serves ONLY registry-activated adapter versions
 // and is addressed as <model-id>@<version>. Setting APPROX_MODEL_<FAMILY>_NAME marks the upstream as an
 // external endpoint with its own model name (e.g. vLLM with a manually configured LoRA): unmanaged.
+/** Gaga 1.5: internal emergency fallback on a hosted, OpenAI-compatible API. The key lives only in the server
+ *  environment (GAGA_API_KEY, or GEMINI_API_KEY); the vendor is never named in any user-facing response. */
+export const isGagaModel = (model) => model?.id === 'gaga-1.5';
+function gagaUpstream() {
+  const key = (process.env.GAGA_API_KEY || process.env.GEMINI_API_KEY || '').trim();
+  if (!key) return null;
+  return { url: (process.env.GAGA_API_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, ''), key,
+    provider: 'external', name: process.env.GAGA_MODEL || 'gemini-flash-lite-latest', managed: false };
+}
+
 export function upstreamFor(model, version = null) {
   if (isOllamaModel(model)) return null;
+  if (isGagaModel(model)) return gagaUpstream();
   // Per-model server (APPROX_MODEL_FAB_500X_URL) → per-family server (APPROX_MODEL_FAB_URL) → default.
   const M = String(model.id || '').toUpperCase().replace(/[^A-Z0-9]+/g, '_');
   const F = String(model.family || model.id || '').toUpperCase();
@@ -159,8 +170,9 @@ async function upstreamCompletion({ model, mode, version = null, messages, onDel
     r = await fetch(`${up.url}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(up.key ? { Authorization: `Bearer ${up.key}` } : {}) },
+      // Gaga 1.5's hosted API rejects frequency_penalty (HTTP 400): it is left out for that model only.
       body: JSON.stringify({ model: up.name, messages, stream: true, max_tokens: params.max_tokens, temperature: params.temperature,
-        top_p: params.top_p, frequency_penalty: params.frequency_penalty }),
+        top_p: params.top_p, ...(isGagaModel(model) ? {} : { frequency_penalty: params.frequency_penalty }) }),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
     });
   } catch (e) {

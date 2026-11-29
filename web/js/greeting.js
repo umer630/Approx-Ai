@@ -30,3 +30,20 @@ export function greeting({ displayName, email, hour = new Date().getHours(), ret
     : pick(['What are we working on today?', 'What can I help you with today?', 'What’s on your mind?']);
   return { title, subtitle };
 }
+
+// ---------------------------------------------------------------- approved rotating greetings (web + Android)
+// The SAME 10 lines exist in android/src/com/approxtech/ai/Greeting.java (GREETINGS) — keep both lists identical.
+// {name} is the signed-in person's first name; without a usable name the ", {name}" part is left out.
+export const GREETINGS = [
+  'Welcome back, {name}', 'Good to see you, {name}', 'Ready when you are, {name}', 'What can we build today, {name}?',
+  'What are we working on today, {name}?', 'Let’s get started, {name}', 'How can I help today, {name}?',
+  'Your workspace is ready, {name}', 'Let’s make something great, {name}', 'What’s on your mind, {name}?',
+];
+/** One random greeting per app open: chosen when this module loads, so it never changes mid-session and is not stored. */
+export const SESSION_GREETING_INDEX = Math.floor(Math.random() * GREETINGS.length);
+/** @returns {{ title: string, subtitle: string }} — subtitle only when the greeting is not already a question. */
+export function rotatingGreeting(name, index = SESSION_GREETING_INDEX) {
+  const tpl = GREETINGS[((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length];
+  const title = name ? tpl.replace('{name}', name) : tpl.replace(/,? ?\{name\}/, '');
+  return { title, subtitle: title.endsWith('?') ? '' : 'How can I help you today?' };
+}

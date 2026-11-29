@@ -1076,14 +1076,16 @@ public class MainActivity extends Activity {
         w.addView(logo(52));
         boolean returning = "1".equals(store.get("seen", ""));
         store.put("seen", "1");
-        String[] g = Greeting.of(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"),
-                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), returning, System.currentTimeMillis() / 86_400_000L);
+        // One of the 10 approved greetings (same list as the web app), picked once per app start.
+        String[] g = Greeting.rotating(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"), Greeting.SESSION_INDEX);
         TextView h = text(g[0], 26, TEXT, true);
         h.setGravity(Gravity.CENTER);
         add(w, h, 14);
-        TextView sub = text(g[1], 16, MUTED, false);
-        sub.setGravity(Gravity.CENTER);
-        add(w, sub, 4);
+        if (g[1].length() > 0) {
+            TextView sub = text(g[1], 16, MUTED, false);
+            sub.setGravity(Gravity.CENTER);
+            add(w, sub, 4);
+        }
         // Three primary actions. A new chat is the input below; everything else is in the ☰ menu.
         add(w, actionCard("</>", "Approx Code", "Repositories, devices and code sessions", new Runnable() { public void run() { workspaceHome("code"); } }), 28);
         add(w, actionCard("▦", "Approx Work", "Give Approx a task; come back for the result", new Runnable() { public void run() { workspaceHome("work"); } }), 10);

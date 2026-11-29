@@ -286,6 +286,42 @@
       "role": "temporary-default",
       "access": "standard",
       "visibility": "public"
+    },
+    {
+      "id": "gaga-1.5",
+      "name": "Gaga 1.5",
+      "family": "gaga",
+      "tier": "default",
+      "kind": "language_model",
+      "provider": "hosted-fallback",
+      "internal": true,
+      "description": "Temporary emergency fallback, used only while Lala 3.5 is unavailable. Internal: not shown in the model selector.",
+      "capabilities": [
+        "general",
+        "writing",
+        "summaries",
+        "coding",
+        "reasoning"
+      ],
+      "modalities": {
+        "input": [
+          "text"
+        ],
+        "output": [
+          "text"
+        ]
+      },
+      "languages": [
+        "en",
+        "ur",
+        "roman-ur",
+        "mixed"
+      ],
+      "history_training_allowed": false,
+      "safety_profile": "standard",
+      "role": "emergency-fallback",
+      "access": "standard",
+      "visibility": "public"
     }
   ],
   "pipelines": [

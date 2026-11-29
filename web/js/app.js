@@ -1,7 +1,7 @@
 import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache } from './api.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown } from './md.js';
-import { firstName } from './greeting.js';
+import { firstName, rotatingGreeting } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
@@ -651,9 +651,10 @@ function renderMessages() {
   if (!state.messages.length) {
     // Minimal welcome: a greeting and the composer. No questionnaire, no task categories — the person just types.
     const n = firstName({ displayName: state.user.display_name, email: state.user.email });
+    const g = rotatingGreeting(n);   // one of the 10 approved greetings, picked once per app open
     list.append(h('div', { class: 'welcome' }, h('img', { src: '/assets/logo-mark-192.png', alt: '' }),
-      h('h1', {}, n ? `Peace be upon you, ${n}` : 'Peace be upon you'),
-      h('p', { class: 'lead' }, 'How can I help you today?'),
+      h('h1', {}, g.title),
+      g.subtitle ? h('p', { class: 'lead' }, g.subtitle) : null,
       !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
   }
   for (const m of state.messages) list.append(messageEl(m));
