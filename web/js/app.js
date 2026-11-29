@@ -781,17 +781,14 @@ function micButton(ta, sync) {
 
 function usageNote() {
   const u = state.usage?.window;
-  return u ? `${u.remaining}/${u.limit} requests left this hour · Approx AI can make mistakes — verify important info.` : 'Approx AI can make mistakes — verify important info.';
+  void u;   // usage is shown in Settings → Usage, not under the composer
+  return 'Approx AI is not a human. Please double-check important answers.';
 }
 
 async function sendMessage(text, sendBtn) {
-  if (!state.chat) {
-    try {
-      const r = await api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined } });
-      state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`);
-      setHeaderTitle(r.chat.title);
-    } catch (e) { toast(e.message); return; }
-  }
+  // The message and the "responding" indicator appear at once; a new chat is created while they are on screen
+  // (before: the message only appeared after the chat-creation round trip — seconds on a cold start).
+  const creating = state.chat ? null : api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined } });
   const attachments = state.attachments; state.attachments = [];
   document.getElementById('att-chips')?.replaceChildren();
   const userMsg = { role: 'user', content: text, attachments, created_at: Date.now() };
@@ -801,16 +798,34 @@ async function sendMessage(text, sendBtn) {
   list.append(messageEl(userMsg));
   const live = h('article', { class: 'msg assistant' }, h('div', { class: 'bubble md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i'))));
   list.append(live); scrollDown(true);
+  // Busy from the first moment: a second tap stops instead of sending a duplicate.
   const ctrl = new AbortController();
   state.streaming = ctrl; sendBtn.replaceChildren(icon('stop')); sendBtn.disabled = false; sendBtn.setAttribute('aria-label', 'Stop');
-  let acc = ''; let routeInfo = null; let pending = false;
+  if (creating) {
+    try {
+      const r = await creating;
+      state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`);
+      setHeaderTitle(r.chat.title);
+    } catch (e) {
+      live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, h('p', {}, e.message))));
+      state.streaming = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send');
+      return;
+    }
+  }
+  let acc = ''; let routeInfo = null; let pending = false; let finished = false; let stalled = false;
+  // Watchdog: if nothing arrives for 75 s the request is stopped with a clear message (the server's own limits end
+  // earlier; this only guards against a dead connection — never an endless "typing" indicator).
+  let idle;
+  const touch = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ctrl.abort(); }, 75_000); };
+  touch();
   const bubble = live.querySelector('.bubble');
   const paint = () => { pending = false; bubble.innerHTML = markdown(acc); scrollDown(); };
   try {
     await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id) }, {
-      route: (r) => { routeInfo = r; },
-      delta: (d) => { acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
+      route: (r) => { touch(); routeInfo = r; },
+      delta: (d) => { touch(); acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
       done: (d) => {
+        finished = true;
         state.usage = d.usage;
         if (d.memory_saved) toast(`Saved to memory: “${d.memory_saved.content.slice(0, 40)}”`);
         state.chat.title = d.title; setHeaderTitle(d.title); refreshRecent(true);
@@ -819,13 +834,15 @@ async function sendMessage(text, sendBtn) {
       },
       error: (e) => { throw new ApiError(500, { error: e }); },
     }, ctrl.signal);
+    if (!finished) throw new Error('The connection closed before the answer finished. Your question is saved — tap Retry.');
   } catch (e) {
     const aborted = e.name === 'AbortError';
-    const msg = aborted ? 'Stopped.' : e.message;
+    const msg = stalled ? 'No response for 75 seconds — the request was stopped. Tap Retry.' : aborted ? 'Stopped.' : e.message;
     live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
       h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); sendMessage(text, document.querySelector('.round.send')); } }, icon('refresh'))),
         e.code === 'email_not_verified' ? h('a', { href: '#/verify' }, 'Verify email') : null, e.code === 'quota_exceeded' ? h('span', {}, 'Quota resets automatically.') : null)));
   } finally {
+    clearTimeout(idle);
     state.streaming = null;
     const b = document.querySelector('.round.send');
     if (b) { b.replaceChildren(icon('send')); b.setAttribute('aria-label', 'Send'); b.disabled = !document.getElementById('prompt')?.value.trim(); }

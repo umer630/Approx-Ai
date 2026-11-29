@@ -165,6 +165,19 @@ async function upstreamCompletion({ model, mode, version = null, messages, onDel
       ? `${model.name} is offline: ${problem}.`
       : `${model.name} has no validated version activated yet. A superadmin must activate a verified release.`);
   }
+  // Time limits: the model must START answering within APPROX_FIRST_TOKEN_TIMEOUT_MS (default 25 s) and finish within
+  // APPROX_MODEL_TOTAL_TIMEOUT_MS (default 55 s on serverless — Vercel stops a function at 60 s and would otherwise kill
+  // the request silently, losing the answer — 180 s on a long-running server). A timeout is a real error, so the router
+  // can answer with the next healthy fallback instead of leaving the user waiting.
+  const firstMs = Number(process.env.APPROX_FIRST_TOKEN_TIMEOUT_MS) || 25_000;
+  const totalMs = Number(process.env.APPROX_MODEL_TOTAL_TIMEOUT_MS) || (config.serverless ? 55_000 : 180_000);
+  const first = new AbortController();
+  const firstTimer = setTimeout(() => first.abort(), firstMs);
+  const total = AbortSignal.timeout(totalMs);
+  const combined = AbortSignal.any([first.signal, total, ...(signal ? [signal] : [])]);
+  const timeoutError = () => new HttpError(504, 'model_backend_timeout', first.signal.aborted && !gotFirst
+    ? `${model.name} did not start answering within ${Math.round(firstMs / 1000)} s` : `${model.name} did not finish within ${Math.round(totalMs / 1000)} s`);
+  let gotFirst = false;
   let r;
   try {
     r = await fetch(`${up.url}/chat/completions`, {
@@ -173,17 +186,21 @@ async function upstreamCompletion({ model, mode, version = null, messages, onDel
       // Gaga 1.5's hosted API rejects frequency_penalty (HTTP 400): it is left out for that model only.
       body: JSON.stringify({ model: up.name, messages, stream: true, max_tokens: params.max_tokens, temperature: params.temperature,
         top_p: params.top_p, ...(isGagaModel(model) ? {} : { frequency_penalty: params.frequency_penalty }) }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(180_000)]) : AbortSignal.timeout(180_000),
+      signal: combined,
     });
   } catch (e) {
+    clearTimeout(firstTimer);
+    if (signal?.aborted) throw e;                                    // the person stopped it
+    if (first.signal.aborted || total.aborted) throw timeoutError();
     throw new HttpError(502, 'model_backend_error', `Could not reach the ${model.name} backend`);
   }
-  if (!r.ok || !r.body) throw new HttpError(502, 'model_backend_error', `${model.name} backend returned HTTP ${r.status}`);
+  if (!r.ok || !r.body) { clearTimeout(firstTimer); throw new HttpError(502, 'model_backend_error', `${model.name} backend returned HTTP ${r.status}`); }
 
   let text = '';
   let usage = null;
   const decoder = new TextDecoder();
   let buf = '';
+  try {
   for await (const chunk of r.body) {
     buf += decoder.decode(chunk, { stream: true });
     let idx;
@@ -196,11 +213,16 @@ async function upstreamCompletion({ model, mode, version = null, messages, onDel
       try {
         const j = JSON.parse(data);
         const d = j.choices?.[0]?.delta?.content;
-        if (d) { text += d; onDelta?.(d); }
+        if (d) { if (!gotFirst) { gotFirst = true; clearTimeout(firstTimer); } text += d; onDelta?.(d); }
         if (j.usage) usage = j.usage;
       } catch { /* ignore keep-alives */ }
     }
   }
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    if (first.signal.aborted || total.aborted) { const te = timeoutError(); te.partial = text; throw te; }
+    throw e;
+  } finally { clearTimeout(firstTimer); }
   return { text, usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
 }
 

@@ -1312,7 +1312,7 @@ public class MainActivity extends Activity {
         bar.addView(sendBtn);
         inner.addView(bar);
         box.addView(inner);
-        usageNote = text("", 11.5f, MUTED, false);
+        usageNote = text("Approx AI is not a human. Please double-check important answers.", 11.5f, MUTED, false);
         usageNote.setGravity(Gravity.CENTER);
         add(box, usageNote, 4);
         return box;
@@ -1447,7 +1447,7 @@ public class MainActivity extends Activity {
     void showUsage(JSONObject u) {
         if (usageNote == null || u == null) return;
         JSONObject w = u.optJSONObject("window");
-        if (w != null) usageNote.setText(w.optInt("remaining") + "/" + w.optInt("limit") + " requests left this hour · Approx AI can make mistakes.");
+        if (w != null) usageNote.setText("Approx AI is not a human. Please double-check important answers.");   // usage: Settings → Usage
     }
 
     void setStreaming(boolean on) {
@@ -1456,23 +1456,34 @@ public class MainActivity extends Activity {
     }
 
     void send(final String text) {
-        if (chatId == null) {
-            final JSONObject body = obj("model", model, "mode", mode);
-            if (projectId != null) { try { body.put("project_id", projectId); } catch (JSONException ignored) { } }
-            bg(new Job() { public Object run() throws Exception { return api.post("/api/chats", body); } }, new Done() { public void ok(Object r) {
-                chatId = ((JSONObject) r).optJSONObject("chat").optString("id");
-                messageList.removeAllViews();
-                send(text);
-            } });
-            return;
-        }
+        // The message appears at once; a new chat is created while it is on screen (before: only after that round trip).
         JSONArray ids = new JSONArray();
         JSONArray attMeta = new JSONArray();
         for (JSONObject a : attachments) { ids.put(a.optString("id")); attMeta.put(a); }
         attachments.clear();
         renderChips();
+        if (chatId == null && messageList != null) messageList.removeAllViews();   // drop the welcome
         addMessage(obj("role", "user", "content", text, "attachments", attMeta, "created_at", System.currentTimeMillis()));
-        runStream("/api/chats/" + chatId + "/messages", obj("content", text, "model", model, "mode", mode, "attachments", ids));
+        final JSONObject msgBody = obj("content", text, "model", model, "mode", mode, "attachments", ids);
+        if (chatId != null) { runStream("/api/chats/" + chatId + "/messages", msgBody); return; }
+        final TextView waiting = text("…", 15.5f, TEXT, false);
+        add(messageList, waiting, 14);
+        scrollDown();
+        setStreaming(true);   // busy from the first moment: no duplicate send
+        final JSONObject body = obj("model", model, "mode", mode);
+        if (projectId != null) { try { body.put("project_id", projectId); } catch (JSONException ignored) { } }
+        pool.execute(new Runnable() { public void run() {
+            try {
+                final JSONObject r = api.post("/api/chats", body);
+                ui.post(new Runnable() { public void run() {
+                    chatId = r.optJSONObject("chat").optString("id");
+                    messageList.removeView(waiting);
+                    runStream("/api/chats/" + chatId + "/messages", msgBody);
+                } });
+            } catch (final Exception e) {
+                ui.post(new Runnable() { public void run() { messageList.removeView(waiting); setStreaming(false); handleError(e); } });
+            }
+        } });
     }
 
     void regenerate() {
@@ -1491,6 +1502,7 @@ public class MainActivity extends Activity {
         final StringBuilder acc = new StringBuilder();
         final JSONObject[] route = new JSONObject[1];
         final boolean regen = path.endsWith("/regenerate");
+        final boolean[] finished = new boolean[1];
         pool.execute(new Runnable() { public void run() {
             try {
                 api.stream(path, body, new Api.StreamHandler() {
@@ -1501,6 +1513,7 @@ public class MainActivity extends Activity {
                         ui.post(new Runnable() { public void run() { live.setText(Md.render(snap)); scrollDown(); } });
                     }
                     public void onDone(final JSONObject d) {
+                        finished[0] = true;
                         ui.post(new Runnable() { public void run() {
                             messageList.removeView(live);
                             if (regen) { showChat(chatId); return; }
@@ -1513,9 +1526,14 @@ public class MainActivity extends Activity {
                         } });
                     }
                     public void onError(final String code, final String message) {
+                        finished[0] = true;
                         ui.post(new Runnable() { public void run() { live.setText(acc + "\n\n⚠ " + message); live.setTextColor(DANGER); } });
                     }
                 });
+                if (!finished[0]) ui.post(new Runnable() { public void run() {   // the connection ended without an answer
+                    live.setText((acc.length() > 0 ? acc + "\n\n" : "") + "⚠ The connection closed before the answer finished. Your question is saved — try again.");
+                    live.setTextColor(DANGER);
+                } });
             } catch (final Api.ApiException e) {
                 ui.post(new Runnable() { public void run() {
                     live.setText((acc.length() > 0 ? acc + "\n\n" : "") + "⚠ " + (e.code != null && e.code.equals("network") && acc.length() > 0 ? "Stopped." : e.getMessage()));

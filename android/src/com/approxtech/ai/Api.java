@@ -183,6 +183,8 @@ public class Api {
         HttpURLConnection c = null;
         try {
             c = open("POST", path);
+            // No data for 75 s = a dead connection: fail clearly (the server's own limits end a slow model earlier).
+            c.setReadTimeout(75000);
             activeStream = c;
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");

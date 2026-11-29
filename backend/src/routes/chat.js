@@ -191,6 +191,13 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   let routeInfo = null;
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableEnded) abort.abort(); }); // client went away → stop upstream generation
+  // The question is saved right away, so History shows it at once (not only after the whole answer). If no answer
+  // starts at all, it is rolled back (the client shows the error with Retry, and a retry must not duplicate it).
+  // status 'pending': visible in History, not yet part of the model's conversation context (no duplicate prompt).
+  await run("INSERT INTO messages (id,chat_id,user_id,role,content,attachments,status,created_at) VALUES (?,?,?,?,?,?,'pending',?)",
+    userMsgId, chat.id, user.id, 'user', text, '[]', t0);
+  await run('UPDATE chats SET updated_at = ? WHERE id = ?', t0, chat.id);
+  let streamed = '';
   try {
     const result = await complete({
       signal: abort.signal,
@@ -206,12 +213,12 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
           sse = startSse(res);
           sse.send('route', { model_id: routeInfo.model.id, model_name: routeInfo.model.name, model_version: routeInfo.version, mode: routeInfo.mode, reason: routeInfo.reason, task: routeInfo.task.primary, request_id: ctx.requestId });
         }
+        streamed += d;
         sse.send('delta', { text: d });
       },
     });
     const t = now();
-    await run('INSERT INTO messages (id,chat_id,user_id,role,content,attachments,created_at) VALUES (?,?,?,?,?,?,?)',
-      userMsgId, chat.id, user.id, 'user', text, JSON.stringify(result.attachments || []), t0);
+    await run("UPDATE messages SET attachments = ?, status = 'complete' WHERE id = ?", JSON.stringify(result.attachments || []), userMsgId);
     await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,tokens_in,tokens_out,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
       asstId, chat.id, user.id, 'assistant', result.text, result.route.model.id, result.route.version, result.route.mode, result.route.reason,
       result.refused ? 'refused' : 'complete', result.usage.prompt_tokens || 0, result.usage.completion_tokens || 0, Math.max(t, t0 + 1));
@@ -221,7 +228,14 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     sse.send('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user) });
     sse.end();
   } catch (e) {
-    if (!sse) throw e; // nothing streamed yet → normal JSON error response
+    if (!sse) {   // nothing streamed yet → roll the question back, normal JSON error response
+      await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});
+      throw e;
+    }
+    await run("UPDATE messages SET status = 'complete' WHERE id = ?", userMsgId).catch(() => {});
+    // Interrupted after part of the answer: keep what the person already saw, marked as interrupted.
+    if (streamed) await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      asstId, chat.id, user.id, 'assistant', streamed, routeInfo?.model.id || null, routeInfo?.version || null, routeInfo?.mode || null, routeInfo?.reason || null, 'interrupted', Math.max(now(), t0 + 1)).catch(() => {});
     const err = e instanceof HttpError ? { code: e.code, message: e.message } : { code: 'internal_error', message: 'The response was interrupted' };
     if (!(e instanceof HttpError)) console.error(e);
     sse.send('error', err);

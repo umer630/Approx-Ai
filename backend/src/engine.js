@@ -1,7 +1,8 @@
 // Shared completion engine used by the web/mobile chat and the public API.
 import { one, all, run, now } from './db.js';
 import { HttpError, forbidden, bad } from './http.js';
-import { route, identityPrompt, modeParams, recordModelFailure } from './models.js';
+import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel } from './models.js';
+import { servingVersion } from './providers/index.js';
 import { consumeQuota } from './quota.js';
 import { streamCompletion } from './providers/index.js';
 
@@ -126,11 +127,28 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
   const { text: attachText, meta } = await attachmentContext(user.id, attachments);
   const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra });
   let out;
+  let started = false;
+  const tracked = (d) => { started = true; onDelta?.(d); };
   try {
-    out = await streamCompletion({ model: r.model, mode: r.mode, version: r.version, messages, onDelta, signal });
+    out = await streamCompletion({ model: r.model, mode: r.mode, version: r.version, messages, onDelta: tracked, signal });
   } catch (e) {
-    if (e?.name !== 'AbortError') await recordModelFailure(user.id, r.model.id, e, source);
-    throw e;
+    if (e?.name === 'AbortError' || signal?.aborted) throw e;
+    await recordModelFailure(user.id, r.model.id, e, source);
+    // Provider failure (unreachable, 5xx, timeout) BEFORE any text: the next healthy fallback answers now, in this
+    // request — the person never waits for a model that is not answering. Errors after text has streamed are reported.
+    const providerFailure = !e?.status || e.status >= 500;
+    const fb = !started && providerFailure ? await fallbackModel().catch(() => null) : null;
+    if (!fb || fb.id === r.model.id) throw e;
+    const r2 = { ...r, model: fb, version: await servingVersion(fb), reason: `${r.model.name} did not respond — answered by ${fb.name}` };
+    await onRoute?.(r2);
+    const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra });
+    try {
+      out = await streamCompletion({ model: fb, mode: r.mode, version: r2.version, messages: messages2, onDelta: tracked, signal });
+    } catch (e2) {
+      if (e2?.name !== 'AbortError') await recordModelFailure(user.id, fb.id, e2, source);
+      throw e2;
+    }
+    return { route: r2, text: out.text, usage: out.usage, refused: false, attachments: meta, memorySaved };
   }
   return { route: r, text: out.text, usage: out.usage, refused: false, attachments: meta, memorySaved };
 }

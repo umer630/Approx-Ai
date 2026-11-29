@@ -9,6 +9,30 @@ import { upstreamFor, upstreamHealth, streamCompletion } from '../providers/inde
 import { getModel, modelStatus, fallbackChain, listModels } from '../models.js';
 import { catalogModel, REGISTRY_FIELDS, TRAINING_STATUSES, RUNTIME_TYPES } from '../catalog.js';
 
+/**
+ * Real fallback probe (for /api/health): at most once per 10 minutes across instances, one exact-reply generation
+ * through the internal fallback. Public output is only { configured, ok, latency_ms, checked_at, serving } — no model
+ * name, provider or key. Evidence is stored in model_registry (gaga-1.5 row).
+ */
+export async function fallbackProbe() {
+  const m = await getModel('gaga-1.5');
+  const up = m ? upstreamFor(m) : null;
+  if (!up) return { configured: false, ok: false };
+  const row = await one("SELECT verified_at, verified_detail, last_health_check FROM model_registry WHERE model_id = 'gaga-1.5'");
+  let last = null; try { last = row?.verified_detail ? JSON.parse(row.verified_detail) : null; } catch { last = null; }
+  if (!row?.last_health_check || Date.now() - row.last_health_check > 10 * 60_000) {
+    await registryUpsert('gaga-1.5', { display_name: 'Gaga 1.5', provider: 'external', last_health_check: Date.now() });   // claim the slot first
+    const t0 = Date.now();
+    try {
+      const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply exactly with: GAGA_15_OK' }] });
+      last = { ok: out.text.includes('GAGA_15_OK'), ms: Date.now() - t0, at: Date.now() };
+    } catch (e) { last = { ok: false, ms: Date.now() - t0, at: Date.now(), error: e.code || 'error' }; }
+    await registryUpsert('gaga-1.5', { verified_at: last.ok ? last.at : null, verified_detail: JSON.stringify(last), health_status: last.ok ? 'healthy' : 'unhealthy', status: last.ok ? 'available' : 'unavailable' });
+  }
+  const lala = await lalaHealth().catch(() => ({ ok: false }));
+  return { configured: true, ok: !!last?.ok, latency_ms: last?.ms ?? null, checked_at: last?.at ?? null, serving: !!last?.ok && !lala.ok };
+}
+
 /** Gaga 1.5 (internal emergency fallback) — admin diagnostics only. */
 async function gagaStatus(lala) {
   const m = await getModel('gaga-1.5');

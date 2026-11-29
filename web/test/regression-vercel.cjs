@@ -633,6 +633,21 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('input[type=email]').fill('owner@example.com'); await p.locator('input[type=password]').first().fill('Adm1n!Recovered9');
     await p.getByRole('button', { name: 'Sign in' }).first().click(); await p.waitForTimeout(1200);
     ok('after the reset, the old session is gone and the new password signs in', await p.locator('#prompt').count() === 1);
+    // Send latency (new chat): the chat-creation call is held back 1.5 s to reproduce a serverless cold start.
+    await p.route('**/api/chats', async (route) => { if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    await p.evaluate(() => { location.hash = '#/'; }); await p.waitForTimeout(700);
+    ok('composer note: "Approx AI is not a human. Please double-check important answers." (no usage counter)',
+      (await p.locator('.composer-note').innerText()).trim() === 'Approx AI is not a human. Please double-check important answers.', await p.locator('.composer-note').innerText());
+    await p.locator('#prompt').fill('latency probe question');
+    const tSend = Date.now();
+    await p.locator('.round.send').click();
+    await p.locator('.msg.user', { hasText: 'latency probe question' }).waitFor({ timeout: 10000 });
+    const visibleMs = Date.now() - tSend;
+    await p.locator('.msg.assistant .bubble').filter({ hasText: /bold|approx/i }).first().waitFor({ timeout: 15000 });
+    const firstTextMs = Date.now() - tSend;
+    ok(`send: own message visible in ${visibleMs} ms (before the 1.5 s chat creation finished)`, visibleMs < 600, String(visibleMs));
+    ok(`send: answer text started after ${firstTextMs} ms`, firstTextMs < 6000, String(firstTextMs));
+    await p.unroute('**/api/chats');
     await p.goto(BASE + '/', { waitUntil: 'networkidle' }); await p.waitForTimeout(900);
     const lay = await p.evaluate(() => ({ w: innerWidth, nav: document.querySelector('nav.bottom-nav') ? 'present' : 'none',
       drawer: (() => { const d = document.getElementById('drawer'); return d ? `${getComputedStyle(d).position}/${getComputedStyle(d).transform}` : 'none'; })(), hash: location.hash }));

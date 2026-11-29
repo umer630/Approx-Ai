@@ -52,7 +52,9 @@ export function registerPlatformRoutes(r) {
       db = e.code === 'database_not_configured' ? 'not_configured' : 'error';
       if (db === 'error') { dbError = describeDbError(e); console.error('[health] database error:', e); }
     }
-    sendJson(res, db === 'ok' ? 200 : 503, { status: db === 'ok' ? 'ok' : 'degraded', service: 'approx-ai-api', version: VERSIONS.backend, database: db,
+    // Internal fallback readiness from a real generation (rate-limited); never names the model or provider.
+    const fallback = db === 'ok' ? await (await import('./modelrouter.js')).fallbackProbe().catch(() => ({ configured: false, ok: false })) : undefined;
+    sendJson(res, db === 'ok' ? 200 : 503, { status: db === 'ok' ? 'ok' : 'degraded', service: 'approx-ai-api', version: VERSIONS.backend, database: db, ...(fallback ? { fallback } : {}),
       ...(dbError ? { database_error: dbError } : {}), ...(foreignKeys ? { foreign_keys: foreignKeys } : {}),
       build_id: config.buildId, public_url: config.publicUrl || null, auth_provider: 'supabase', auth_configured: supabaseConfigured(), auth_callback_url: config.supabase.callbackUrl, mail_transport: config.mail.transport, mail_configured: mailConfigured(), runtime: config.serverless ? 'serverless' : 'server', registry_source: config.registry.source, file_storage: config.files.storage, time: new Date().toISOString() });
   };
@@ -67,6 +69,7 @@ export function registerPlatformRoutes(r) {
     const inference = {};
     for (const m of await listModels()) {
       if (inference[m.family]) continue;
+      if (!admin && (await import('../catalog.js')).catalogModel(m.id)?.selector_visibility === false) continue;   // internal models are not reported to users
       const h = await upstreamHealth(m);
       inference[m.family] = admin ? h : { configured: h.configured, reachable: h.reachable ?? false };
     }
