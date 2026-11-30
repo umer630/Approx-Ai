@@ -19,8 +19,8 @@ test('separate training / runtime / router states; Lala 3.5 is never labelled "N
   }
   const lala = ms.find((m) => m.id === 'lala-3.5');
   assert.equal(lala.training_status, 'trained');
-  assert.equal(lala.runtime_status, 'offline', 'no paired device here → Offline (real health), never "Not trained"');
-  assert.equal(lala.status_label, 'Offline'); assert.notEqual(lala.status_label, 'Not trained');
+  assert.equal(lala.runtime_status, 'offline', 'no paired device here → not available (real health), never "Not trained"');
+  assert.equal(lala.status_label, 'Unavailable'); assert.notEqual(lala.status_label, 'Not trained');
   assert.equal(lala.selectable, false, 'not selectable until real inference is verified');
   assert.equal(ms.some((m) => m.id === 'gaga-1.5'), false, 'selector_visibility false → not in a user list');
   assert.doesNotMatch(JSON.stringify(ms), /gemini|google|generativelanguage|runtime_type|inference_env|ollama_status/i, 'no provider/infrastructure details for users');

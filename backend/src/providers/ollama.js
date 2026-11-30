@@ -65,19 +65,39 @@ export async function lalaHealth() {
   }
   // Lala health state from real evidence: reachable Ollama with the tag installed, plus the outcome of recent real
   // requests through the gateway (a reachable Ollama whose generations fail is NOT "ready").
-  const recent = c.device ? await all("SELECT status FROM inference_jobs WHERE device_id = ? AND op = 'chat' AND status IN ('completed','failed','cancelled') ORDER BY created_at DESC LIMIT 5", c.device.id) : [];
-  // READY needs evidence that a generation really came back through the gateway (the exact-reply check, or a completed
-  // request since the last failure). Reachable + installed but never generated = LALA_REACHABLE_NOT_TESTED.
-  const proven = !!(c.row?.verified_at && now() - c.row.verified_at < 24 * 3600_000) || recent.some((j) => j.status === 'completed');
-  out.state = !out.ok ? 'LALA_UNAVAILABLE' : recent[0] && recent[0].status !== 'completed' ? 'LALA_INFERENCE_FAILED'
-    : recent.some((j) => j.status !== 'completed') ? 'LALA_DEGRADED' : proven ? 'LALA_READY' : 'LALA_REACHABLE_NOT_TESTED';
-  out.verified_by_real_inference = proven;
+  const recent = c.device ? await all("SELECT status, created_at FROM inference_jobs WHERE device_id = ? AND op = 'chat' AND status IN ('completed','failed','cancelled') ORDER BY created_at DESC LIMIT 5", c.device.id) : [];
+  // An outage invalidates the old proof: after Ollama / the agent comes back, Ready needs a NEW real generation.
+  if (!out.ok && c.row?.verified_at) { await run('UPDATE model_registry SET verified_at = NULL WHERE model_id = ?', 'lala-3.5'); c.row.verified_at = null; }
+  // READY needs the exact-reply check (admin test or the automatic check below) since the last outage.
+  const since = c.row?.verified_at || 0;
+  const proven = !!(since && now() - since < 24 * 3600_000);
+  const after = recent.filter((j) => j.created_at > since);
+  // The agent's own real generation on the local Ollama: a failure carries Ollama's exact error (e.g. a broken install).
+  const sc = c.report?.self_check && c.report.self_check.tag === c.model_tag ? c.report.self_check : null;
+  if (sc && !sc.ok && out.ok) out.detail = `${c.model_tag} could not generate on ${c.device?.name || 'the device'}: ${sc.error}`;
+  const auto = out.ok && !proven && !c.direct && c.device ? await autoVerify(c) : null;
+  // The newest real evidence wins: a successful chain check after an older failed self-check means recovered.
+  const since2 = c.row?.verified_at || 0;
+  const proven2 = !!(since2 && now() - since2 < 24 * 3600_000);
+  const after2 = recent.filter((j) => j.created_at > since2);
+  out.state = !out.ok ? 'LALA_UNAVAILABLE'
+    : (sc && !sc.ok && sc.at > since2) || (after2[0] && after2[0].status !== 'completed') || auto?.failed ? 'LALA_INFERENCE_FAILED'
+      : proven2 && after2.some((j) => j.status !== 'completed') ? 'LALA_DEGRADED'
+        : proven2 ? 'LALA_READY' : auto?.pending ? 'LALA_CHECKING' : 'LALA_REACHABLE_NOT_TESTED';
+  if (out.state === 'LALA_INFERENCE_FAILED' && auto?.failed && !(sc && !sc.ok)) out.detail = `${c.model_tag}: ${auto.error}`;
+  out.verified_by_real_inference = proven2;
   out.verified_at = c.row?.verified_at || null;
   out.verified_detail = c.row?.verified_detail || null;
   // Training and inference availability are separate: Lala 3.5 is served as-is by Ollama (no Approx training).
   out.training = 'NOT_TRAINED';
-  out.availability = { LALA_READY: 'Ready', LALA_REACHABLE_NOT_TESTED: 'Reachable — run the real test', LALA_DEGRADED: 'Degraded',
-    LALA_INFERENCE_FAILED: 'Inference failed', LALA_UNAVAILABLE: out.gateway_online === false || !c.device ? 'Offline — connect device' : 'Offline' }[out.state];
+  // UI status: Ready only = real local inference verified.
+  const notInstalled = out.state === 'LALA_UNAVAILABLE' && out.reachable && c.model_tag && !(out.tags || []).includes(c.model_tag);
+  const starting = out.state === 'LALA_UNAVAILABLE' && !!c.report?.starting;
+  out.ui_status = notInstalled ? 'Not Installed' : starting ? 'Starting' : { LALA_READY: 'Ready', LALA_CHECKING: 'Checking', LALA_REACHABLE_NOT_TESTED: 'Checking',
+    LALA_DEGRADED: 'Ready', LALA_INFERENCE_FAILED: 'Error', LALA_UNAVAILABLE: 'Unavailable' }[out.state];
+  out.availability = { LALA_READY: 'Ready', LALA_CHECKING: 'Checking — real test running', LALA_REACHABLE_NOT_TESTED: 'Reachable — run the real test', LALA_DEGRADED: 'Degraded',
+    LALA_INFERENCE_FAILED: 'Error', LALA_UNAVAILABLE: notInstalled ? 'Not installed' : starting ? 'Starting' : out.gateway_online === false || !c.device ? 'Unavailable — connect device' : 'Unavailable' }[out.state];
+  out.self_check = sc;
   out.runtime = c.direct ? 'local (direct Ollama)' : 'local (Ollama via paired device agent)';
   if (c.row) await run('UPDATE model_registry SET health_status = ?, status = ?, last_health_check = ?, updated_at = ? WHERE model_id = ?',
     out.ok ? 'healthy' : 'unhealthy', out.ok ? 'available' : 'unavailable', now(), now(), 'lala-3.5');
@@ -149,4 +169,32 @@ async function directRun(url, tag, op, messages, options, onDelta, signal) {
     }
   }
   return { text, usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
+}
+
+/**
+ * Automatic real check through the whole chain (backend → agent → Ollama → model → back): when Lala is reachable but
+ * not yet proven (first mapping, or after an outage), one exact-reply job is queued; its real result decides.
+ * Returns { pending } while it runs, { failed, error } if it failed, or null after success (verified_at is then set).
+ */
+async function autoVerify(c) {
+  let d = {}; try { d = c.row?.verified_detail ? JSON.parse(c.row.verified_detail) : {}; } catch { d = {}; }
+  if (d.pending) {
+    const j = await one('SELECT status, text, error, created_at, finished_at FROM inference_jobs WHERE id = ?', d.pending);
+    if (j && ['queued', 'running'].includes(j.status) && now() - j.created_at < 3 * 60_000) return { pending: true };
+    if (j && j.status === 'completed' && j.text.includes('LALA_35_OLLAMA_OK')) {
+      const ev = { ok: true, auto: true, model_tag: c.model_tag, device: c.device.name, ollama_version: c.report?.version || null, ms: (j.finished_at || now()) - j.created_at, reply: j.text.trim().slice(0, 200), at: now() };
+      await run('UPDATE model_registry SET verified_at = ?, verified_detail = ? WHERE model_id = ?', now(), JSON.stringify(ev), 'lala-3.5');
+      c.row.verified_at = ev.at; c.row.verified_detail = JSON.stringify(ev);
+      return null;
+    }
+    const error = !j ? 'check job missing' : j.status === 'completed' ? `answered without the marker: "${j.text.trim().slice(0, 80)}"` : j.error || j.status;
+    await run('UPDATE model_registry SET verified_detail = ? WHERE model_id = ?', JSON.stringify({ ok: false, auto: true, error, at: now() }), 'lala-3.5');
+    return { failed: true, error };
+  }
+  if (d.at && now() - d.at < 60_000) return d.ok === false ? { failed: true, error: d.error } : null;   // at most one check a minute
+  const id = newId('inf_');
+  await run("INSERT INTO inference_jobs (id, device_id, model_tag, op, payload, status, created_at) VALUES (?,?,?,'chat',?,'queued',?)",
+    id, c.device.id, c.model_tag, JSON.stringify({ messages: [{ role: 'user', content: 'Reply exactly with: LALA_35_OLLAMA_OK' }], options: { temperature: 0, num_predict: 24 } }), now());
+  await run('UPDATE model_registry SET verified_detail = ? WHERE model_id = ?', JSON.stringify({ pending: id, at: now() }), 'lala-3.5');
+  return { pending: true };
 }

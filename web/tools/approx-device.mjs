@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 
 const CONF = process.env.APPROX_DEVICE_CONFIG || path.join(os.homedir(), '.approx-device.json');
 const WORK = process.env.APPROX_DEVICE_WORKDIR || path.join(os.homedir(), '.approx-device', 'work');
@@ -73,7 +73,57 @@ async function ollamaStatus() {
       loaded: (ps.models || []).map((m) => m.name) };
   } catch (e) { return { reachable: false, error: e.cause?.code || e.message, tags: [], loaded: [] }; }
 }
-const beatBody = async () => ({ ollama: await ollamaStatus() });
+// ---------------------------------------------------------------- real local checks (no "ready" from `ollama list`)
+const MARKER = 'LALA_35_OLLAMA_OK';
+/** One real generation on the local Ollama. Returns { tag, ok, ms, reply, error, at } — error is Ollama's own text. */
+async function selfTest(tag, marker = MARKER) {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(`${OLLAMA}/api/generate`, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(180_000),
+      body: JSON.stringify({ model: tag, prompt: `Reply exactly with: ${marker}`, stream: false, options: { temperature: 0, num_predict: 24 } }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) return { tag, ok: false, ms: Date.now() - t0, error: String(j.error || `HTTP ${r.status}`).slice(0, 300), at: Date.now() };
+    const reply = String(j.response || '').trim();
+    return { tag, ok: reply.includes(marker), ms: Date.now() - t0, reply: reply.slice(0, 200), ...(reply.includes(marker) ? {} : { error: 'model answered without the exact marker' }), at: Date.now() };
+  } catch (e) { return { tag, ok: false, ms: Date.now() - t0, error: e.name === 'TimeoutError' ? 'no answer within 180 s' : (e.cause?.code || e.message), at: Date.now() }; }
+}
+const run = (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 15_000, windowsHide: true }, (err, stdout, stderr) => res({ ok: !err, out: String(stdout || stderr || err?.message || '').trim() })));
+async function findOllama() {
+  const r = process.platform === 'win32' ? await run('where.exe', ['ollama']) : await run('sh', ['-c', 'which -a ollama']);
+  return r.ok ? [...new Set(r.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean))] : [];
+}
+function runnerFiles(exe) {
+  const dir = path.dirname(exe); const name = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+  const candidates = [path.join(dir, name), path.join(dir, 'lib', 'ollama', name), path.join(dir, '..', 'lib', 'ollama', name)];
+  const libDir = [path.join(dir, 'lib', 'ollama'), path.join(dir, '..', 'lib', 'ollama')].find((d) => fs.existsSync(d)) || null;
+  return { llama_server: candidates.find((c) => fs.existsSync(c)) || null, lib_dir: libDir, lib_files: libDir ? fs.readdirSync(libDir).slice(0, 40) : [] };
+}
+
+// Gateway state shared with the heartbeat: the mapped Lala tag (from the server) and the latest real self-check.
+const gw = { tag: null, check: null, lastStart: 0, starting: false };
+async function maybeStartOllama(status) {
+  // Only when Ollama is NOT answering, at most every 5 minutes, one detached `ollama serve` (no duplicates: a second
+  // server could not bind the same port anyway). Disable with APPROX_OLLAMA_AUTOSTART=0.
+  if (status.reachable || process.env.APPROX_OLLAMA_AUTOSTART === '0' || Date.now() - gw.lastStart < 5 * 60_000) return false;
+  const exe = (await findOllama())[0];
+  if (!exe) return false;
+  gw.lastStart = Date.now(); gw.starting = true;
+  log(`Ollama is not running — starting "${exe} serve"`);
+  try { spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch (e) { log(`could not start Ollama: ${e.message}`); gw.starting = false; }
+  setTimeout(() => { gw.starting = false; }, 60_000);
+  return true;
+}
+const beatBody = async () => {
+  const ollama = await ollamaStatus();
+  if (gw.tag) {
+    if (!ollama.reachable) { gw.check = null; await maybeStartOllama(ollama); }   // a restart needs a NEW real check
+    else if (!gw.check || gw.check.tag !== gw.tag || Date.now() - gw.check.at > (gw.check.ok ? 10 * 60_000 : 60_000)) {   // a failure is retried after 1 min
+      gw.check = await selfTest(gw.tag);   // real local generation; Ollama's exact error is reported if it fails
+      log(`self-check ${gw.tag}: ${gw.check.ok ? `OK in ${gw.check.ms} ms` : `FAILED — ${gw.check.error}`}`);
+    }
+  }
+  return { ollama: { ...ollama, starting: gw.starting && !ollama.reachable, self_check: gw.check } };
+};
 
 async function inference(conf, job) {
   const post = (what, body) => api(conf, 'POST', `/api/device/inference/${job.id}/${what}`, body);
@@ -113,7 +163,9 @@ async function inference(conf, job) {
 }
 
 async function agent(conf, once) {
-  const me = await api(conf, 'POST', '/api/device/heartbeat', await beatBody());
+  let me = await api(conf, 'POST', '/api/device/heartbeat', await beatBody());
+  gw.tag = me.lala_model_tag || null;
+  if (gw.tag) me = await api(conf, 'POST', '/api/device/heartbeat', await beatBody());   // first real self-check right away
   log(`connected as "${me.name}" to ${conf.server}.${me.inference_gateway ? ' This computer is the Lala 3.5 gateway (local Ollama).' : ''} Waiting for work… (Ctrl+C to stop)`);
   let beat = Date.now(); let gateway = !!me.inference_gateway; let running = 0;
   for (;;) {
@@ -128,7 +180,7 @@ async function agent(conf, once) {
         }
         if (job) { await handle(conf, job); if (once) return; continue; }
       }
-      if (Date.now() - beat > 15_000) { const hb = await api(conf, 'POST', '/api/device/heartbeat', await beatBody()); gateway = !!hb.inference_gateway; beat = Date.now(); }
+      if (Date.now() - beat > 15_000) { const hb = await api(conf, 'POST', '/api/device/heartbeat', await beatBody()); gateway = !!hb.inference_gateway; gw.tag = hb.lala_model_tag || null; beat = Date.now(); }
     } catch (e) {
       log(`error: ${e.message} — retrying`);
       if (/revoked|Unknown/i.test(e.message)) process.exit(1);
@@ -151,10 +203,31 @@ if (cmd === 'pair') {
 } else if (cmd === 'run') {
   if (!fs.existsSync(CONF)) { console.error('Not paired yet: node approx-device.mjs pair <CODE>'); process.exit(2); }
   await agent(JSON.parse(fs.readFileSync(CONF, 'utf8')), args.includes('--once'));
+} else if (cmd === 'doctor') {
+  // Local diagnosis of the Ollama install + real generations: node approx-device.mjs doctor [model …]
+  const models = args.slice(1).filter((a) => !a.startsWith('--'));
+  const exes = await findOllama();
+  console.log(`Ollama executable(s): ${exes.length ? exes.join(' | ') : 'NOT FOUND on PATH'}`);
+  for (const exe of exes) {
+    const v = await run(exe, ['--version']);
+    const rf = runnerFiles(exe);
+    console.log(`  ${exe}\n    version: ${v.out.replace(/\s+/g, ' ')}\n    llama-server: ${rf.llama_server || 'MISSING'}\n    runtime dir: ${rf.lib_dir || 'MISSING'}${rf.lib_files.length ? ` (${rf.lib_files.length} entries)` : ''}`);
+  }
+  const st = await ollamaStatus();
+  console.log(`Ollama server (${OLLAMA}): ${st.reachable ? `reachable, version ${st.version}` : `NOT reachable (${st.error})`}`);
+  console.log(`Installed models: ${st.tags.map((x) => x.name).join(', ') || 'none'}`);
+  const want = models.length ? models : ['phi4-mini', 'lala-3.5'].filter((m) => st.tags.some((x) => x.name === m || x.name === `${m}:latest`));
+  const results = [];
+  for (const m of want) {
+    const r = await selfTest(m);
+    results.push(r);
+    console.log(`Real generation ${m}: ${r.ok ? `PASS in ${r.ms} ms — reply "${r.reply}"` : `FAIL — ${r.error}`}`);
+  }
+  console.log(JSON.stringify({ executables: exes.map((e) => ({ path: e, ...runnerFiles(e) })), server: st, generations: results }, null, 2));
 } else if (cmd === 'ollama') {
   console.log(JSON.stringify(await ollamaStatus(), null, 2));   // local check only: what this agent would report
 } else if (cmd === 'forget') {
   fs.rmSync(CONF, { force: true }); log('device token deleted (also remove the device in Approx → Code → Devices)');
 } else {
-  console.log('Approx device agent\n  node approx-device.mjs pair <CODE> [--server URL]\n  node approx-device.mjs run [--once]\n  node approx-device.mjs ollama   (show local Ollama status)\n  node approx-device.mjs forget');
+  console.log('Approx device agent\n  node approx-device.mjs pair <CODE> [--server URL]\n  node approx-device.mjs run [--once]\n  node approx-device.mjs ollama   (show local Ollama status)\n  node approx-device.mjs doctor [model …]   (diagnose the Ollama install + real test generations)\n  node approx-device.mjs forget');
 }

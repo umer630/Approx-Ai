@@ -18,13 +18,22 @@ import { resetLalaHealthCache } from '../src/providers/ollama.js';
 const TAG = 'lala-standin:1b';
 const loaded = new Set();
 let slowMs = 0;
+let brokenRuntime = false;   // simulates the Windows install missing llama-server
 const ollama = http.createServer(async (rq, rs) => {
   let body = ''; for await (const c of rq) body += c;
   const j = body ? JSON.parse(body) : {};
   if (rq.url === '/api/version') return rs.end(JSON.stringify({ version: '0.0.0-standin' }));
   if (rq.url === '/api/tags') return rs.end(JSON.stringify({ models: [{ name: TAG, size: 1, modified_at: '2026-11-28T00:00:00Z' }] }));
   if (rq.url === '/api/ps') return rs.end(JSON.stringify({ models: [...loaded].map((name) => ({ name })) }));
-  if (rq.url === '/api/generate') { if (j.keep_alive === 0) loaded.delete(j.model); else loaded.add(j.model); return rs.end(JSON.stringify({ done: true })); }
+  if (rq.url === '/api/generate') {
+    if (j.prompt) {   // the agent's self-check (like real Ollama: a non-streamed generation)
+      if (j.model !== TAG) { rs.statusCode = 404; return rs.end(JSON.stringify({ error: `model '${j.model}' not found` })); }
+      if (brokenRuntime) { rs.statusCode = 500; return rs.end(JSON.stringify({ error: 'llama-server binary not found' })); }
+      const exact = /Reply exactly with: (\S+)/.exec(j.prompt)?.[1];
+      return rs.end(JSON.stringify({ model: j.model, response: exact || 'ok', done: true }));
+    }
+    if (j.keep_alive === 0) loaded.delete(j.model); else loaded.add(j.model); return rs.end(JSON.stringify({ done: true }));
+  }
   if (rq.url === '/api/chat') {
     if (j.model !== TAG) { rs.statusCode = 404; return rs.end(JSON.stringify({ error: `model '${j.model}' not found` })); }
     loaded.add(j.model);
@@ -65,7 +74,11 @@ test('Lala 3.5 gateway: agent reports Ollama, admin maps the installed tag, real
   assert.equal(bad.status, 409); assert.equal(bad.data.error.code, 'tag_not_installed');
   const ok = await req('POST', '/api/admin/model-router/lala', { token: admin.token, body: { device_id: dev.id, model_tag: TAG } });
   assert.equal(ok.status, 200, JSON.stringify(ok.data)); assert.equal(ok.data.health.ok, true, ok.data.health.detail);
-  assert.equal(ok.data.health.state, 'LALA_REACHABLE_NOT_TESTED', 'reachable + installed is not READY until a generation comes back');
+  assert.equal(ok.data.health.state, 'LALA_CHECKING', 'reachable + installed is not READY: an automatic real check is queued');
+  assert.equal(ok.data.health.ui_status, 'Checking');
+  // The automatic check runs through the whole chain (backend → agent → Ollama → back) and only then: Ready.
+  const auto = await until(async () => { const s = (await req('GET', '/api/admin/model-router', { token: admin.token })).data.lala; return s.state === 'LALA_READY' ? s : null; }, 'automatic real check');
+  assert.match(auto.verified_detail, /LALA_35_OLLAMA_OK/);
   assert.equal(ok.data.health.training, 'NOT_TRAINED');
   // Exact-reply check (MOCK: the stand-in echoes the requested token; on the owner's laptop this is the real model).
   const ver = (await req('POST', '/api/admin/model-router/lala/test', { token: admin.token, body: { op: 'verify' } })).data;
@@ -80,6 +93,18 @@ test('Lala 3.5 gateway: agent reports Ollama, admin maps the installed tag, real
   assert.equal(stream.ok, true); assert.ok(stream.deltas >= 2, `streamed in ${stream.deltas} deltas`);
   const ready = (await req('GET', '/api/admin/model-router', { token: admin.token })).data.lala;
   assert.equal(ready.state, 'LALA_READY'); assert.equal(ready.verified_by_real_inference, true, '(stand-in Ollama in this test)');
+  // Broken Ollama runtime (e.g. llama-server missing): the agent's real self-check reports Ollama's exact error.
+  brokenRuntime = true;
+  await db.run("UPDATE model_registry SET verified_at = NULL, verified_detail = NULL WHERE model_id = 'lala-3.5'");
+  await db.run("UPDATE inference_jobs SET status = 'failed', error = 'llama-server binary not found' WHERE status IN ('queued','running')");
+  resetLalaHealthCache();
+  const broken = await until(async () => { resetLalaHealthCache(); const s = (await req('GET', '/api/admin/model-router', { token: admin.token })).data.lala; return s.state === 'LALA_INFERENCE_FAILED' && /llama-server binary not found/.test(s.detail) ? s : null; }, 'self-check failure reported', 40000);
+  assert.equal(broken.ui_status, 'Error');
+  brokenRuntime = false;
+  await db.run("UPDATE model_registry SET verified_detail = NULL WHERE model_id = 'lala-3.5'");
+  let lastSeen = null;
+  await until(async () => { resetLalaHealthCache(); lastSeen = (await req('GET', '/api/admin/model-router', { token: admin.token })).data.lala; return lastSeen.state === 'LALA_READY'; }, 'recovers after a new real check (agent retries a failed self-check after 60 s)', 100000)
+    .catch((e) => { throw new Error(`${e.message}: ${JSON.stringify({ state: lastSeen?.state, detail: lastSeen?.detail, vd: lastSeen?.verified_detail, sc: lastSeen?.self_check })}`); });
   assert.equal((await req('POST', '/api/admin/model-router/lala/test', { token: admin.token, body: { op: 'unload' } })).data.ok, true);
   assert.equal(loaded.has(TAG), false, 'unload reached Ollama');
   assert.equal((await req('POST', '/api/admin/model-router/lala/test', { token: admin.token, body: { op: 'load' } })).data.ok, true);
@@ -114,6 +139,8 @@ test('timeouts and gateway loss are reported honestly (no fake responses)', asyn
   assert.equal(down.ok, false); assert.equal(down.error.status, 503); assert.match(down.error.message, /offline/);
   const m = (await req('GET', '/api/models', { token: user.token })).data.models.find((x) => x.id === 'lala-3.5');
   assert.equal(m.selectable, false, 'an offline Lala is never shown as online');
+  assert.equal((await db.one("SELECT verified_at FROM model_registry WHERE model_id = 'lala-3.5'")).verified_at, null, 'an outage clears the old Ready proof: after restart a NEW real check is required');
+  assert.equal(m.status_label, 'Unavailable');
 });
 
 // ---------------------------------------------------------------- transformation + fallback (simulated providers)

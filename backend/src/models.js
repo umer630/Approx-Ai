@@ -88,7 +88,8 @@ export async function modelStatus(m) {
   if (m.available === 0) return { status: 'offline', reason: 'disabled by an administrator' };
   if (isOllamaModel(m)) {
     const h = await lalaHealthCached();
-    return h.state === 'LALA_READY' ? { status: 'online', reason: h.detail } : { status: 'offline', reason: h.availability || h.detail };
+    return h.state === 'LALA_READY' || h.state === 'LALA_DEGRADED' ? { status: 'online', reason: h.detail, label: 'Ready' }
+      : { status: 'offline', reason: h.detail, label: h.ui_status || 'Unavailable' };
   }
   const up = upstreamFor(m);
   if (up && (up.managed ? config.registry.source === 'inference' : true)) await upstreamHealth(m);
@@ -160,7 +161,8 @@ export async function modelsForUser(user) {
           : chain.includes(m.id) ? (m.id === firstHealthyFallback || (firstHealthyFallback && chain.indexOf(m.id) < chain.indexOf(firstHealthyFallback)) ? 'fallback' : 'inactive') : 'inactive';
         const runtime = runtime0 === 'ready' && router === 'primary' ? 'active' : runtime0;
         const training = trainingStatus(c, lcRow);
-        const label = ['ready', 'active'].includes(runtime) ? RUNTIME_LABEL[runtime] : training === 'training' ? 'Training' : RUNTIME_LABEL[runtime];
+        // Models with their own readiness words (Lala 3.5: Not Installed / Starting / Checking / Unavailable / Error).
+        const label = ['ready', 'active'].includes(runtime) ? RUNTIME_LABEL[runtime] : st.label ? st.label : training === 'training' ? 'Training' : RUNTIME_LABEL[runtime];
         return { display_name: m.name, training_status: training, training_label: TRAINING_LABEL[training], runtime_status: runtime, runtime_label: RUNTIME_LABEL[runtime],
           router_status: router, router_label: ROUTER_LABEL[router], status_label: label };
       })(),

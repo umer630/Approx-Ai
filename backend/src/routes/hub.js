@@ -252,11 +252,15 @@ export function registerHubRoutes(r) {
       const o = b.ollama;
       const clean = { reachable: !!o.reachable, version: o.version ? String(o.version).slice(0, 40) : null, error: o.error ? String(o.error).slice(0, 200) : null,
         tags: (Array.isArray(o.tags) ? o.tags : []).slice(0, 100).map((x) => ({ name: String(x.name || x).slice(0, 120), size: Number(x.size) || null, modified_at: x.modified_at ? String(x.modified_at).slice(0, 40) : null })),
-        loaded: (Array.isArray(o.loaded) ? o.loaded : []).slice(0, 20).map((x) => String(x.name || x).slice(0, 120)) };
+        loaded: (Array.isArray(o.loaded) ? o.loaded : []).slice(0, 20).map((x) => String(x.name || x).slice(0, 120)),
+        starting: !!o.starting,
+        // The agent's own real generation on its local Ollama (exact error text from Ollama when it fails).
+        self_check: o.self_check && typeof o.self_check === 'object' ? { tag: String(o.self_check.tag || '').slice(0, 120), ok: !!o.self_check.ok, ms: Number(o.self_check.ms) || null,
+          reply: o.self_check.reply ? String(o.self_check.reply).slice(0, 200) : null, error: o.self_check.error ? String(o.self_check.error).slice(0, 300) : null, at: Number(o.self_check.at) || ts() } : null };
       await run('UPDATE devices SET ollama_status = ?, ollama_checked_at = ? WHERE id = ?', JSON.stringify(clean), ts(), d.id);
     }
-    const gw = await one("SELECT model_id FROM model_registry WHERE gateway_device_id = ?", d.id).catch(() => null);
-    sendJson(res, 200, { device_id: d.id, name: d.name, inference_gateway: !!gw });
+    const gw = await one("SELECT model_id, model_tag FROM model_registry WHERE gateway_device_id = ?", d.id).catch(() => null);
+    sendJson(res, 200, { device_id: d.id, name: d.name, inference_gateway: !!gw, lala_model_tag: gw?.model_tag || null });
   });
   // The agent asks for its next job: the command, and the repository files to run it on.
   r.get('/api/device/jobs/next', async (req, res) => {

@@ -88,6 +88,7 @@ export function registerModelRouterRoutes(r) {
       deviceId = d.id;
     } else if (!(process.env.APPROX_OLLAMA_URL)) throw bad('device_id is required (APPROX_OLLAMA_URL is not set on this server)');
     await registryUpsert(LALA, { model_tag: tag, gateway_device_id: deviceId, provider: 'ollama', fallback_enabled: 1 });
+    await run("UPDATE model_registry SET verified_at = NULL, verified_detail = NULL WHERE model_id = ?", LALA);   // a new mapping needs a new real check
     resetLalaHealthCache();
     await audit(admin.id, admin.id, 'model.lala_mapped', LALA, clientIp(req), { model_tag: tag, device_id: deviceId });
     sendJson(res, 200, { status: 'mapped', health: await lalaHealth() });

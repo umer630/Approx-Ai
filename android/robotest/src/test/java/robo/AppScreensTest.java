@@ -388,7 +388,7 @@ public class AppScreensTest {
         java.util.List<String> items = new java.util.ArrayList<>();
         for (int i = 0; i < pd.getListView().getAdapter().getCount(); i++) items.add(String.valueOf(pd.getListView().getAdapter().getItem(i)));
         assertTrue("registry model listed: " + items, items.contains("Nova 2.0 — Training · Training: Training"));
-        assertTrue("Lala real state: " + items, items.contains("Lala 3.5 — Offline · Training: Trained"));
+        assertTrue("Lala real state: " + items, items.contains("Lala 3.5 — Unavailable · Training: Trained"));
         for (String it : items) assertFalse("no Gaga / provider in the picker: " + it, it.contains("Gaga") || it.toLowerCase().contains("gemini"));
         pd.dismiss(); idle();
         // 1–2. Code → Add device: a real pairing code from the server.
