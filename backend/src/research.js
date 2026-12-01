@@ -32,7 +32,15 @@ export function stripModelSources(text) {
 
 /** The Sources section: cited pages first (in citation number order), then pages read but not cited, then failures. */
 export function sourcesSection(report, read, failed) {
-  const cited = new Set([...String(report).matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])).filter((n) => n >= 1 && n <= read.length));
+  // Citations: [2], [1, 3], [1][2], [2–4] / [2-4].
+  const nums = [];
+  for (const m of String(report).matchAll(/\[(\d{1,2}(?:\s*(?:,|–|-|;)\s*\d{1,2})*)\]/g)) {
+    for (const part of m[1].split(/\s*[,;]\s*/)) {
+      const r = /^(\d+)\s*[–-]\s*(\d+)$/.exec(part);
+      if (r) { for (let i = Number(r[1]); i <= Math.min(Number(r[2]), Number(r[1]) + 10); i++) nums.push(i); } else nums.push(Number(part));
+    }
+  }
+  const cited = new Set(nums.filter((n) => n >= 1 && n <= read.length));
   const line = (s) => `- [${s.n}] [${mdText(s.title)}](${mdUrl(s.url)}) — ${mdText(s.site_name)}${s.published ? ` · Published ${s.published}` : ''}`;
   const used = read.filter((s) => cited.has(s.n));
   const other = read.filter((s) => !cited.has(s.n));

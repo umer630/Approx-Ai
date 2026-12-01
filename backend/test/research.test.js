@@ -39,7 +39,7 @@ const model = await serve(async (rq, rs) => {   // stand-in answer model: cites 
   let b = ''; for await (const c of rq) b += c;
   if (rq.url.endsWith('/models')) { rs.setHeader('content-type', 'application/json'); return rs.end('{"data":[]}'); }
   const j = JSON.parse(b); lastPrompt = j.messages.map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
-  const answer = 'JWST launched on 25 December 2021 [1]. It operates near the Sun–Earth L2 point [2].\n\n## Sources\n1. [Made up](https://invented.example/fake)';
+  const answer = 'JWST launched on 25 December 2021 [1]. It operates near the Sun–Earth L2 point [1, 2].\n\n## Sources\n1. [Made up](https://invented.example/fake)';
   rs.setHeader('content-type', 'text/event-stream');
   rs.end(`data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\ndata: [DONE]\n\n`);
 });

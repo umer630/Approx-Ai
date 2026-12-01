@@ -112,8 +112,9 @@ function isoDate(v) {
 export function readHtml(html, url) {
   const host = (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } })();
   const ld = [...html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join(' ');
-  const published = isoDate(meta(html, 'article:published_time', 'datePublished', 'pubdate', 'publishdate', 'date', 'dc.date', 'DC.date.issued', 'citation_publication_date', 'og:updated_time'))
-    || isoDate(/"datePublished"\s*:\s*"([^"]+)"/.exec(ld)?.[1]) || isoDate(/<time[^>]+datetime=["']([^"']+)["']/i.exec(html)?.[1]);
+  // Only an explicitly declared PUBLICATION date counts (never a modified date or a random <time> on the page).
+  const published = isoDate(meta(html, 'article:published_time', 'datePublished', 'pubdate', 'publishdate', 'date', 'dc.date', 'DC.date.issued', 'citation_publication_date'))
+    || isoDate(/"datePublished"\s*:\s*"([^"]+)"/.exec(ld)?.[1]);
   const title = meta(html, 'og:title', 'twitter:title') || ent(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim() || url;
   const site = meta(html, 'og:site_name', 'application-name') || host;
   const main = /<article[\s>][\s\S]*?<\/article>/i.exec(html)?.[0] || /<main[\s>][\s\S]*?<\/main>/i.exec(html)?.[0] || html;
