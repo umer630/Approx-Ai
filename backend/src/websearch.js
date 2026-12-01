@@ -170,7 +170,7 @@ const wiki = { id: 'wikipedia', run: async (q, n) => {
   const base = env('SEARCH_WIKI_URL', 'https://en.wikipedia.org');
   const j = await getJson(`${base}/w/api.php?action=query&list=search&format=json&utf8=1&srlimit=${Math.min(n, 5)}&srsearch=${encodeURIComponent(q)}`,
     { headers: { 'user-agent': 'ApproxResearch/1.1 (https://approx-ai.vercel.app)' } });
-  return (j.query?.search || []).map((x) => ({ title: x.title, url: `${base}/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`, snippet: decode(x.snippet), date: x.timestamp }));
+  return (j.query?.search || []).map((x) => ({ title: x.title, url: `${base}/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`, snippet: decode(x.snippet), date: null }));   // the API's timestamp is the LAST EDIT, not a publication date
 } };
 
 const STOP = new Set('the and for are was were with what when where which who whom whose why how does did do this that these those from into onto about over under than then there their they them have has had its it is be been being an a of to in on at by or as not can could should would will may might also any all some more most such very just your you our we i me my he she his her'.split(' '));
