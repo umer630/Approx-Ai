@@ -14,7 +14,7 @@ const mdUrl = (u) => String(u).replace(/\(/g, '%28').replace(/\)/g, '%29').repla
 export async function readPages(candidates, { timeoutMs = 8000 } = {}) {
   const settled = await Promise.all(candidates.map(async (c) => {
     try {
-      const page = await safeFetchText(c.url, { timeoutMs, maxBytes: 1_500_000 });
+      const page = await safeFetchText(c.url, { timeoutMs, maxBytes: 1_500_000, truncate: true });
       const info = page.contentType.includes('html') ? readHtml(page.body, page.url)
         : { title: c.title || page.url, site_name: new URL(page.url).hostname.replace(/^www\./, ''), published: null, text: page.body };
       if (info.text.length < 200) throw new Error('the page has too little readable text');

@@ -41,7 +41,7 @@ function guardedLookup(hostname, opts, cb) {
   });
 }
 
-export async function safeFetchText(rawUrl, { maxBytes = 1_000_000, timeoutMs = 10_000, redirects = 3 } = {}) {
+export async function safeFetchText(rawUrl, { maxBytes = 1_000_000, timeoutMs = 10_000, redirects = 3, truncate = false } = {}) {
   let url;
   try { url = new URL(rawUrl); } catch { throw new Error('Invalid URL'); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only http(s) URLs are allowed');
@@ -55,19 +55,28 @@ export async function safeFetchText(rawUrl, { maxBytes = 1_000_000, timeoutMs = 
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirects <= 0) return reject(new Error('Too many redirects'));
-        return resolve(safeFetchText(new URL(res.headers.location, url).toString(), { maxBytes, timeoutMs, redirects: redirects - 1 }));
+        return resolve(safeFetchText(new URL(res.headers.location, url).toString(), { maxBytes, timeoutMs, redirects: redirects - 1, truncate }));
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error(`HTTP ${res.statusCode}`)); }
       const ct = String(res.headers['content-type'] || '');
       if (!/text\/(html|plain)|application\/xhtml/.test(ct)) { res.resume(); return reject(new Error(`Unsupported content type ${ct}`)); }
       let size = 0;
       const chunks = [];
-      res.on('data', (c) => { size += c.length; if (size > maxBytes) { req.destroy(new Error('Response too large')); } else chunks.push(c); });
-      res.on('end', () => resolve({ url: url.toString(), contentType: ct, body: Buffer.concat(chunks).toString('utf8') }));
-      res.on('error', reject);
+      let done = false;
+      const finish = (truncated) => { if (done) return; done = true; resolve({ url: url.toString(), contentType: ct, truncated, body: Buffer.concat(chunks).toString('utf8') }); };
+      res.on('data', (c) => {
+        if (done) return;
+        size += c.length;
+        if (size <= maxBytes) { chunks.push(c); return; }
+        if (!truncate) { req.destroy(new Error('Response too large')); return; }
+        chunks.push(c.subarray(0, c.length - (size - maxBytes)));   // keep the first maxBytes (research reads the beginning)
+        finish(true); req.destroy();
+      });
+      res.on('end', () => finish(false));
+      res.on('error', (e) => { if (!done) reject(e); });
     });
     req.on('timeout', () => req.destroy(new Error('Timed out')));
-    req.on('error', reject);
+    req.on('error', reject);   // after a truncated resolve this is a no-op
   });
 }
 

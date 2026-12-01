@@ -30,6 +30,7 @@ const web = await serve(async (rq, rs) => {
       <body><nav>Home | News</nav><article><h1>JWST launch</h1><p>${'The James Webb Space Telescope launched on 25 December 2021 from Kourou on an Ariane 5 rocket. '.repeat(6)}</p></article></body></html>`);
   }
   if (u.pathname === '/l2') { rs.setHeader('content-type', 'text/html'); return rs.end(`<html><head><title>Sun–Earth L2</title></head><body><main><p>${'Webb operates in a halo orbit around the Sun–Earth L2 point, about 1.5 million km from Earth. '.repeat(5)}</p></main></body></html>`); }
+  if (u.pathname === '/huge') { rs.setHeader('content-type', 'text/html'); return rs.end(`<html><head><title>Huge page</title></head><body><main><p>${'Webb has a 6.5 metre primary mirror. '.repeat(80000)}</p></main></body></html>`); }
   if (u.pathname === '/forbidden') { rs.statusCode = 403; return rs.end('no'); }
   rs.statusCode = 404; rs.end('');
 });
@@ -44,7 +45,7 @@ const model = await serve(async (rq, rs) => {   // stand-in answer model: cites 
 const P = `http://127.0.0.1:${web.address().port}`;
 Object.assign(process.env, {
   GAGA_API_KEY: 'test-only', GAGA_API_URL: `http://127.0.0.1:${model.address().port}`,
-  SEARCH_DDG_URL: `${P}/html/`, SEARCH_WIKI_URL: P, SEARCH_GROUNDING_URL: `${P}/nogrounding`, APPROX_RESEARCH_ALLOW_PRIVATE: '1',
+  SEARCH_DDG_URL: `${P}/html/`, SEARCH_WIKI_URL: P, SEARCH_DDG_LITE_URL: `${P}/nolite`, SEARCH_BING_URL: `${P}/nobing`, SEARCH_MOJEEK_URL: `${P}/nomojeek`, SEARCH_GROUNDING_URL: `${P}/nogrounding`, APPROX_RESEARCH_ALLOW_PRIVATE: '1',
 });
 after(() => { web.close(); model.close(); close(); });
 
@@ -78,9 +79,13 @@ test('research: falls back to the next search service when the first one returns
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual(r.data.search.providers_used, ['wikipedia']);
   assert.ok(r.data.search.tried.some((t) => t.step === 'web' && !t.ok));
+  for (const st of ['web-lite', 'web-b', 'web-m']) assert.ok(r.data.search.tried.some((t) => t.step === st && !t.ok), st);
   assert.match(r.data.report, /## Sources[\s\S]*\/wiki\/Webb_page/);
   const r2 = await req('POST', '/api/research', { token: u.token, body: { query: 'What does this page say?', urls: [`${P}/l2`] } });
   assert.equal(r2.status, 200); assert.equal(r2.data.search, null); assert.equal(r2.data.sources[0].url, `${P}/l2`);
+  // A page larger than the reading limit is read from its beginning instead of being rejected.
+  const big = await req('POST', '/api/research', { token: u.token, body: { query: 'Mirror size?', urls: [`${P}/huge`] } });
+  assert.equal(big.status, 200, JSON.stringify(big.data)); assert.equal(big.data.sources[0].title, 'Huge page');
   // Nothing readable → an honest error, never an answer without sources.
   const r3 = await req('POST', '/api/research', { token: u.token, body: { query: 'Unreadable', urls: [`${P}/forbidden`] } });
   assert.equal(r3.status, 422); assert.equal(r3.data.error.code, 'no_sources');

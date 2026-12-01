@@ -67,6 +67,80 @@ const duck = { id: 'web', run: async (q) => {
   return res;
 } };
 
+// Other keyless engines (each is tried only when the previous ones found too little).
+async function getHtml(url, ms = 6000) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(ms), redirect: 'follow', headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml', 'accept-language': 'en-US,en;q=0.9' } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.text();
+}
+const unwrapDuck = (href) => {
+  let h = decode(href); if (h.startsWith('//')) h = `https:${h}`;
+  try { const u = new URL(h); if (u.hostname.endsWith('duckduckgo.com') && u.pathname === '/l/') return u.searchParams.get('uddg') || ''; } catch { return ''; }
+  return h;
+};
+export function parseDuckLite(html) {
+  const out = [];
+  const re = /<a[^>]+href=["']([^"']+)["'][^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>|<a[^>]+class=['"]result-link['"][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const url = httpUrl(unwrapDuck(m[1] || m[3]));
+    if (!url || /duckduckgo\.com\/y\.js|[?&]ad_domain=/.test(url)) continue;
+    const after = html.slice(re.lastIndex, re.lastIndex + 2000);
+    const snip = /class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/i.exec(after);
+    out.push({ title: decode(m[2] || m[4]), url, snippet: snip ? decode(snip[1]) : '' });
+  }
+  return out;
+}
+const duckLite = { id: 'web-lite', run: async (q) => {
+  const res = parseDuckLite(await getHtml(`${env('SEARCH_DDG_LITE_URL', 'https://lite.duckduckgo.com/lite/')}?q=${encodeURIComponent(q)}&kl=us-en`));
+  if (!res.length) throw new Error('no results');
+  return res;
+} };
+const unwrapBing = (href) => {
+  try {
+    const u = new URL(decode(href));
+    if (/bing\.com$/.test(u.hostname) && u.pathname.startsWith('/ck/')) {
+      const p = u.searchParams.get('u') || '';
+      if (p.startsWith('a1')) return Buffer.from(p.slice(2).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    }
+    return u.toString();
+  } catch { return ''; }
+};
+export function parseBing(html) {
+  const out = [];
+  for (const block of html.split(/<li[^>]+class="b_algo[^"]*"/i).slice(1)) {
+    const a = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
+    if (!a) continue;
+    const url = httpUrl(unwrapBing(a[1]));
+    if (!url || /bing\.com\//.test(url)) continue;
+    const snip = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(block);
+    out.push({ title: decode(a[2]), url, snippet: snip ? decode(snip[1]) : '' });
+  }
+  return out;
+}
+const bing = { id: 'web-b', run: async (q) => {
+  const res = parseBing(await getHtml(`${env('SEARCH_BING_URL', 'https://www.bing.com/search')}?q=${encodeURIComponent(q)}&setlang=en&cc=US`));
+  if (!res.length) throw new Error('no results');
+  return res;
+} };
+export function parseMojeek(html) {
+  const out = [];
+  const re = /<a[^>]+class="title"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>|<a[^>]+href="([^"]+)"[^>]+class="title"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const url = httpUrl(decode(m[1] || m[3]));
+    if (!url) continue;
+    const snip = /<p class="s"[^>]*>([\s\S]*?)<\/p>/i.exec(html.slice(re.lastIndex, re.lastIndex + 2000));
+    out.push({ title: decode(m[2] || m[4]), url, snippet: snip ? decode(snip[1]) : '' });
+  }
+  return out;
+}
+const mojeek = { id: 'web-m', run: async (q) => {
+  const res = parseMojeek(await getHtml(`${env('SEARCH_MOJEEK_URL', 'https://www.mojeek.com/search')}?q=${encodeURIComponent(q)}`));
+  if (!res.length) throw new Error('no results');
+  return res;
+} };
+
 // ---------------------------------------------------------------- 3. grounded search through the server's model key
 async function resolveRedirect(u, ms = 4000) {
   try {
@@ -101,10 +175,12 @@ const wiki = { id: 'wikipedia', run: async (q, n) => {
 
 /** Search the web. Returns { results, providers_used, tried: [{provider, ok, count|error}] }. Never invents a result. */
 export async function webSearch(query, { limit = 6, minResults = 3 } = {}) {
-  const chain = [configuredProvider(), duck, grounded.available() ? grounded : null, wiki].filter(Boolean);
+  const chain = [configuredProvider(), duck, duckLite, bing, mojeek, grounded.available() ? grounded : null, wiki].filter(Boolean);
+  const t0 = Date.now();
   const results = []; const seen = new Set(); const tried = []; const used = [];
   for (const p of chain) {
     if (results.length >= minResults) break;
+    if (p !== wiki && Date.now() - t0 > 15_000) { tried.push({ provider: p.id, ok: false, error: 'skipped: search time budget used' }); continue; }
     try {
       const got = (await p.run(query, limit)).filter((x) => x && httpUrl(x.url));
       let added = 0;
