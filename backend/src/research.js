@@ -46,7 +46,7 @@ export function sourcesSection(report, read, failed) {
   const other = read.filter((s) => !cited.has(s.n));
   let out = '## Sources\n';
   if (used.length) out += used.map(line).join('\n');
-  else out += '_The answer did not cite a specific source by number; these are the pages it was written from:_\n' + read.map(line).join('\n');
+  else out += '*The answer did not cite a specific source by number; these are the pages it was written from:*\n' + read.map(line).join('\n');
   if (used.length && other.length) out += '\n\n**Also read (not cited):**\n' + other.map(line).join('\n');
   if (failed.length) out += '\n\n**Could not be accessed:**\n' + failed.map((f) => `- ${mdUrl(f.url)} — ${mdText(f.error)}`).join('\n');
   return { markdown: out, cited: [...cited].sort((a, b) => a - b) };

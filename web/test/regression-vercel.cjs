@@ -39,13 +39,23 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     for (const p of MOCK ? [JSON.stringify(MOCK)] : REPLY) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
+  // Research stand-in: a search results page + two readable web pages (no open internet in the test machine).
+  const webS = await listen(async (req, res) => {
+    const W = `http://127.0.0.1:${webS.address().port}`;
+    if (req.url.startsWith('/html/')) { res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end(['tides', 'moon'].map((x) => `<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${W}/${x}`)}">Ocean tides and the Moon (${x})</a><a class="result__snippet">Why ocean tides happen</a></div>`).join('')); }
+    if (req.url === '/tides' || req.url === '/moon') { res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end(`<html><head><title>Ocean tides explained (${req.url.slice(1)})</title><meta property="og:site_name" content="Stand-in Science"></head><body><article><p>${'Tides are caused mainly by the Moon\'s gravity pulling on the oceans. '.repeat(12)}</p></article></body></html>`); }
+    res.writeHead(404); res.end('');
+  });
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'approx-reg-'));
   const emu = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, 'vercel-emulator.mjs')], {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, VERCEL: '1', APPROX_ENV: 'test', APPROX_TEST_EPHEMERAL_DB: '1',
       APPROX_DB_URL: `file:${path.join(scratch, 'db.sqlite')}`, APPROX_MODEL_NICK_URL: `http://127.0.0.1:${inf.address().port}/v1`,
       MAIL_TRANSPORT: 'brevo', MAIL_HTTP_ENDPOINT: `http://127.0.0.1:${brevo.address().port}`, MAIL_HTTP_API_KEY: 'test-key',
       MAIL_FROM: 'Approx AI <noreply@example.com>', APPROX_BOOTSTRAP_SUPERADMIN_EMAIL: 'owner@example.com', APPROX_ADMIN_EMAILS: 'owner@example.com', APPROX_PUBLIC_URL: 'https://approx-ai.vercel.app',
-      SUPABASE_URL: supabase.url, SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey },
+      SUPABASE_URL: supabase.url, SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey,
+      SEARCH_DDG_URL: `http://127.0.0.1:${webS.address().port}/html/`, APPROX_RESEARCH_ALLOW_PRIVATE: '1' },
     stdio: ['ignore', 'pipe', 'inherit'] });
   const port = await new Promise((r) => { let o = ''; emu.stdout.on('data', (d) => { o += d; const m = /PORT (\d+)/.exec(o); if (m) r(m[1]); }); });
   const BASE = `http://127.0.0.1:${port}`;
@@ -536,6 +546,16 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       ok(`page ${route} loads`, t.length > 10 && !/Unknown endpoint|Internal error/i.test(t), t.slice(0, 120));
       await p.screenshot({ path: path.join(S, `v-07-${label.toLowerCase()}.png`) });
     }
+    // Research end to end from the UI: question → web search → pages read → answer ending with clickable Sources.
+    await p.goto(BASE + '/#/research', { waitUntil: 'networkidle' }); await p.waitForTimeout(400);
+    await p.locator('textarea[aria-label="Research question"]').fill('Why do ocean tides happen?');
+    await p.locator('#main button', { hasText: 'Research' }).last().click();
+    await p.locator('.research-report').waitFor({ timeout: 30000 }).catch(() => {});
+    const rep = await p.locator('.research-report').innerText().catch(() => '');
+    const links = await p.locator('.research-report a[target="_blank"]').evaluateAll((as) => as.map((a) => [a.textContent, a.href]));
+    ok('Research UI: answer ends with a Sources section', /Sources\s*$/m.test(rep.split('\n').slice(-6).join('\n')) || /\nSources\n/.test(rep), rep.slice(-300));
+    ok('Research UI: sources are real clickable links to the pages read', links.length === 2 && links.every(([t, h]) => /Ocean tides explained/.test(t) && /^http:\/\/127\.0\.0\.1:\d+\/(tides|moon)$/.test(h)), JSON.stringify(links));
+    await p.screenshot({ path: path.join(S, 'v-07b-research-result.png'), fullPage: true });
     await p.goto(BASE + '/#/admin', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
     ok('old client #/admin route is gone (falls back to chat)', await p.locator('#prompt').count() === 1 && !/Admin console/.test(await p.locator('body').innerText()));
 
@@ -694,7 +714,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('login again lands in the workspace', await mp.locator('#prompt').count() === 1);
     ok('no console errors', errs.length === 0, errs.join(' | '));
   } catch (e) { ok('run completed', false, e.stack); }
-  await b.close(); emu.kill(); brevo.close(); inf.close(); supabase.close();
+  await b.close(); emu.kill(); webS.close(); brevo.close(); inf.close(); supabase.close();
   const fails = results.filter((r) => !r[1]);
   console.log(`\n${results.length - fails.length}/${results.length} passed${fails.length ? ' — FAILED: ' + fails.map((f) => f[0]).join('; ') : ''}`);
   process.exit(fails.length ? 1 : 0);
