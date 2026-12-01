@@ -19,10 +19,11 @@ const web = await serve(async (rq, rs) => {
     return rs.end(`<div class="result"><a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad_domain=ads.example&amp;u=x">Sponsored</a></div>
       <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/webb`)}&amp;rut=abc">James Webb Space Telescope &amp; launch</a>
         <a class="result__snippet" href="#">Launched on <b>25 December 2021</b>.</a></div>
-      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/l2`)}">Lagrange point 2</a></div>
-      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/forbidden`)}">Paywalled article</a></div>`);
+      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/l2`)}">Lagrange point 2: James Webb Space Telescope orbit</a></div>
+      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/band`)}">James (band) - Wikipedia</a></div>
+      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${P}/forbidden`)}">Paywalled article on the James Webb telescope launch</a></div>`);
   }
-  if (u.pathname === '/w/api.php') { rs.setHeader('content-type', 'application/json'); return rs.end(JSON.stringify({ query: { search: [{ title: 'Webb page', snippet: 'Space <span>telescope</span>', timestamp: '2024-02-01T00:00:00Z' }] } })); }
+  if (u.pathname === '/w/api.php') { rs.setHeader('content-type', 'application/json'); return rs.end(JSON.stringify({ query: { search: [{ title: 'Webb page', snippet: 'The James Webb Space <span>telescope</span> orbit', timestamp: '2024-02-01T00:00:00Z' }] } })); }
   if (u.pathname === '/wiki/Webb_page') { rs.setHeader('content-type', 'text/html'); return rs.end(`<html><head><title>Webb page</title></head><body><main>${'The telescope orbits the Sun near L2. '.repeat(20)}</main></body></html>`); }
   if (u.pathname === '/webb') {
     rs.setHeader('content-type', 'text/html; charset=utf-8');
@@ -58,6 +59,7 @@ test('research: searches the web, reads pages, answers from them, ends with real
   assert.equal(d.sources.length, 2, 'two pages read');
   assert.equal(d.failed.length, 1); assert.match(d.failed[0].error, /HTTP 403/);
   assert.ok(!d.sources.some((s) => /ads\.example|duckduckgo/.test(s.url)), 'ads and redirect wrappers removed');
+  assert.ok(!d.sources.some((s) => s.url.endsWith('/band')) && !d.failed.some((s) => s.url.endsWith('/band')), 'off-topic result dropped before reading');
   const webb = d.sources.find((s) => s.url.endsWith('/webb'));
   assert.equal(webb.site_name, 'Space Agency'); assert.equal(webb.published, '2022-01-10'); assert.equal(webb.title, 'JWST launch – Space Agency');
   assert.match(lastPrompt, /launched on 25 December 2021 from Kourou/, 'the model was given the page text it read');

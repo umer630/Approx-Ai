@@ -173,23 +173,35 @@ const wiki = { id: 'wikipedia', run: async (q, n) => {
   return (j.query?.search || []).map((x) => ({ title: x.title, url: `${base}/wiki/${encodeURIComponent(x.title.replace(/ /g, '_'))}`, snippet: decode(x.snippet), date: x.timestamp }));
 } };
 
+const STOP = new Set('the and for are was were with what when where which who whom whose why how does did do this that these those from into onto about over under than then there their they them have has had its it is be been being an a of to in on at by or as not can could should would will may might also any all some more most such very just your you our we i me my he she his her'.split(' '));
+export const keywords = (q) => [...new Set(String(q).toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w)))];
+/** Share of the question's keywords that appear in a result's title, snippet or URL (0..1). */
+export function relevance(r, kws) {
+  if (!kws.length) return 1;
+  const hay = `${r.title} ${r.snippet || ''} ${decodeURIComponent(String(r.url).replace(/%(?![0-9a-f]{2})/gi, ''))}`.toLowerCase().replace(/[_/.-]/g, ' ');
+  return kws.filter((k) => hay.includes(k) || (k.length > 5 && hay.includes(k.slice(0, Math.max(5, k.length - 3))))).length / kws.length;
+}
+
 /** Search the web. Returns { results, providers_used, tried: [{provider, ok, count|error}] }. Never invents a result. */
 export async function webSearch(query, { limit = 6, minResults = 3 } = {}) {
   const chain = [configuredProvider(), duck, duckLite, bing, mojeek, grounded.available() ? grounded : null, wiki].filter(Boolean);
   const t0 = Date.now();
   const results = []; const seen = new Set(); const tried = []; const used = [];
+  const kws = keywords(query);
+  const need = kws.length >= 4 ? 0.5 : kws.length >= 2 ? 0.5 : 0;   // off-topic results are dropped, not shown
   for (const p of chain) {
     if (results.length >= minResults) break;
     if (p !== wiki && Date.now() - t0 > 15_000) { tried.push({ provider: p.id, ok: false, error: 'skipped: search time budget used' }); continue; }
     try {
-      const got = (await p.run(query, limit)).filter((x) => x && httpUrl(x.url));
+      const raw = (await p.run(query, limit + 4)).filter((x) => x && httpUrl(x.url));
+      const got = raw.filter((x) => relevance({ ...x, title: decode(x.title), snippet: decode(x.snippet) }, kws) >= need);
       let added = 0;
       for (const x of got) {
         const k = x.url.replace(/#.*$/, '').replace(/\/$/, '');
         if (seen.has(k) || results.length >= limit) continue;
         seen.add(k); results.push({ title: decode(x.title) || new URL(x.url).hostname, url: x.url, snippet: decode(x.snippet).slice(0, 300), date: x.date || null, provider: p.id }); added++;
       }
-      tried.push({ provider: p.id, ok: true, count: got.length });
+      tried.push({ provider: p.id, ok: got.length > 0, count: raw.length, relevant: got.length, ...(got.length ? {} : { error: 'no relevant results' }) });
       if (added) used.push(p.id);
     } catch (e) { tried.push({ provider: p.id, ok: false, error: String(e.message || e).slice(0, 160) }); }
   }
