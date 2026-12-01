@@ -498,3 +498,15 @@ html[data-text-size="large"] body { zoom: 1.15; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .ml6 { margin-left: 6px; }
 .pre-wrap { white-space: pre-wrap; }
+
+/* Dictation bar */
+.mic-wrap { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+.rec-bar { display: inline-flex; align-items: center; gap: 6px; background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 999px; padding: 4px 8px; }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: #d93025; animation: recpulse 1.2s infinite; }
+.rec-clock { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 34px; }
+@keyframes recpulse { 50% { opacity: .35; } }
+@media (max-width: 520px) { .rec-bar { position: absolute; right: 0; bottom: 48px; z-index: 5; } }
+
+.code-new { margin: 8px 0 4px; }
+.code-setup { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 10px; }
+.code-setup > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }

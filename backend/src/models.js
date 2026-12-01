@@ -24,6 +24,15 @@ async function canAnswer(m) {
   if (up.managed && config.registry.source === 'inference') return !!(await servingVersion(m).catch(() => null));
   return !!(await upstreamHealth(m)).reachable;
 }
+/** A healthy model that can see images (registry: modalities.input includes "image"), usable by this user. */
+export async function visionModel(user) {
+  for (const c of registryModels()) {
+    if (!c || c.router_enabled === false || !((c.modalities?.input) || []).includes('image')) continue;
+    const m = await getModel(c.id);
+    if (m && await canUseModel(user, m) && await canAnswer(m)) return m;
+  }
+  return null;
+}
 /** First healthy model of the fallback chain (Lala 3.5, else Gaga 1.5, …) — or null. A higher-priority healthy
  *  fallback automatically disqualifies the ones after it; nothing is stored, so nothing "sticks". */
 export async function fallbackModel() {

@@ -213,7 +213,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('send button is Approx green', await p.locator('.round.send').evaluate((b) => getComputedStyle(b).backgroundColor) === 'rgb(14, 159, 85)');
     ok('desktop: sidebar drawer visible', await p.locator('#drawer').isVisible());
     const menuItems = await p.locator('#drawer .drawer-link').evaluateAll((as) => as.map((a) => a.innerText.replace(/\d+$/, '').trim()));
-    const MENU = ['New chat', 'History', 'Search conversations', 'Projects', 'Approx Code', 'Approx Work', 'Education', 'Artifacts', 'Scheduled tasks', 'Sessions', 'Files', 'Connected tools', 'Settings', 'Help and support'];
+    const MENU = ['New chat', 'Projects', 'Approx Code', 'Artifacts', 'Research', 'Scheduled tasks', 'History', 'Search conversations', 'Approx Work', 'Education', 'Artifacts', 'Scheduled tasks', 'Sessions', 'Files', 'Connected tools', 'Settings', 'Help and support'];
     ok(`menu = central navigation: ${MENU.join(', ')}`, MENU.every((n) => menuItems.includes(n)), menuItems.join(','));
     const drawerText = await p.locator('#drawer').innerText();
     ok('menu: Recents section (no "Recent tasks"/"Other tasks")', /recents/i.test(drawerText) && !/recent tasks|other tasks/i.test(drawerText));
@@ -387,9 +387,15 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.evaluate(() => { location.hash = '#/settings/billing'; }); await p.waitForTimeout(500);
     ok('Billing shows the real plan and names the missing payment backend (no fake payments)', /Free/.test(await p.locator('#main').innerText()) && (await p.locator('#main').innerText()).includes('no payment provider'));
     await p.evaluate(() => { location.hash = '#/settings/capabilities'; }); await p.waitForTimeout(600);
-    ok('Capabilities lists models with real availability', (await p.locator('#main').innerText()).includes('Nick 4.8') && (await p.locator('#main').innerText()).includes('Connectors'));
+    const capText = await p.locator('#main').innerText();
+    ok('Capabilities: simple list of what you can do (no "[object …]", pipelines or providers)', ['Response modes', 'File attachments', 'Image understanding', 'Approx Code', 'Research', 'Background tasks', 'Connectors', 'Video generation'].every((x) => capText.includes(x))
+      && !/\[object|pipeline|ollama|gemini|anthropic|google api/i.test(capText), capText.slice(0, 400));
+    ok('Capabilities: image understanding is NOT claimed without a passed real image test', /Image understanding\s+Not available right now\s+Not available/.test(capText), capText.slice(0, 400));
     await p.evaluate(() => { location.hash = '#/settings/connectors'; }); await p.waitForTimeout(900);
-    ok('Connectors: nothing connected, no secrets shown', (await p.locator('#main').innerText()).includes('No third-party accounts are connected') && !/sb_secret|service_role|api[_ ]?key\s*[:=]/i.test(await p.locator('#main').innerText()));
+    const conText = await p.locator('#main').innerText();
+    ok('Connectors: real directory (Drive, Gmail, Calendar, GitHub, Slack) + custom connector; no internal infrastructure, no secrets',
+      ['Google Drive', 'Gmail', 'Google Calendar', 'GitHub', 'Slack', 'Add custom connector'].every((x) => conText.includes(x)) && /Needs server setup/.test(conText)
+        && !/Ollama|Anthropic|Supabase|Lala|device agent|sb_secret|service_role|api[_ ]?key\s*[:=]/i.test(conText), conText.slice(0, 400));
     await p.evaluate(() => { location.hash = '#/settings/appearance'; }); await p.waitForTimeout(400);
     await p.locator('.option', { hasText: 'Dark' }).click(); await p.waitForTimeout(500);
     ok('Appearance → Dark applies and saves', await p.evaluate(() => document.documentElement.dataset.theme) === 'dark');
@@ -469,7 +475,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('study plan → dated assignments with due-date pickers', await p.locator('input.due').count() === 3, String(await p.locator('input.due').count()));
     await p.waitForTimeout(2200); await p.evaluate(() => { location.hash = '#/w/education'; }); await p.waitForTimeout(900);   // any navigation refreshes the badge
     ok('menu: Settings shows the unread notification count', /^\d+$/.test((await p.locator('a[data-route="#/settings"] .count').innerText().catch(() => '')).trim()));
-    for (const [route, words] of [['#/w/code', ['Approx Code', 'Connect with Claude', 'Repositories', 'Devices', 'Add device', 'Sessions', 'New session']], ['#/w/education', ['Education', 'New study session', 'Courses & subjects', 'Progress']], ['#/sessions', ['Sessions', 'Recent', 'Active', 'Archived']], ['#/artifacts', ['Artifacts', 'Create artifact']], ['#/files', ['Files']]]) {
+    for (const [route, words] of [['#/w/code', ['Approx Code', 'New session', 'Previous sessions', 'Setup']], ['#/w/education', ['Education', 'New study session', 'Courses & subjects', 'Progress']], ['#/sessions', ['Sessions', 'Recent', 'Active', 'Archived']], ['#/artifacts', ['Artifacts', 'Create artifact']], ['#/files', ['Files']]]) {
       await p.evaluate((r) => { location.hash = r; }, route); await p.waitForTimeout(700);
       const t = await p.locator('#main').innerText();
       ok(`page ${route}: ${words.join(', ')}`, words.every((w) => t.toLowerCase().includes(w.toLowerCase())), t.slice(0, 160));
@@ -477,17 +483,17 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(500);
     const setTxt = await p.locator('#main').innerText();
-    ok('Settings grouped: Your account / Preferences / Notifications / AI settings / Connected services / Privacy and data / Billing and usage / Help',
-      ['YOUR ACCOUNT', 'PREFERENCES', 'NOTIFICATIONS', 'AI SETTINGS', 'CONNECTED SERVICES', 'PRIVACY AND DATA', 'BILLING AND USAGE', 'HELP'].every((g) => setTxt.toUpperCase().includes(g)), setTxt.slice(0, 200));
+    ok('Settings: Account / App / Appearance / Help, then Log out', ['ACCOUNT', 'APP', 'APPEARANCE', 'HELP', 'LOG OUT'].every((g) => setTxt.toUpperCase().includes(g)) && !/Reflect|Time and focus|Haptic/.test(setTxt), setTxt.slice(0, 300));
     await p.evaluate(() => { location.hash = '#/settings/about'; }); await p.waitForTimeout(1500);
     const about = await p.locator('#main').innerText();
     ok('About & updates: installed version, latest release status, check button', /Installed version/.test(about) && /Latest release/.test(about) && /Check for updates/.test(about), about.slice(0, 300));
     await p.evaluate(() => { location.hash = '#/settings/connectors'; }); await p.waitForTimeout(900);
     const con = await p.locator('#main').innerText();
-    ok('Connected services: live Lala 3.5 + Claude status (no fake connected)', /Lala 3\.5 \(Ollama\)/.test(con) && /Offline/.test(con) && /Claude \(Anthropic\)/.test(con) && /Not configured/.test(con), con.slice(0, 300));
+    ok('Connected tools page shows no internal models or infrastructure', !/Ollama|Anthropic|Lala 3\.5|Supabase/.test(con), con.slice(0, 300));
     await p.evaluate(() => { location.hash = '#/history'; }); await p.waitForTimeout(900);
     ok('History grouped by date', /Today/.test(await p.locator('#main').innerText()));
     await p.evaluate(() => { location.hash = '#/w/code'; }); await p.waitForTimeout(800);
+    await p.locator('.code-setup > summary').click(); await p.waitForTimeout(200);
     await p.locator('button', { hasText: 'Connect with Claude' }).click(); await p.waitForTimeout(600);
     const cl = await p.locator('.sheet').innerText().catch(() => '');
     ok('Connect with Claude: honest server status + separate Claude Code link', /Not connected/.test(cl) && /ANTHROPIC_API_KEY/.test(cl) && await p.locator('.sheet a[href="https://claude.ai/code"]').count() === 1, cl.slice(0, 200));
@@ -514,6 +520,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Artifacts search finds it', /Web brief/.test(await p.locator('#main').innerText()));
     // Code: Add device produces a one-time pairing code and command.
     await p.evaluate(() => { location.hash = '#/w/code'; }); await p.waitForTimeout(800);
+    await p.locator('.code-setup > summary').click(); await p.waitForTimeout(200);
+    ok('Approx Code setup: devices, repositories, Connect with Claude behind one tap', /devices/i.test(await p.locator('.code-setup').innerText()) && /Connect with Claude/i.test(await p.locator('.code-setup').innerText()));
     await p.locator('.list-item', { hasText: 'Add device' }).click(); await p.waitForTimeout(300);
     await p.locator('.modal input, .sheet input, dialog input').first().fill('Test laptop'); await p.keyboard.press('Enter'); await p.waitForTimeout(900);
     const pair = await p.locator('.sheet').innerText().catch(() => '');

@@ -1,0 +1,159 @@
+// Connector API: directory + status, OAuth connect/callback/disconnect, custom remote MCP servers, per-chat enabling.
+// Ownership is enforced on every call (a user only ever sees and uses their own connections).
+import crypto from 'node:crypto';
+import { one, all, run, now, audit } from '../db.js';
+import { readJson, sendJson, bad, notFound, newId, str, HttpError, clientIp } from '../http.js';
+import { requireUser, rateLimit, sha256 } from '../security.js';
+import { config } from '../config.js';
+import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall } from '../connectors.js';
+
+const redirectUri = () => `${(config.publicUrl || '').replace(/\/$/, '')}/api/connectors/oauth/callback`;
+const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function customHeaders(row) {
+  const secret = row.secret_enc ? JSON.parse(unseal(row.secret_enc) || '{}') : {};
+  if (row.auth_mode === 'bearer' && secret.token) return { authorization: `Bearer ${secret.token}` };
+  if (row.auth_mode === 'headers' && secret.headers) return secret.headers;
+  return {};
+}
+
+export function registerConnectorRoutes(r) {
+  r.get('/api/connectors', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    const rows = await all('SELECT connector_id, status, account_label, created_at FROM connector_accounts WHERE user_id = ?', u.id);
+    const ready = encryptionReady();
+    sendJson(res, 200, {
+      directory: CONNECTORS.map((c) => {
+        const acc = rows.find((x) => x.connector_id === c.id);
+        return { id: c.id, name: c.name, description: c.description, icon: c.icon, status: acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
+          account_label: acc?.account_label || null, connected_at: acc?.created_at || null };
+      }),
+      custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
+        .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at })),
+      custom_ready: true,
+    });
+  });
+
+  // OAuth step 1: a single-use state (+ PKCE verifier) bound to this user; the browser goes to the provider.
+  r.post('/api/connectors/:id/connect', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    await rateLimit(`conn:${u.id}`, 20, 3600_000);
+    const def = connectorDef(p.id);
+    if (!def) throw notFound('Unknown connector');
+    const app = oauthApp(def);
+    if (!app || !encryptionReady()) throw new HttpError(503, 'connector_needs_setup', `${def.name} is not set up on this server yet.`);
+    const state = b64url(crypto.randomBytes(24)); const verifier = b64url(crypto.randomBytes(32));
+    await run('INSERT INTO connector_oauth_states (state_hash, user_id, connector_id, verifier_enc, created_at) VALUES (?,?,?,?,?)', sha256(state), u.id, def.id, seal(verifier), now());
+    const q = new URLSearchParams({ client_id: app.clientId, redirect_uri: redirectUri(), response_type: 'code', state, [def.scopeParam || 'scope']: def.scopes.join(def.id === 'github' || def.id === 'slack' ? ',' : ' '), ...(def.extra || {}) });
+    if (def.pkce) { q.set('code_challenge', b64url(crypto.createHash('sha256').update(verifier).digest())); q.set('code_challenge_method', 'S256'); }
+    sendJson(res, 200, { authorize_url: `${app.authorize}?${q}`, scopes: def.scopes });
+  });
+
+  // OAuth step 2 (provider → browser → here): state proves which user started it (single use, 10 minutes).
+  r.get('/api/connectors/oauth/callback', async (req, res, ctx, p, url) => {
+    const done = (q) => { res.writeHead(302, { location: `/#/settings/connectors?${q}` }); res.end(); };
+    const state = url.searchParams.get('state') || ''; const code = url.searchParams.get('code') || '';
+    const st = state ? await one('SELECT * FROM connector_oauth_states WHERE state_hash = ?', sha256(state)) : null;
+    if (st) await run('DELETE FROM connector_oauth_states WHERE state_hash = ?', st.state_hash);
+    if (!st || now() - st.created_at > 10 * 60_000) return done('connector_error=expired');
+    const def = connectorDef(st.connector_id); const app = def && oauthApp(def);
+    if (url.searchParams.get('error') || !code || !app) return done(`connector_error=${encodeURIComponent(url.searchParams.get('error') || 'denied')}&id=${st.connector_id}`);
+    try {
+      const body = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri(), client_id: app.clientId, client_secret: app.clientSecret,
+        ...(def.pkce ? { code_verifier: unseal(st.verifier_enc) } : {}) });
+      const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
+      const tj = await tr.json().catch(() => ({}));
+      const access = tj.access_token || tj.authed_user?.access_token;
+      if (!tr.ok || !access || tj.ok === false) return done(`connector_error=token&id=${def.id}`);
+      // Prove the token works with one real, read-only call before saying "Connected".
+      let label = null;
+      if (app.test) {
+        const t = await fetch(app.test, { headers: { authorization: `Bearer ${access}`, accept: 'application/json', 'user-agent': 'Approx-AI' }, signal: AbortSignal.timeout(15_000) });
+        const tj2 = await t.json().catch(() => ({}));
+        if (!t.ok || tj2.ok === false) return done(`connector_error=verify&id=${def.id}`);
+        label = def.test?.label ? String(def.test.label(tj2) || '').slice(0, 120) : null;
+      }
+      await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', st.user_id, def.id);
+      await run("INSERT INTO connector_accounts (id, user_id, connector_id, status, token_enc, refresh_enc, expires_at, scopes, account_label, created_at) VALUES (?,?,?,'connected',?,?,?,?,?,?)",
+        newId('cac_'), st.user_id, def.id, seal(access), tj.refresh_token ? seal(tj.refresh_token) : null, tj.expires_in ? now() + Number(tj.expires_in) * 1000 : null,
+        String(tj.scope || def.scopes.join(' ')).slice(0, 500), label, now());
+      await audit(st.user_id, st.user_id, 'connector.connected', def.id, clientIp(req));
+      done(`connected=${def.id}`);
+    } catch { done(`connector_error=failed&id=${def.id}`); }
+  });
+
+  r.delete('/api/connectors/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const r2 = await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, p.id);
+    if (!r2.changes) throw notFound('Not connected');
+    await run('DELETE FROM chat_connectors WHERE user_id = ? AND connector_key = ?', u.id, p.id);
+    await audit(u.id, u.id, 'connector.disconnected', p.id, clientIp(req));
+    sendJson(res, 200, { status: 'disconnected' });
+  });
+
+  // Custom remote MCP server: verified with a real MCP handshake before it is saved; credentials stored encrypted.
+  r.post('/api/connectors/custom', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    await rateLimit(`mcp:${u.id}`, 20, 3600_000);
+    const b = await readJson(req);
+    const name = str(b.name, 'name', { min: 2, max: 60 });
+    const url = await assertSafeUrl(String(b.url || '').trim());
+    const mode = ['none', 'bearer', 'headers'].includes(b.auth_mode) ? b.auth_mode : 'none';
+    let secret = null; let headers = {};
+    if (mode === 'bearer') { const t = String(b.token || '').trim(); if (!t) throw bad('token is required'); secret = { token: t }; headers = { authorization: `Bearer ${t}` }; }
+    if (mode === 'headers') {
+      const hs = Object.fromEntries(Object.entries(b.headers || {}).filter(([k, v]) => /^[A-Za-z0-9-]{1,60}$/.test(k) && typeof v === 'string' && v.length < 2000).slice(0, 10));
+      if (!Object.keys(hs).length) throw bad('add at least one request header'); secret = { headers: hs }; headers = hs;
+    }
+    if ((await one('SELECT COUNT(*) n FROM custom_connectors WHERE user_id = ?', u.id)).n >= 20) throw bad('Custom connector limit (20) reached');
+    const info = await mcpTools(url.toString(), headers);
+    const id = newId('mcp_');
+    await run('INSERT INTO custom_connectors (id, user_id, name, url, auth_mode, secret_enc, tools, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      id, u.id, name, url.toString(), mode, secret ? seal(JSON.stringify(secret)) : null, JSON.stringify(info.tools), now());
+    await audit(u.id, u.id, 'connector.custom_added', id, clientIp(req), { host: url.host, tools: info.tools.length });
+    sendJson(res, 201, { connector: { id, name, host: url.host, auth_mode: mode, tools: info.tools }, server: info.server });
+  });
+  async function ownCustom(uid, id) { const c = await one('SELECT * FROM custom_connectors WHERE id = ? AND user_id = ?', String(id), uid); if (!c) throw notFound('Connector not found'); return c; }
+  r.post('/api/connectors/custom/:id/refresh', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); const c = await ownCustom(u.id, p.id);
+    const info = await mcpTools(c.url, await customHeaders(c));
+    await run('UPDATE custom_connectors SET tools = ? WHERE id = ?', JSON.stringify(info.tools), c.id);
+    sendJson(res, 200, { tools: info.tools });
+  });
+  // Run one tool (person-initiated, or by Approx for a conversation where this connector is enabled).
+  r.post('/api/connectors/custom/:id/call', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); const c = await ownCustom(u.id, p.id);
+    await rateLimit(`mcpcall:${u.id}`, 120, 3600_000);
+    const b = await readJson(req);
+    const tool = String(b.tool || '');
+    if (!JSON.parse(c.tools || '[]').some((t) => t.name === tool)) throw bad('Unknown tool for this connector');
+    const result = await mcpCall(c.url, await customHeaders(c), tool, b.arguments && typeof b.arguments === 'object' ? b.arguments : {});
+    await audit(u.id, u.id, 'connector.tool_call', c.id, clientIp(req), { tool });
+    sendJson(res, 200, { result });
+  });
+  r.delete('/api/connectors/custom/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); const c = await ownCustom(u.id, p.id);
+    await run('DELETE FROM custom_connectors WHERE id = ?', c.id);
+    await run('DELETE FROM chat_connectors WHERE user_id = ? AND connector_key = ?', u.id, `mcp:${c.id}`);
+    sendJson(res, 200, { status: 'removed' });
+  });
+
+  // Per conversation: which of the user's connections this chat may use (none by default).
+  async function ownChat(uid, id) { const c = await one('SELECT id FROM chats WHERE id = ? AND user_id = ?', String(id), uid); if (!c) throw notFound('Chat not found'); return c; }
+  r.get('/api/chats/:id/connectors', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); await ownChat(u.id, p.id);
+    sendJson(res, 200, { enabled: (await all('SELECT connector_key FROM chat_connectors WHERE chat_id = ? AND user_id = ?', p.id, u.id)).map((x) => x.connector_key) });
+  });
+  r.put('/api/chats/:id/connectors', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); await ownChat(u.id, p.id);
+    const b = await readJson(req);
+    const want = [...new Set((Array.isArray(b.enabled) ? b.enabled : []).map(String))].slice(0, 30);
+    const mine = new Set([...(await all("SELECT connector_id k FROM connector_accounts WHERE user_id = ? AND status = 'connected'", u.id)).map((x) => x.k),
+      ...(await all('SELECT id FROM custom_connectors WHERE user_id = ?', u.id)).map((x) => `mcp:${x.id}`)]);
+    const bad2 = want.filter((k) => !mine.has(k));
+    if (bad2.length) throw bad(`Not connected: ${bad2.join(', ')}`);
+    await run('DELETE FROM chat_connectors WHERE chat_id = ? AND user_id = ?', p.id, u.id);
+    for (const k of want) await run('INSERT INTO chat_connectors (chat_id, user_id, connector_key, created_at) VALUES (?,?,?,?)', p.id, u.id, k, now());
+    sendJson(res, 200, { enabled: want });
+  });
+}

@@ -77,6 +77,17 @@ export function registerPlatformRoutes(r) {
       api: { status: 'ok', versions: VERSIONS, build_id: config.buildId, environment: config.env, time: new Date().toISOString() },
       inference, models, modes: modeList(), default_mode: DEFAULT_MODE,
       pipelines: catalog.pipelines.map(pipelineStatus),
+      // What the person can actually do — from real evidence (self-tests, connected pipelines, the connector registry).
+      features: await (async () => {
+        const probe = await one("SELECT verified_detail FROM model_registry WHERE model_id = 'gaga-1.5'").catch(() => null);
+        let d = null; try { d = probe?.verified_detail ? JSON.parse(probe.verified_detail) : null; } catch { d = null; }
+        const { CONNECTORS, oauthApp, encryptionReady } = await import('../connectors.js');
+        return {
+          image_understanding: !!d?.vision?.ok && Date.now() - (d.at || 0) < 24 * 3600_000,
+          video_generation: catalog.pipelines.some((p) => p.id === 'video-generation' && pipelineStatus(p).status === 'connected'),
+          connectors: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_connectors: true,
+        };
+      })(),
     };
     if (admin) {
       const workers = (await all('SELECT * FROM gpu_workers ORDER BY last_seen_at DESC LIMIT 20')).map(workerView);

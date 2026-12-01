@@ -44,7 +44,7 @@ const routes = [
   [/^#\/sessions(?:\/(work|code|education))?$/, (m) => shell(() => wsp.historyPage(m[1] || null), { composer: false })],
   [/^#\/schedule$/, () => go('#/scheduled')],
   [/^#\/settings$/, () => shell(() => pages.settingsHome(), { composer: false })],
-  [/^#\/settings\/([\w-]+)$/, (m) => shell(() => pages.settingsSection(m[1]), { composer: false })],
+  [/^#\/settings\/([\w-]+)(?:\?.*)?$/, (m) => shell(() => pages.settingsSection(m[1]), { composer: false })],
   [/^#?\/?$/, () => shell(() => chatView(null))],
 ];
 const PUBLIC = /^#\/(login|signup|forgot|verify|reset|confirm-email|google-mobile)/;
@@ -418,9 +418,11 @@ let mainEl; let composerEl; let shellEl; let titleEl; let moreBtn; let drawerEl;
 // Mobile-first primary navigation: Home · Work · Code · Education · Profile (Projects, Sessions, Files, History in the menu).
 const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-code' && m.available);
 // The menu is the central navigation (no bottom bar): every major area is one click away; Recents below.
-const DRAWER_LINKS = [['#/', 'plus', 'New chat'], ['#/history', 'history', 'History'], ['#/history?search', 'search', 'Search conversations'], null,
-  ['#/projects', 'folder', 'Projects'], ['#/w/code', 'code', 'Approx Code'], ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'],
-  ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'calendar', 'Scheduled tasks'], ['#/sessions', 'tasks', 'Sessions'], ['#/files', 'file', 'Files'], null,
+// Workspaces first (each its own page and its own sessions), then the rest, then settings.
+const DRAWER_LINKS = [['#/', 'plus', 'New chat'], null,
+  ['#/projects', 'folder', 'Projects'], ['#/w/code', 'code', 'Approx Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/research', 'search', 'Research'], ['#/scheduled', 'calendar', 'Scheduled tasks'], null,
+  ['#/history', 'history', 'History'], ['#/history?search', 'search', 'Search conversations'], ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'],
+  ['#/sessions', 'tasks', 'Sessions'], ['#/files', 'file', 'Files'], null,
   ['#/settings/connectors', 'link', 'Connected tools'], ['#/settings', 'settings', 'Settings'], ['#/settings/help', 'help', 'Help and support']];
 
 function buildShell() {
@@ -624,6 +626,7 @@ function openChatMenu() {
             projects.length ? null : h('p', { class: 'muted small' }, 'No other projects yet — create one in Projects.'));
         });
       }),
+      item('link', 'Connectors for this chat', () => chatConnectorsSheet(c)),
       item('branch', 'Copy branch', async () => {
         const r = await api(`/api/chats/${c.id}/branch`, { method: 'POST', body: {} });
         refreshRecent(true); toast(`Branch created (${r.copied_messages} messages)`); go(`#/c/${r.chat.id}`);
@@ -755,28 +758,58 @@ function renderComposer() {
   h('div', { class: 'composer-note' }, usageNote()));
   updateIndicator();
 }
-/** Voice input with the browser's own speech recognition. Not rendered where the browser has none (no fake mic). */
+/**
+ * Voice input with the browser's own speech recognition (not rendered where the browser has none — no fake mic).
+ * Stable dictation: continuous mode; if the browser ends a session the person did not stop (silence / time limit),
+ * it restarts and keeps the text so far. Recording bar: timer, Pause/Resume, Stop, Cancel (restores the text).
+ */
 function micButton(ta, sync) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return null;
-  let rec = null; let base = '';
+  let rec = null; let wanted = false; let paused = false; let before = ''; let base = ''; let startedAt = 0; let timer = null; let total = 0;
   const btn = h('button', { class: 'round mic', type: 'button', 'aria-label': 'Voice input', title: 'Voice input', 'aria-pressed': 'false' }, icon('mic'));
-  const stop = () => { if (rec) rec.stop(); };
-  const setListening = (on) => { btn.classList.toggle('listening', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop listening' : 'Voice input'); };
-  btn.addEventListener('click', () => {
-    if (rec) return stop();
-    rec = new SR(); rec.interimResults = true; rec.continuous = false;
+  const clock = h('span', { class: 'rec-clock', 'aria-live': 'off' }, '0:00');
+  const pauseBtn = h('button', { class: 'btn small', type: 'button' }, 'Pause');
+  const bar = h('div', { class: 'rec-bar hidden', role: 'status' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), clock, pauseBtn,
+    h('button', { class: 'btn small primary', type: 'button', onclick: () => finish(true) }, 'Stop'),
+    h('button', { class: 'btn small', type: 'button', onclick: () => finish(false) }, 'Cancel'));
+  const tick = () => { const s = Math.floor((total + (paused ? 0 : Date.now() - startedAt)) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const setListening = (on) => { btn.classList.toggle('listening', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop listening' : 'Voice input'); bar.classList.toggle('hidden', !on); };
+  const session = () => {
+    rec = new SR(); rec.interimResults = true; rec.continuous = true;
     rec.lang = state.user?.language === 'ur' ? 'ur-PK' : (navigator.language || 'en-US');
     base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
-    rec.onresult = (e) => { let t = ''; for (const r of e.results) t += r[0].transcript; ta.value = base + t; sync(); };
+    const began = Date.now();
+    rec.onresult = (e) => { let t2 = ''; for (const r of e.results) t2 += r[0].transcript; ta.value = base + t2; sync(); };
     rec.onerror = (e) => {
-      toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Microphone access was blocked. Allow it in your browser settings to use voice input.'
-        : e.error === 'no-speech' ? "Didn't catch that — try again." : 'Voice input stopped. Please try again.');
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { wanted = false; toast('Microphone access was blocked. Allow it in your browser settings to use voice input.'); }
+      else if (e.error === 'audio-capture') { wanted = false; toast('No microphone was found.'); }
     };
-    rec.onend = () => { rec = null; setListening(false); ta.focus(); };
-    try { rec.start(); setListening(true); } catch { rec = null; setListening(false); }
+    rec.onend = () => {
+      rec = null;
+      // The browser ended it (pause in speech, time limit) but the person is still dictating: continue seamlessly.
+      if (wanted && !paused && Date.now() - began > 2000) { try { session(); return; } catch { /* fall through */ } }
+      if (!paused) { wanted = false; clearInterval(timer); setListening(false); ta.focus(); }
+    };
+    rec.start();
+  };
+  function finish(keep) {
+    wanted = false; paused = false; clearInterval(timer);
+    if (rec) rec.stop();
+    if (!keep) { ta.value = before; sync(); }
+    setListening(false); ta.focus();
+  }
+  pauseBtn.addEventListener('click', () => {
+    if (!paused) { paused = true; total += Date.now() - startedAt; pauseBtn.textContent = 'Resume'; if (rec) rec.stop(); }
+    else { paused = false; startedAt = Date.now(); pauseBtn.textContent = 'Pause'; try { session(); } catch { finish(true); } }
+    tick();
   });
-  return btn;
+  btn.addEventListener('click', () => {
+    if (wanted || paused) return finish(true);
+    before = ta.value; wanted = true; paused = false; total = 0; startedAt = Date.now(); pauseBtn.textContent = 'Pause';
+    try { session(); setListening(true); timer = setInterval(tick, 500); tick(); } catch { wanted = false; setListening(false); }
+  });
+  return h('span', { class: 'mic-wrap' }, bar, btn);
 }
 
 function usageNote() {
@@ -976,3 +1009,15 @@ export function signOutLocal() { state.user = null; state.chat = null; state.mes
 
 export { api, toast, render };
 render();
+
+/** Per conversation: which of your connections this chat may use (off by default). */
+async function chatConnectorsSheet(c) {
+  const [all, cur] = await Promise.all([api('/api/connectors'), api(`/api/chats/${c.id}/connectors`)]);
+  const opts = [...all.directory.filter((x) => x.status === 'connected').map((x) => [x.id, x.name]), ...all.custom.map((x) => [`mcp:${x.id}`, x.name])];
+  sheet('Connectors for this chat', (s, close) => {
+    if (!opts.length) { s.append(h('p', { class: 'muted' }, 'No connections yet.'), h('a', { class: 'btn block', href: '#/settings/connectors', onclick: close }, 'Connect a service')); return; }
+    const boxes = opts.map(([k, n]) => [k, h('input', { type: 'checkbox', checked: cur.enabled.includes(k), 'aria-label': n }), n]);
+    s.append(h('div', { class: 'list' }, boxes.map(([, cb, n]) => h('label', { class: 'list-item' }, cb, h('span', { class: 'grow' }, n)))),
+      h('button', { class: 'btn primary block', onclick: async () => { await api(`/api/chats/${c.id}/connectors`, { method: 'PUT', body: { enabled: boxes.filter(([, cb]) => cb.checked).map(([k]) => k) } }); close(); toast('Saved'); } }, 'Save'));
+  });
+}

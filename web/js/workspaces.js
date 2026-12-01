@@ -363,12 +363,14 @@ export async function codePage(filter = 'all') {
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   setMain(h('div', { class: 'page ws-page' },
     h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, 'Approx Code')), h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('history'))),
-    h('div', { class: 'code-topbar' }, h('button', { class: 'btn primary', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session'),
-      h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm),
-    h('h2', { class: 'section' }, 'Devices'), devices,
-    h('h2', { class: 'section' }, 'Sessions'), q,
+    // Landing: one clear action + previous sessions. Setup (devices, repositories, permissions) stays one tap away.
+    h('button', { class: 'btn primary block code-new', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session'),
+    h('h2', { class: 'section' }, 'Previous sessions'), q,
     h('div', { class: 'tabs', role: 'tablist' }, [['all', 'All'], ['active', 'Active'], ['archived', 'Archived']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === filter), onclick: () => codePage(k) }, l))),
-    list, h('button', { class: 'btn primary fab', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session')));
+    list,
+    h('details', { class: 'code-setup' }, h('summary', {}, 'Setup — devices, repositories, permissions'),
+      h('div', { class: 'code-topbar' }, h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm),
+      h('h2', { class: 'section' }, 'Devices'), devices)));
   const dr = await api('/api/devices');
   devices.replaceChildren(...(dr.devices.length ? dr.devices.map((d) => h('div', { class: 'list-item' }, icon('code'),
     h('div', { class: 'grow' }, h('div', { class: 'title' }, d.name), h('div', { class: 'sub' }, [d.hostname, d.last_seen_at ? `seen ${ago(d.last_seen_at)}` : 'not seen yet'].filter(Boolean).join(' · '))),

@@ -1,7 +1,8 @@
 // Shared completion engine used by the web/mobile chat and the public API.
 import { one, all, run, now } from './db.js';
 import { HttpError, forbidden, bad } from './http.js';
-import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel } from './models.js';
+import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel, visionModel } from './models.js';
+import { catalogModel } from './catalog.js';
 import { servingVersion } from './providers/index.js';
 import { consumeQuota } from './quota.js';
 import { streamCompletion } from './providers/index.js';
@@ -50,22 +51,38 @@ export function selectPassages(files, query, budget) {
 }
 
 async function attachmentContext(userId, ids) {
-  if (!ids?.length) return { text: '', meta: [] };
+  if (!ids?.length) return { text: '', meta: [], images: [] };
   if (!Array.isArray(ids) || ids.length > 10) throw bad('attachments must be an array of up to 10 file ids');
   let text = '';
   const meta = [];
+  const images = [];
   for (const id of ids) {
     const f = await one('SELECT id, filename, kind, mime, size, scan_status, extracted_text FROM files WHERE id = ? AND user_id = ?', String(id), userId);
     if (!f) throw bad(`Attachment ${id} not found`, 'attachment_not_found');
     if (f.scan_status !== 'clean') throw forbidden(`Attachment ${f.filename} did not pass the security scan`, 'attachment_blocked');
     meta.push({ id: f.id, filename: f.filename, kind: f.kind, size: f.size });
+    if (f.kind === 'image' && IMAGE_MIME.has(f.mime) && images.length < 4) { images.push({ id: f.id, filename: f.filename, mime: f.mime, size: f.size }); continue; }
     if (f.extracted_text) text += `\n\n<attachment name="${f.filename.replace(/"/g, '')}">\n${f.extracted_text.slice(0, 12000)}\n</attachment>`;
     else text += `\n\n[Attachment ${f.filename} (${f.kind}) is attached; its content cannot be read by the current text model backend.]`;
   }
-  return { text, meta };
+  return { text, meta, images };
 }
+const IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+/** Image bytes for an image-capable model, as data URLs (≤ 4 MB each; ownership was checked by attachmentContext). */
+async function imageParts(userId, images) {
+  const storage = await import('./storage.js');
+  const parts = [];
+  for (const im of images) {
+    const f = await one('SELECT storage_key, mime, size FROM files WHERE id = ? AND user_id = ?', im.id, userId);
+    if (!f || f.size > 4 * 1024 * 1024) continue;
+    const buf = await storage.get('uploads', f.storage_key);
+    if (buf) parts.push({ type: 'image_url', image_url: { url: `data:${f.mime};base64,${Buffer.from(buf).toString('base64')}` } });
+  }
+  return parts;
+}
+const seesImages = (model) => ((catalogModel(model?.id)?.modalities?.input) || []).includes('image');
 
-export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra }) {
+export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images }) {
   const s = await settingsOf(user.id);
   let system = identityPrompt(model, mode);
   if (s.personalization) system += `\n\nUser personalization preferences: ${s.personalization.slice(0, 1500)}`;
@@ -92,7 +109,11 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
     if (size > maxContext) break;
     trimmed.unshift({ role: history[i].role, content: history[i].content });
   }
-  return [{ role: 'system', content: system }, ...trimmed, { role: 'user', content: text + (attachText || '') }];
+  // Images go to an image-capable model as real image content (pixels), not as a filename.
+  const parts = images?.length && seesImages(model) ? await imageParts(user.id, images) : [];
+  const last = parts.length ? [{ type: 'text', text: text + (attachText || '') }, ...parts]
+    : text + (attachText || '') + (images?.length ? images.map((im) => `\n\n[Image ${im.filename} is attached; this model cannot see images.]`).join('') : '');
+  return [{ role: 'system', content: system }, ...trimmed, { role: 'user', content: last }];
 }
 
 const REMEMBER = /^\s*(remember( that)?|yaad rakho( ke)?|یاد رکھو)\s*[:,]?\s*(.{3,500})$/is;
@@ -105,7 +126,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
   if (typeof text !== 'string' || !text.trim()) throw bad('content is required');
   if (text.length > 100_000) throw bad('content is too long (max 100,000 characters)');
   const s = await settingsOf(user.id);
-  const r = await route(user, { requestedModel, requestedMode: requestedMode ?? s.default_mode, requestedVersion, text, defaultModel: s.default_model || 'nick-4.8' });
+  let r = await route(user, { requestedModel, requestedMode: requestedMode ?? s.default_mode, requestedVersion, text, defaultModel: s.default_model || 'nick-4.8' });
   onRoute?.(r);
 
   // Explicit, consented memory capture: "remember that …"
@@ -123,9 +144,14 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     return { route: r, text: msg, usage: { prompt_tokens: 0, completion_tokens: 0 }, refused: true, memorySaved };
   }
 
+  const { text: attachText, meta, images } = await attachmentContext(user.id, attachments);
+  // An image needs a model that can see it: if the routed model cannot, the healthy image-capable model answers.
+  if (images.length && !seesImages(r.model)) {
+    const vm = await visionModel(user);
+    if (vm) { r = { ...r, model: vm, version: await servingVersion(vm), reason: `image attached — answered by ${vm.name} (image understanding)` }; await onRoute?.(r); }
+  }
   await consumeQuota(user, { source, modelId: r.model.id, mode: r.mode, requestId });
-  const { text: attachText, meta } = await attachmentContext(user.id, attachments);
-  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra });
+  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images });
   let out;
   let started = false;
   const tracked = (d) => { started = true; onDelta?.(d); };
@@ -141,7 +167,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     if (!fb || fb.id === r.model.id) throw e;
     const r2 = { ...r, model: fb, version: await servingVersion(fb), reason: `${r.model.name} did not respond — answered by ${fb.name}` };
     await onRoute?.(r2);
-    const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra });
+    const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra, images });
     try {
       out = await streamCompletion({ model: fb, mode: r.mode, version: r2.version, messages: messages2, onDelta: tracked, signal });
     } catch (e2) {

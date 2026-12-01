@@ -50,6 +50,14 @@ export function registerChatRoutes(r) {
     if (view === 'trash') where.push('c.deleted_at IS NOT NULL');
     else { where.push('c.deleted_at IS NULL'); where.push(`c.archived = ${view === 'archived' ? 1 : 0}`); }
     if (project) { where.push('c.project_id = ?'); args.push(project); }
+    // Workspace isolation (enforced here, not in the UI): the Chat history holds only Chat conversations. Threads of an
+    // Approx Code / Education / Approx Work session belong to that session and are listed only with ?session_id=
+    // (ownership checked) — never mixed into Chat.
+    const sessionId = url.searchParams.get('session_id');
+    if (sessionId) {
+      if (!await one('SELECT id FROM work_sessions WHERE id = ? AND user_id = ?', sessionId, u.id)) throw notFound('Session not found');
+      where.push('c.session_id = ?'); args.push(sessionId);
+    } else where.push('c.session_id IS NULL');
     if (q) {
       where.push('(c.title LIKE ? ESCAPE \'\\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id AND m.content LIKE ? ESCAPE \'\\\'))');
       const like = '%' + q.replace(/[\\%_]/g, (x) => '\\' + x) + '%';

@@ -127,14 +127,13 @@ const SECTIONS = [
   ['profile', 'user', 'Profile', 'Name, language, activity'], ['billing', 'card', 'Billing', 'Plan and upgrades'], ['usage', 'gauge', 'Usage', 'Requests, models, limits'],
   ['capabilities', 'spark', 'Capabilities', 'Models and tools you can use'], ['code', 'code', 'Approx Code', 'Coding workspace and permissions'],
   ['connectors', 'link', 'Connectors', 'Connected services'], ['notifications', 'bell', 'Notifications', 'Emails and inbox'],
-  ['security', 'lock', 'Security', 'Password, two-step verification, email, sessions'], ['appearance', 'palette', 'Appearance', 'Theme, text size, start screen'],
-  ['workspaces', 'layers', 'Workspaces', 'Work, Code and Education preferences'], ['data', 'archive', 'Data controls', 'Retention, archive, delete, export'],
+  ['security', 'lock', 'Security', 'Password, two-step verification, email, sessions'], ['appearance', 'palette', 'Appearance', 'Color mode, font size, default tab'],
+  ['workspaces', 'layers', 'Workspaces', 'Work, Code and Education preferences'], ['data', 'archive', 'Privacy', 'Retention, archive, delete, export'],
   ['account', 'account', 'Account', 'Memory, data, API, delete'], ['help', 'help', 'Help & Support', 'Documentation, contact, report a problem'],
   ['models', 'spark', 'AI settings', 'Default model, routing, streaming, fallback'], ['about', 'info', 'About & updates', 'Version, updates, build'],
 ];
-const GROUPS = [['Your account', ['profile', 'security', 'account']], ['Preferences', ['appearance', 'workspaces', 'code']], ['Notifications', ['notifications']],
-  ['AI settings', ['models', 'capabilities']], ['Connected services', ['connectors']], ['Privacy and data', ['data']], ['Billing and usage', ['billing', 'usage']],
-  ['Help', ['help', 'about']]];
+const GROUPS = [['Account', ['profile', 'billing', 'usage', 'notifications', 'data', 'security', 'account']],
+  ['App', ['capabilities', 'code', 'connectors', 'models', 'workspaces']], ['Appearance', ['appearance']], ['Help', ['help', 'about']]];
 const EXTRA = { memory: 'Memory', personalization: 'Personalization', privacy: 'Privacy & data', api: 'Developer API', delete: 'Delete account', email: 'Email' };
 
 export function settingsHome() {
@@ -248,27 +247,20 @@ const PAGES = {
     try { draw(await cached('/api/usage/details', 10_000, draw)); } catch (e) { box.replaceChildren(errBox(e)); }
   },
   async capabilities(b) {
-    const [c, code, research] = await Promise.all([cached('/api/capabilities', 60_000), cached('/api/fabbox/capabilities', 300_000).catch(() => null), cached('/api/research/capabilities', 300_000).catch(() => null)]);
-    const usable = (m) => state.models.find((x) => x.id === m.id);
-    const yes = (t) => h('span', { class: 'badge green' }, t); const no = (t) => h('span', { class: 'badge' }, t);
-    const inputs = (m) => (Array.isArray(m.modalities) ? m.modalities : m.modalities?.input) || [];
-    const anyImage = c.models.some((m) => m.available && inputs(m).includes('image'));
-    b.append(h('h2', { class: 'section' }, 'Models'), h('div', { class: 'list' }, c.models.map((m) => {
-      const live = usable(m); const serving = live && live.backend !== 'unavailable' && live.backend !== 'no_active_version';
-      return h('div', { class: 'list-item static' }, icon('spark'), h('div', { class: 'grow' }, h('div', { class: 'title' }, m.name), h('div', { class: 'sub' }, (m.capabilities || []).slice(0, 4).join(' · '))),
-        !m.available ? no('Not on your plan') : serving ? yes('Available') : h('span', { class: 'badge warn' }, live?.lifecycle?.label || 'Not served yet'));
-    })),
-    h('h2', { class: 'section' }, 'Tools'), h('div', { class: 'list' },
-      [['Response modes (Low · Medium · High)', true, 'Choose effort per message in the model menu'],
-        ['File attachments', true, 'Text, code, data and PDFs are read; up to 10 MB'],
-        ['Image understanding', anyImage, anyImage ? 'Available on supported models' : 'Images are stored but current models can’t see image pixels'],
-        ['Approx Code', !!code, code ? 'Virtual repository + agent edits with review' : 'Unavailable'],
-        ['Research with sources', !!research, research ? `URL sources: ${research.url_sources}; web search: ${String(research.web_search).startsWith('available') ? 'available' : 'not configured'}` : 'Unavailable'],
-        ['Background tasks', true, 'Approx Code agent runs and their review status'],
-        ['Connectors', false, 'No third-party services can be connected yet']]
-        .map(([t, ok, sub]) => h('div', { class: 'list-item static' }, icon(ok ? 'check' : 'close'), h('div', { class: 'grow' }, h('div', { class: 'title' }, t), h('div', { class: 'sub' }, sub)), ok ? yes('Yes') : no('No')))),
-    c.pipelines.length ? h('h2', { class: 'section' }, 'Media pipelines') : null,
-    c.pipelines.map((p) => h('div', { class: 'list-item static' }, icon('layers'), h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name), h('div', { class: 'sub' }, p.note || p.description || '')), p.status === 'connected' ? yes('Connected') : no('Not connected'))));
+    // What you can do — from the server's real evidence (self-tests, connected services). No pipelines or providers.
+    const c = await cached('/api/capabilities', 60_000);
+    const f = c.features || {};
+    const row = (ic, title, sub, ok) => h('div', { class: 'list-item static' }, icon(ic), h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)),
+      ok === undefined ? null : h('span', { class: `badge ${ok ? 'green' : ''}` }, ok ? 'Available' : 'Not available'));
+    b.append(h('div', { class: 'list' },
+      row('spark', 'Response modes', 'Choose effort per message', true),
+      row('file', 'File attachments', 'Text, code, data and PDFs — up to 10 MB', true),
+      row('image', 'Image understanding', f.image_understanding ? 'Ask about the images you attach' : 'Not available right now', !!f.image_understanding),
+      row('code', 'Approx Code', 'AI coding workspace', true),
+      row('search', 'Research', 'Research with sources', true),
+      row('tasks', 'Background tasks', 'Run and review background work', true),
+      row('link', 'Connectors', f.connectors ? 'Connect external services' : 'Custom connectors available; built-in services need server setup', !!(f.connectors || f.custom_connectors)),
+      row('play', 'Video generation', f.video_generation ? 'Create short videos' : 'Not available right now', !!f.video_generation)));
   },
   async code(b) {
     const perm = state.settings?.permissions_mode === 'automatic' ? 'Automatic' : 'Manual';
@@ -287,19 +279,29 @@ const PAGES = {
     } catch (e) { list.replaceChildren(errBox(e)); }
   },
   async connectors(b) {
-    const st = await api('/api/integrations').catch(() => null);
-    const badge = (ok, on, off) => h('span', { class: `badge ${ok ? 'green' : ''}` }, ok ? on : off);
-    if (st) b.append(h('h2', { class: 'section' }, 'Approx services'), h('div', { class: 'list' },
-      h('div', { class: 'list-item static' }, icon('spark'), h('span', { class: 'grow' }, h('div', { class: 'title' }, 'Lala 3.5 (Ollama)'), h('div', { class: 'sub' }, st.lala.detail)), badge(st.lala.ok, 'Online', 'Offline')),
-      h('div', { class: 'list-item static' }, icon('link'), h('span', { class: 'grow' }, h('div', { class: 'title' }, 'Claude (Anthropic)'), h('div', { class: 'sub' }, st.claude.configured ? 'API key configured on the server' : 'Not configured — needs ANTHROPIC_API_KEY on the server')), badge(st.claude.configured, 'Configured', 'Not configured')),
-      h('div', { class: 'list-item static' }, icon('code'), h('span', { class: 'grow' }, h('div', { class: 'title' }, 'Your computers (device agent)'), h('div', { class: 'sub' }, `${st.devices.connected} connected`)), h('a', { class: 'btn small', href: '#/w/code' }, 'Manage')),
-      st.supabase ? h('div', { class: 'list-item static' }, icon('lock'), h('span', { class: 'grow' }, h('div', { class: 'title' }, 'Supabase Auth (admin diagnostics)'), h('div', { class: 'sub' }, st.supabase.detail)), badge(st.supabase.ok, 'Reachable', 'Problem')) : null));
-    b.append(h('h2', { class: 'section' }, 'Connected'), h('p', { class: 'muted' }, 'No third-party accounts are connected to your account.'),
-      h('h2', { class: 'section' }, 'Built in (always on)'), h('div', { class: 'list' }, [['File attachments', 'file'], ['Research (URL sources)', 'search'], ['Approx Code', 'code'], ['Artifacts', 'layers'], ['Projects', 'folder']]
-        .map(([t, ic]) => h('div', { class: 'list-item static' }, icon(ic), h('span', { class: 'grow' }, t), h('span', { class: 'badge green' }, 'On')))),
-      h('h2', { class: 'section' }, 'Third-party services'), h('div', { class: 'list' }, ['Google Drive', 'GitHub', 'Gmail', 'Google Calendar', 'Slack']
-        .map((t) => h('div', { class: 'list-item static' }, icon('link'), h('span', { class: 'grow' }, t), h('span', { class: 'badge' }, 'Not available yet')))),
-      h('p', { class: 'small muted' }, 'Connecting a service needs OAuth apps registered by Approx Technology and server endpoints (/api/connectors) that store tokens securely on the server — neither exists yet. Approx never shows API keys, passwords or OAuth secrets in the app.'));
+    // External services only (internal models / infrastructure are never listed here).
+    const params = new URLSearchParams(location.hash.split('?')[1] || '');
+    if (params.get('connected')) b.append(h('div', { class: 'alert ok' }, 'Connected.'));
+    if (params.get('connector_error')) b.append(h('div', { class: 'alert error' }, `The connection did not complete (${params.get('connector_error')}). Please try again.`));
+    const box = h('div', {}, skel(3));
+    b.append(box);
+    const load = async () => {
+      const r = await api('/api/connectors');
+      const STATUS = { connected: ['Connected', 'green'], available: ['Connect', ''], needs_setup: ['Needs server setup', ''] };
+      box.replaceChildren(
+        h('div', { class: 'list' }, r.directory.map((c) => h('div', { class: 'list-item static' }, icon(c.icon), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name),
+          h('div', { class: 'sub' }, c.status === 'connected' ? `Connected${c.account_label ? ` as ${c.account_label}` : ''}` : c.description)),
+          c.status === 'connected' ? h('button', { class: 'btn small', onclick: async () => { if (await confirmDialog(`Disconnect ${c.name}?`, 'Approx will no longer have access. You can connect again any time.', 'Disconnect', true)) { await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); load(); } } }, 'Disconnect')
+            : c.status === 'available' ? h('button', { class: 'btn small primary', onclick: async () => { try { const x = await api(`/api/connectors/${c.id}/connect`, { method: 'POST' }); location.href = x.authorize_url; } catch (e) { toast(e.message); } } }, 'Connect')
+              : h('span', { class: 'badge' }, STATUS.needs_setup[0])))),
+        h('h2', { class: 'section' }, 'Custom connectors'),
+        r.custom.length ? h('div', { class: 'list' }, r.custom.map((c) => h('div', { class: 'list-item static' }, icon('link'), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name),
+          h('div', { class: 'sub' }, `${c.host} · ${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`)),
+          h('button', { class: 'icon-btn', 'aria-label': `Remove ${c.name}`, onclick: async () => { if (await confirmDialog(`Remove ${c.name}?`, 'Its saved credentials are deleted.', 'Remove', true)) { await api(`/api/connectors/custom/${c.id}`, { method: 'DELETE' }); load(); } } }, icon('trash'))))) : null,
+        h('button', { class: 'btn', onclick: addCustomConnector(load) }, icon('plus'), 'Add custom connector'),
+        h('p', { class: 'small muted' }, 'Connections are used only in conversations where you turn them on (chat menu → Connectors). Sign-in tokens stay on the server, encrypted.'));
+    };
+    load().catch((e) => box.replaceChildren(errBox(e)));
   },
   async notifications(b) {
     const s = (await api('/api/settings')).settings;
@@ -460,4 +462,29 @@ function browserNotifSwitch() {
     toast(inp.checked ? 'Browser notifications on' : 'Browser notifications off');
   });
   return h('label', { class: 'switch' }, h('div', {}, h('div', {}, 'Browser notifications'), h('div', { class: 'small muted' }, 'Show new Approx notifications as system notifications in this browser.'), note), inp);
+}
+
+/** Custom remote MCP server: name, URL, authentication (none / bearer token / request headers). Verified before saving. */
+function addCustomConnector(reload) {
+  return () => sheet('Add custom connector', (s, close) => {
+    const name = h('input', { class: 'input', 'aria-label': 'Connector name', placeholder: 'My tools' });
+    const url = h('input', { class: 'input', 'aria-label': 'Remote MCP server URL', placeholder: 'https://example.com/mcp', type: 'url' });
+    const mode = h('select', { class: 'input', 'aria-label': 'Authentication' }, [['none', 'No sign-in'], ['bearer', 'Bearer token'], ['headers', 'Request headers']].map(([v, l]) => h('option', { value: v }, l)));
+    const token = h('input', { class: 'input', 'aria-label': 'Token', type: 'password', autocomplete: 'off' });
+    const headers = h('textarea', { class: 'input', 'aria-label': 'Request headers', rows: '3', placeholder: 'X-Api-Key: …' });
+    const tokF = h('div', { class: 'field hidden' }, h('label', {}, 'Token'), token);
+    const hdrF = h('div', { class: 'field hidden' }, h('label', {}, 'Request headers (one per line)'), headers);
+    mode.addEventListener('change', () => { tokF.classList.toggle('hidden', mode.value !== 'bearer'); hdrF.classList.toggle('hidden', mode.value !== 'headers'); });
+    const msg = h('div', {});
+    s.append(h('div', { class: 'field' }, h('label', {}, 'Name'), name), h('div', { class: 'field' }, h('label', {}, 'Remote MCP server URL'), url),
+      h('div', { class: 'field' }, h('label', {}, 'Authentication'), mode), tokF, hdrF, msg,
+      h('button', { class: 'btn primary block', onclick: async (e) => {
+        const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Checking the server…';
+        const hs = Object.fromEntries(headers.value.split('\n').map((l) => l.split(/:(.*)/s).map((x) => x.trim())).filter(([k, v]) => k && v));
+        try {
+          const r = await api('/api/connectors/custom', { method: 'POST', body: { name: name.value.trim(), url: url.value.trim(), auth_mode: mode.value, token: token.value, headers: hs } });
+          close(); toast(`${r.connector.name} connected — ${r.connector.tools.length} tools`); reload();
+        } catch (err) { msg.replaceChildren(errBox(err)); btn.disabled = false; btn.textContent = 'Connect'; }
+      } }, 'Connect'));
+  });
 }

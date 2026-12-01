@@ -724,6 +724,19 @@ async function migrate(c) {
     if (!(await hasColumn(c, 'models', 'source'))) stmts.push({ sql: "ALTER TABLE models ADD COLUMN source TEXT NOT NULL DEFAULT 'catalog'" });
     await apply('2026-11-model-registry', stmts);
   }
+  if (!applied.has('2026-12-connectors')) {
+    // Connectors: OAuth connections (tokens encrypted), single-use OAuth states, custom remote MCP servers, per-chat enabling.
+    await apply('2026-12-connectors', [
+      { sql: `CREATE TABLE IF NOT EXISTS connector_accounts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, connector_id TEXT NOT NULL,
+        status TEXT NOT NULL, token_enc TEXT NOT NULL, refresh_enc TEXT, expires_at INTEGER, scopes TEXT, account_label TEXT, created_at INTEGER NOT NULL, UNIQUE (user_id, connector_id))` },
+      { sql: `CREATE TABLE IF NOT EXISTS connector_oauth_states (state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        connector_id TEXT NOT NULL, verifier_enc TEXT NOT NULL, created_at INTEGER NOT NULL)` },
+      { sql: `CREATE TABLE IF NOT EXISTS custom_connectors (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
+        url TEXT NOT NULL, auth_mode TEXT NOT NULL, secret_enc TEXT, tools TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL)` },
+      { sql: `CREATE TABLE IF NOT EXISTS chat_connectors (chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        connector_key TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (chat_id, connector_key))` },
+    ]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

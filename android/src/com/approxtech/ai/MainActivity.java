@@ -1380,20 +1380,34 @@ public class MainActivity extends Activity {
                 public void onRmsChanged(float v) { }
                 public void onBufferReceived(byte[] b) { }
                 public void onEndOfSpeech() { }
-                public void onError(int error) { listening = false; setMicActive(false);
-                    if (error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT) toast("Didn't catch that — try again.");
-                    else if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) toast("Microphone permission is required.");
+                public void onError(int error) {
+                    boolean silence = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH || error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                    // Dictation continues until the person taps stop: a pause in speech just starts the next segment.
+                    if (wantListening && silence) { restoreDictationBase(); restartListeningSoon(); return; }
+                    wantListening = false; listening = false; setMicActive(false);
+                    if (error == android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) toast("Microphone permission is required.");
+                    else if (error == android.speech.SpeechRecognizer.ERROR_AUDIO) toast("The microphone is not available.");
+                    else if (!silence) toast("Voice input stopped. Tap the microphone to continue.");
                 }
                 public void onResults(Bundle results) {
-                    listening = false; setMicActive(false);
                     java.util.ArrayList<String> l = results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (l != null && !l.isEmpty()) { String cur = prompt.getText().toString(); prompt.setText((cur.isEmpty() ? "" : cur + " ") + l.get(0)); prompt.setSelection(prompt.getText().length()); }
+                    if (l != null && !l.isEmpty()) { prompt.setText(dictationBase + l.get(0)); prompt.setSelection(prompt.getText().length()); }
+                    if (wantListening) { restartListeningSoon(); return; }   // next segment: long dictation keeps going
+                    listening = false; setMicActive(false);
                 }
-                public void onPartialResults(Bundle p) { }
+                public void onPartialResults(Bundle p) {   // words appear while speaking
+                    java.util.ArrayList<String> l = p.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (l != null && !l.isEmpty() && l.get(0).length() > 0) { prompt.setText(dictationBase + l.get(0)); prompt.setSelection(prompt.getText().length()); }
+                }
                 public void onEvent(int t, Bundle p) { }
             });
         }
+        wantListening = true;
+        String cur = prompt.getText().toString();
+        dictationBase = cur.isEmpty() ? "" : (cur.endsWith(" ") ? cur : cur + " ");
         Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
         i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault());
         if (android.os.Build.VERSION.SDK_INT >= 23) i.putExtra(android.speech.RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
@@ -1401,7 +1415,13 @@ public class MainActivity extends Activity {
         try { recognizer.startListening(i); } catch (Exception e) { listening = false; setMicActive(false); toast("Could not start voice input."); }
     }
 
-    void stopListening() { listening = false; setMicActive(false); if (recognizer != null) recognizer.stopListening(); }
+    boolean wantListening = false;
+    String dictationBase = "";
+    void restoreDictationBase() { if (prompt != null) dictationBase = prompt.getText().toString().isEmpty() ? "" : prompt.getText().toString().replaceAll("\\s*$", " "); }
+    void restartListeningSoon() {
+        ui.postDelayed(new Runnable() { public void run() { if (wantListening && !isFinishing()) startListening(); } }, 250);
+    }
+    void stopListening() { wantListening = false; listening = false; setMicActive(false); if (recognizer != null) recognizer.stopListening(); }
 
     void setMicActive(boolean on) {
         ui.post(new Runnable() { public void run() { if (micBtn != null) { micBtn.setText(on ? "⏺" : "🎤"); micBtn.setContentDescription(on ? "Stop listening" : "Voice input"); } } });
@@ -1870,7 +1890,7 @@ void helpFeedback() {
                 {"Security, two-step verification & sessions", new Runnable() { public void run() { securitySettings(); } }},
                 {"Privacy & training consent", new Runnable() { public void run() { privacySettings(); } }},
                 {"Data controls", new Runnable() { public void run() { more.dataControls(); } }},
-                {"Connected services", new Runnable() { public void run() { connectedServices(); } }},
+                {"Connectors", new Runnable() { public void run() { connectedServices(); } }},
                 {"Memory", new Runnable() { public void run() { memorySettings(); } }},
                 {"Projects", new Runnable() { public void run() { projectSettings(); } }},
                 {"API & developer console", new Runnable() { public void run() { openWeb("/developers/"); } }},
@@ -1888,21 +1908,37 @@ void helpFeedback() {
         add(col, text("Approx AI 1.0.0 · Approx Technology · " + api.getBase(), 12, MUTED, false), 18);
     }
 
-    /** Live status of Approx's own services (no fake "connected" states). */
+    /** Connected tools: the server's connector directory (external services only — never internal infrastructure). */
     void connectedServices() {
-        final LinearLayout col = settingsPage("Connected services");
-        final TextView t = text("Checking…", 15, TEXT, false);
-        add(col, t, 12);
-        bg(new Job() { public Object run() throws Exception { return api.get("/api/integrations"); } }, new Done() { public void ok(Object r) {
-            JSONObject s = (JSONObject) r;
-            JSONObject lala = s.optJSONObject("lala"), claude = s.optJSONObject("claude"), dev = s.optJSONObject("devices"), sb = s.optJSONObject("supabase");
-            StringBuilder b = new StringBuilder();
-            b.append("Lala 3.5 (Ollama): ").append(lala != null && lala.optBoolean("ok") ? "online" : "offline — " + (lala == null ? "" : lala.optString("detail"))).append("\n\n");
-            b.append("Claude (Anthropic): ").append(claude != null && claude.optBoolean("configured") ? "configured on the server" : "not configured (an administrator must add ANTHROPIC_API_KEY on the server)").append("\n\n");
-            b.append("Your computers: ").append(dev == null ? 0 : dev.optInt("connected")).append(" connected (Approx Code → Add device)\n\n");
-            if (sb != null) b.append("Supabase Auth (admin): ").append(sb.optString("detail")).append("\n\n");
-            b.append("Third-party accounts (GitHub, Google Drive, Gmail, Calendar): not available yet — they need OAuth apps registered by Approx Technology.");
-            t.setText(b.toString());
+        final LinearLayout col = settingsPage("Connectors");
+        final TextView loading = text("Loading…", 15, MUTED, false);
+        add(col, loading, 12);
+        bg(new Job() { public Object run() throws Exception { return api.get("/api/connectors"); } }, new Done() { public void ok(Object r) {
+            col.removeView(loading);
+            JSONObject res = (JSONObject) r;
+            JSONArray dir = res.optJSONArray("directory");
+            for (int i = 0; dir != null && i < dir.length(); i++) {
+                final JSONObject c = dir.optJSONObject(i);
+                final String status = c.optString("status");
+                add(col, text(c.optString("name"), 16, TEXT, true), 14);
+                add(col, text("connected".equals(status) ? "Connected" + (c.isNull("account_label") ? "" : " as " + c.optString("account_label")) : c.optString("description"), 13.5f, MUTED, false), 2);
+                if ("connected".equals(status)) add(col, link("Disconnect", new Runnable() { public void run() {
+                    confirm("Disconnect " + c.optString("name") + "?", "Approx will no longer have access.", new Runnable() { public void run() {
+                        call("DELETE", "/api/connectors/" + c.optString("id"), null, new Runnable() { public void run() { connectedServices(); } }); } }); } }), 4);
+                else if ("available".equals(status)) add(col, link("Connect", new Runnable() { public void run() {
+                    bg(new Job() { public Object run() throws Exception { return api.post("/api/connectors/" + c.optString("id") + "/connect", new JSONObject()); } }, new Done() { public void ok(Object x) {
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(((JSONObject) x).optString("authorize_url"))));   // sign-in happens in the browser
+                    } }); } }), 4);
+                else add(col, text("Needs server setup", 13, MUTED, false), 4);
+            }
+            JSONArray custom = res.optJSONArray("custom");
+            add(col, text("Custom connectors", 13, MUTED, true), 22);
+            for (int i = 0; custom != null && i < custom.length(); i++) {
+                JSONObject c = custom.optJSONObject(i);
+                add(col, text(c.optString("name") + " — " + c.optString("host") + " · " + c.optJSONArray("tools").length() + " tools", 15, TEXT, false), 8);
+            }
+            add(col, link("Add a custom connector (opens Approx on the web)", new Runnable() { public void run() { openWeb("/#/settings/connectors"); } }), 10);
+            add(col, text("Connections are used only in conversations where you turn them on.", 12.5f, MUTED, false), 14);
         } });
     }
     void infoPage(String title, String body) { add(settingsPage(title), text(body, 15, TEXT, false), 12); }

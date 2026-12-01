@@ -80,11 +80,11 @@ test('scheduled tasks: create, validate, run now → a real session; cron runs d
     assert.equal((await req('POST', '/api/scheduled', { token: u.token, body })).status, 400, JSON.stringify(body));
   }
   const c = await req('POST', '/api/scheduled', { token: u.token, body: { name: 'Morning brief', instructions: 'Summarise my open tasks.', frequency: 'daily',
-    start_at: '2026-12-01T09:00', timezone: 'Asia/Karachi', tools: ['artifacts'] } });
+    start_at: '2030-01-01T09:00', timezone: 'Asia/Karachi', tools: ['artifacts'] } });
   assert.equal(c.status, 201, JSON.stringify(c.data));
   const t = c.data.task;
   assert.match(t.id, /^sch_/); assert.equal(t.enabled, true);
-  assert.equal(new Date(t.next_run_at).toISOString(), '2026-12-01T04:00:00.000Z', '09:00 Karachi');
+  assert.equal(new Date(t.next_run_at).toISOString(), '2030-01-01T04:00:00.000Z', '09:00 Karachi');
   const r = await req('POST', `/api/scheduled/${t.id}/run`, { token: u.token });
   assert.equal(r.data.run.status, 'completed', JSON.stringify(r.data));
   const s = (await req('GET', `/api/work-sessions/${r.data.run.session_id}`, { token: u.token })).data.session;

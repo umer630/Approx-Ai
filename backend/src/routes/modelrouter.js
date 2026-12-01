@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 // Admin: model router (Lala 3.5 temporary default, Nick 4.8 transformation, fallback, Ollama gateway diagnostics).
 import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, clientIp, HttpError } from '../http.js';
@@ -14,6 +15,14 @@ import { catalogModel, REGISTRY_FIELDS, TRAINING_STATUSES, RUNTIME_TYPES } from 
  * through the internal fallback. Public output is only { configured, ok, latency_ms, checked_at, serving } — no model
  * name, provider or key. Evidence is stored in model_registry (gaga-1.5 row).
  */
+/** A 32×32 solid red PNG (built here, no files). */
+function redSquarePng() {
+  const crc = (buf) => { let c = ~0; for (const b of buf) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xEDB88320 & -(c & 1)); } return (~c) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
+  const w = 32; const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(w, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * w); for (let y = 0; y < w; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) raw.set([230, 20, 20], y * (w * 3 + 1) + 1 + x * 3); }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 export async function fallbackProbe() {
   const m = await getModel('gaga-1.5');
   const up = m ? upstreamFor(m) : null;
@@ -27,10 +36,19 @@ export async function fallbackProbe() {
       const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply exactly with: GAGA_15_OK' }] });
       last = { ok: out.text.includes('GAGA_15_OK'), ms: Date.now() - t0, at: Date.now() };
     } catch (e) { last = { ok: false, ms: Date.now() - t0, at: Date.now(), error: e.code || 'error' }; }
+    // Real image check: a generated red square; the model must name the colour (it can only if it sees the pixels).
+    if (last.ok) {
+      const tv = Date.now();
+      try {
+        const img = `data:image/png;base64,${redSquarePng().toString('base64')}`;
+        const v = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: [{ type: 'text', text: 'What colour is this image? Answer with one word.' }, { type: 'image_url', image_url: { url: img } }] }] });
+        last.vision = { ok: /\bred\b/i.test(v.text), ms: Date.now() - tv };
+      } catch (e) { last.vision = { ok: false, ms: Date.now() - tv, error: e.code || 'error' }; }
+    }
     await registryUpsert('gaga-1.5', { verified_at: last.ok ? last.at : null, verified_detail: JSON.stringify(last), health_status: last.ok ? 'healthy' : 'unhealthy', status: last.ok ? 'available' : 'unavailable' });
   }
   const lala = await lalaHealth().catch(() => ({ ok: false }));
-  return { configured: true, ok: !!last?.ok, latency_ms: last?.ms ?? null, checked_at: last?.at ?? null, serving: !!last?.ok && !lala.ok };
+  return { configured: true, ok: !!last?.ok, latency_ms: last?.ms ?? null, checked_at: last?.at ?? null, serving: !!last?.ok && !lala.ok, image_understanding: !!last?.vision?.ok };
 }
 
 /** Gaga 1.5 (internal emergency fallback) — admin diagnostics only. */

@@ -306,11 +306,13 @@
         "writing",
         "summaries",
         "coding",
-        "reasoning"
+        "reasoning",
+        "vision"
       ],
       "modalities": {
         "input": [
-          "text"
+          "text",
+          "image"
         ],
         "output": [
           "text"
