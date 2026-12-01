@@ -28,9 +28,12 @@ export function isPublicIp(ip) {
   return false;
 }
 
+// Tests only: APPROX_RESEARCH_ALLOW_PRIVATE=1 lets the reader reach local stand-in pages. Never set in production.
+const allowPrivate = () => process.env.APPROX_RESEARCH_ALLOW_PRIVATE === '1' && process.env.NODE_ENV !== 'production';
 function guardedLookup(hostname, opts, cb) {
   dns.lookup(hostname, { all: true }, (err, addrs) => {
     if (err) return cb(err);
+    if (allowPrivate()) { if (opts && opts.all) return cb(null, addrs); return cb(null, addrs[0].address, addrs[0].family); }
     const bad = addrs.find((a) => !isPublicIp(a.address));
     if (bad || !addrs.length) return cb(Object.assign(new Error(`Blocked non-public address for ${hostname}`), { code: 'EBLOCKED' }));
     if (opts && opts.all) return cb(null, addrs);
@@ -43,12 +46,12 @@ export async function safeFetchText(rawUrl, { maxBytes = 1_000_000, timeoutMs = 
   try { url = new URL(rawUrl); } catch { throw new Error('Invalid URL'); }
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only http(s) URLs are allowed');
   if (url.username || url.password) throw new Error('Credentials in URLs are not allowed');
-  if (url.port && !['80', '443'].includes(url.port)) throw new Error('Only ports 80/443 are allowed');
-  if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && !isPublicIp(url.hostname.replace(/^\[|\]$/g, ''))) throw new Error('Blocked non-public address');
+  if (url.port && !['80', '443'].includes(url.port) && !allowPrivate()) throw new Error('Only ports 80/443 are allowed');
+  if (!allowPrivate() && net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && !isPublicIp(url.hostname.replace(/^\[|\]$/g, ''))) throw new Error('Blocked non-public address');
 
   const mod = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = mod.get(url, { lookup: guardedLookup, timeout: timeoutMs, headers: { 'User-Agent': 'ApproxResearch/1.0', Accept: 'text/html,text/plain;q=0.9' } }, (res) => {
+    const req = mod.get(url, { lookup: guardedLookup, timeout: timeoutMs, headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ApproxResearch/1.1; +https://approx-ai.vercel.app)', Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9', 'Accept-Language': 'en-US,en;q=0.8' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirects <= 0) return reject(new Error('Too many redirects'));
@@ -76,4 +79,37 @@ export function htmlToText(html) {
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
     .replace(/\s+/g, ' ').trim();
   return { title, text };
+}
+
+const ent = (s) => String(s || '')
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => { try { return String.fromCodePoint(parseInt(h, 16)); } catch { return ' '; } })
+  .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(Number(d)); } catch { return ' '; } })
+  .replace(/&nbsp;/g, ' ').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+function meta(html, ...names) {
+  for (const n of names) {
+    const re = new RegExp(`<meta[^>]+(?:property|name|itemprop)=["']${n}["'][^>]*>`, 'i');
+    const tag = re.exec(html)?.[0];
+    const c = tag && /content=["']([^"']*)["']/i.exec(tag)?.[1];
+    if (c && c.trim()) return ent(c).trim();
+  }
+  return null;
+}
+function isoDate(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) || d.getFullYear() < 1990 || d.getTime() > Date.now() + 86_400_000 ? null : d.toISOString().slice(0, 10);
+}
+/** Readable page for research: title, site name, publication date (when the page states one) and main text. */
+export function readHtml(html, url) {
+  const host = (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } })();
+  const ld = [...html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join(' ');
+  const published = isoDate(meta(html, 'article:published_time', 'datePublished', 'pubdate', 'publishdate', 'date', 'dc.date', 'DC.date.issued', 'citation_publication_date', 'og:updated_time'))
+    || isoDate(/"datePublished"\s*:\s*"([^"]+)"/.exec(ld)?.[1]) || isoDate(/<time[^>]+datetime=["']([^"']+)["']/i.exec(html)?.[1]);
+  const title = meta(html, 'og:title', 'twitter:title') || ent(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || '').replace(/\s+/g, ' ').trim() || url;
+  const site = meta(html, 'og:site_name', 'application-name') || host;
+  const main = /<article[\s>][\s\S]*?<\/article>/i.exec(html)?.[0] || /<main[\s>][\s\S]*?<\/main>/i.exec(html)?.[0] || html;
+  let text = ent(main.replace(/<(head|script|style|noscript|svg|nav|footer|header|aside|form|iframe)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<\/(p|div|li|h[1-6]|tr|br)>/gi, '\n').replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  if (text.length < 200 && main !== html) { const alt = readHtml(html.replace(main, ''), url).text; if (alt.length > text.length) text = `${text}\n${alt}`; }   // article tag was a stub
+  return { title: title.slice(0, 300), site_name: site.slice(0, 120), published, text };
 }

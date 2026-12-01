@@ -4,7 +4,11 @@ import { one, all, run, now, tx, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, forbidden, newId, str, oneOf, HttpError, clientIp } from '../http.js';
 import { requireUser, requireVerified, rateLimit } from '../security.js';
 import { complete } from '../engine.js';
-import { safeFetchText, htmlToText } from '../netguard.js';
+import { runResearch } from '../research.js';
+import { getModel } from '../models.js';
+import { upstreamFor, streamCompletion } from '../providers/index.js';
+
+let researchProbe = null;
 import { config } from '../config.js';
 import { TEMPLATES } from '../templates.js';
 import { notify } from '../notify.js';
@@ -94,7 +98,9 @@ export function registerWorkspaceRoutes(r) {
     requireUser(ctx);
     sendJson(res, 200, {
       url_sources: 'available',
-      web_search: config.search.endpoint ? 'available' : 'unavailable: no search provider configured (set SEARCH_API_ENDPOINT/SEARCH_API_KEY)',
+      web_search: 'available',
+      page_reading: 'available',
+      citations: 'Every answer ends with a Sources section built from the pages that were actually opened and read.',
       knowledge_separation: 'Retrieved sources are used at answer time only and are never written into model weights.',
     });
   });
@@ -105,31 +111,31 @@ export function registerWorkspaceRoutes(r) {
     await rateLimit(`research:${u.id}`, 10, 600_000);
     const b = await readJson(req);
     const query = str(b.query, 'query', { min: 3, max: 2000 });
-    let urls = Array.isArray(b.urls) ? b.urls.filter((x) => typeof x === 'string').slice(0, 6) : [];
-    if (!urls.length && config.search.endpoint) {
-      const sr = await fetch(`${config.search.endpoint}?q=${encodeURIComponent(query)}`, { headers: { Authorization: `Bearer ${config.search.apiKey}` }, signal: AbortSignal.timeout(10_000) }).then((x) => x.json()).catch(() => null);
-      urls = (sr?.results || []).map((x) => x.url).filter(Boolean).slice(0, 6);
-    }
-    if (!urls.length) throw new HttpError(503, 'search_unavailable', 'No web search provider is configured. Provide source URLs in "urls" to research them.');
-    const sources = [];
-    const failed = [];
-    await Promise.all(urls.map(async (url, i) => {
-      try {
-        const page = await safeFetchText(url);
-        const { title, text } = page.contentType.includes('html') ? htmlToText(page.body) : { title: url, text: page.body };
-        if (text.length < 80) throw new Error('Too little readable text');
-        sources.push({ n: i + 1, url: page.url, title: title || page.url, excerpt: text.slice(0, 6000), retrieved_at: new Date().toISOString() });
-      } catch (e) { failed.push({ url, error: e.message }); }
-    }));
-    sources.sort((a, x) => a.n - x.n);
-    if (!sources.length) throw new HttpError(422, 'no_sources', 'None of the sources could be retrieved', { failed });
-    const srcBlock = sources.map((s) => `[${s.n}] ${s.title} — ${s.url}\n${s.excerpt}`).join('\n\n');
-    const out = await collect(async (onDelta) => await complete({
-      user: u, chat: null, text: `Research question: ${query}\n\nWrite a structured research report: summary, key findings, comparison where relevant, and limitations. Cite sources inline as [n]. Only use claims supported by the sources; say when sources disagree or are insufficient.`,
-      requestedModel: b.model || 'auto', requestedMode: b.mode || 'high', source: 'research', requestId: ctx.requestId, onDelta, history: [], skipMemoryCapture: true,
-      systemExtra: `CURRENT RETRIEVED SOURCES (retrieval knowledge, not training knowledge):\n${srcBlock}`,
-    }));
-    sendJson(res, 200, { query, model_id: out.route.model.id, mode: out.route.mode, report: out.text, sources: sources.map(({ excerpt, ...s }) => s), failed, knowledge_type: 'retrieval' });
+    const urls = Array.isArray(b.urls) ? b.urls.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()).slice(0, 6) : [];
+    const out = await runResearch({ user: u, query, urls, model: b.model || 'auto', mode: b.mode || 'high', requestId: ctx.requestId });
+    sendJson(res, 200, out);
+  });
+
+  // Production self-test (no sign-in): a FIXED question runs the real pipeline — web search, page reading and an answer
+  // from the internal model — at most once per 10 minutes per instance and 6 times per hour overall. No user input is used.
+  r.get('/api/research/selftest', async (req, res, ctx) => {
+    if (researchProbe && Date.now() - researchProbe.at < 10 * 60_000) return sendJson(res, 200, { cached: true, ...researchProbe.value });
+    await rateLimit('research-selftest', 6, 3_600_000);
+    const m = await getModel('gaga-1.5');
+    if (!m || !upstreamFor(m)) throw new HttpError(503, 'not_configured', 'The internal answer model is not configured');
+    const query = 'When was the James Webb Space Telescope launched, and where does it operate?';
+    const t0 = Date.now();
+    let value;
+    try {
+      const r2 = await runResearch({ query, deadlineMs: 55_000, generate: async ({ prompt, systemExtra, signal }) => {
+        const o = await streamCompletion({ model: m, mode: 'medium', signal, messages: [{ role: 'system', content: systemExtra }, { role: 'user', content: prompt }] });
+        return { text: o.text, route: { model: { id: 'selftest' }, mode: 'medium' } };
+      } });
+      value = { ok: r2.sources.length > 0 && /## Sources/.test(r2.report) && r2.cited.length > 0, query, elapsed_ms: Date.now() - t0, search: r2.search,
+        pages_read: r2.sources.length, pages_failed: r2.failed.length, cited: r2.cited, report: r2.report };
+    } catch (e) { value = { ok: false, query, elapsed_ms: Date.now() - t0, error: e.code || 'error', message: e.message, detail: e.extra || null }; }
+    researchProbe = { at: Date.now(), value };
+    sendJson(res, 200, value);
   });
 
   // ================= FABBOX Code / COEPROX =================

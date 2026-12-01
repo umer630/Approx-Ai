@@ -306,23 +306,21 @@ export async function codeView(pid) {
 // ================= RESEARCH =================
 export async function researchView() {
   hideComposer();
-  const caps = await api('/api/research/capabilities');
-  const q = h('textarea', { class: 'input', rows: '3', placeholder: 'Research question…' });
-  const urls = h('textarea', { class: 'input', rows: '4', placeholder: 'Source URLs (one per line, up to 6)' });
-  const out = h('div');
+  const q = h('textarea', { class: 'input', rows: '3', placeholder: 'What do you want to research?', 'aria-label': 'Research question' });
+  const urls = h('textarea', { class: 'input', rows: '3', placeholder: 'Optional: specific pages to read (one URL per line, up to 6). Leave empty to search the web.', 'aria-label': 'Source URLs (optional)' });
+  const out = h('div', { 'aria-live': 'polite' });
+  const go1 = h('button', { class: 'btn primary', onclick: async () => {
+    if (q.value.trim().length < 3) { toast('Type a research question first'); return; }
+    go1.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Searching the web, reading the pages and writing a cited answer… this usually takes 15–40 seconds.'));
+    try {
+      const r = await api('/api/research', { method: 'POST', body: { query: q.value, urls: urls.value.split('\n').map((s) => s.trim()).filter(Boolean), model: state.model, mode: 'high' } });
+      out.replaceChildren(h('div', { class: 'card md research-report', html: markdown(r.report) }),
+        h('p', { class: 'small muted' }, `${r.sources.length} page${r.sources.length === 1 ? '' : 's'} read${r.failed.length ? ` · ${r.failed.length} could not be opened` : ''}`),
+        h('button', { class: 'btn', onclick: async () => { const a = await api('/api/workspace/artifacts', { method: 'POST', body: { title: `Research: ${q.value.slice(0, 80)}`, kind: 'document', content: r.report } }); go(`#/workspace/${a.artifact.id}`); } }, icon('save'), 'Save report to Workspace'));
+    } catch (err) { out.replaceChildren(h('div', { class: 'alert error' }, err.message)); } finally { go1.disabled = false; }
+  } }, icon('search'), 'Research');
   setMain(h('div', { class: 'page' }, h('h2', {}, 'Approx Research'),
-    h('p', { class: 'muted' }, 'Collects sources, validates them, and writes a cited report. Retrieved information is used at answer time only — it is never trained into model weights.'),
-    caps.web_search.startsWith('unavailable') ? h('div', { class: 'alert warn' }, 'Automatic web search is not configured on this server. Add the source URLs you want analysed.') : null,
-    h('div', { class: 'field' }, h('label', {}, 'Question'), q), h('div', { class: 'field' }, h('label', {}, 'Sources'), urls),
-    h('button', { class: 'btn primary', onclick: async (e) => {
-      e.target.disabled = true; out.replaceChildren(h('p', { class: 'muted' }, 'Collecting sources and writing report…'));
-      try {
-        const r = await api('/api/research', { method: 'POST', body: { query: q.value, urls: urls.value.split('\n').map((s) => s.trim()).filter(Boolean), model: state.model, mode: 'high' } });
-        out.replaceChildren(h('div', { class: 'card md', html: markdown(r.report) }), h('h3', {}, 'Sources'),
-          h('ol', {}, r.sources.map((s) => h('li', {}, h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.title), h('div', { class: 'small muted' }, `retrieved ${s.retrieved_at}`)))),
-          r.failed.length ? h('div', { class: 'alert warn' }, `Could not retrieve: ${r.failed.map((f) => `${f.url} (${f.error})`).join('; ')}`) : null,
-          h('button', { class: 'btn', onclick: async () => { const a = await api('/api/workspace/artifacts', { method: 'POST', body: { title: `Research: ${q.value.slice(0, 80)}`, kind: 'document', content: `${r.report}\n\n## Sources\n${r.sources.map((s) => `${s.n}. [${s.title}](${s.url})`).join('\n')}` } }); go(`#/workspace/${a.artifact.id}`); } }, icon('save'), 'Save report to Workspace'));
-      } catch (err) { out.replaceChildren(h('div', { class: 'alert error' }, err.message)); } finally { e.target.disabled = false; }
-    } }, icon('search'), 'Research'), out));
+    h('p', { class: 'muted' }, 'Searches the web, opens and reads the pages, and writes an answer that ends with the sources it used. Retrieved information is used at answer time only — it is never trained into model weights.'),
+    h('div', { class: 'field' }, h('label', {}, 'Question'), q), h('div', { class: 'field' }, h('label', {}, 'Specific pages (optional)'), urls), go1, out));
 }
 
