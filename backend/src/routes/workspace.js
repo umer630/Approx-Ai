@@ -119,24 +119,38 @@ export function registerWorkspaceRoutes(r) {
 
   // Production self-test (no sign-in): a FIXED question runs the real pipeline — web search, page reading and an answer
   // from the internal model — at most once per 10 minutes per instance and 6 times per hour overall. No user input is used.
-  r.get('/api/research/selftest', async (req, res, ctx) => {
-    const c = await claimCheck('research', 10 * 60_000);
+  // Fixed questions only (never user input), so this public check cannot be used to spend search credits freely.
+  // No case → the capability check; case=1..3 → extra real checks in other fields (each at most every 10 minutes).
+  const SELFTEST_QUERIES = {
+    0: 'When was the James Webb Space Telescope launched, and where does it operate?',
+    1: 'What are the main health benefits of regular aerobic exercise according to recent guidance?',
+    2: 'What is the current main policy interest rate of the European Central Bank?',
+    3: 'Which country won the most recent FIFA World Cup, and where was it held?',
+  };
+  r.get('/api/research/selftest', async (req, res, ctx, p, url) => {
+    const n = Number(url.searchParams.get('case') || 0);
+    if (!SELFTEST_QUERIES[n]) throw bad('case must be 1, 2 or 3');
+    const checkId = n ? `research_case_${n}` : 'research';
+    const c = await claimCheck(checkId, 10 * 60_000);
     if (!c.claimed) return sendJson(res, 200, { cached: true, ...(c.last?.detail || {}), ok: c.last?.ok ?? false });
     await rateLimit('research-selftest', 12, 3_600_000);
     const m = await getModel('gaga-1.5');
-    if (!m || !upstreamFor(m)) { await recordCheck('research', false, { error: 'not_configured', message: 'The internal answer model is not configured' }); throw new HttpError(503, 'not_configured', 'The internal answer model is not configured'); }
-    const query = 'When was the James Webb Space Telescope launched, and where does it operate?';
+    if (!m || !upstreamFor(m)) { await recordCheck(checkId, false, { error: 'not_configured', message: 'The internal answer model is not configured' }); throw new HttpError(503, 'not_configured', 'The internal answer model is not configured'); }
+    const query = SELFTEST_QUERIES[n];
     const t0 = Date.now();
+    const stages = [];   // the same progress events the chat streams to the Research UI
     let value;
     try {
-      const r2 = await runResearch({ query, deadlineMs: 55_000, generate: async ({ prompt, systemExtra, signal }) => {
-        const o = await streamCompletion({ model: m, mode: 'medium', signal, messages: [{ role: 'system', content: systemExtra }, { role: 'user', content: prompt }] });
-        return { text: o.text, route: { model: { id: 'selftest' }, mode: 'medium' } };
-      } });
-      value = { ok: r2.sources.length > 0 && /## Sources/.test(r2.report) && r2.cited.length > 0, query, elapsed_ms: Date.now() - t0, search: r2.search,
-        pages_read: r2.sources.length, pages_failed: r2.failed.length, cited: r2.cited, report: r2.report };
-    } catch (e) { value = { ok: false, query, elapsed_ms: Date.now() - t0, error: e.code || 'error', message: e.message, detail: e.extra || null }; }
-    await recordCheck('research', value.ok, value);
+      const r2 = await runResearch({ query, deadlineMs: 55_000,
+        onStage: (stage, info) => stages.push(stage === 'source' ? { event: 'source', state: info.state, site: info.site, at_ms: Date.now() - t0 } : { event: 'status', stage, label: info?.label, at_ms: Date.now() - t0 }),
+        generate: async ({ prompt, systemExtra, signal }) => {
+          const o = await streamCompletion({ model: m, mode: 'medium', signal, messages: [{ role: 'system', content: systemExtra }, { role: 'user', content: prompt }] });
+          return { text: o.text, route: { model: { id: 'selftest' }, mode: 'medium' } };
+        } });
+      value = { ok: r2.sources.length > 0 && /## Sources/.test(r2.report) && r2.cited.length > 0, case: n, query, elapsed_ms: Date.now() - t0, search: r2.search,
+        pages_read: r2.sources.length, pages_failed: r2.failed.length, cited: r2.cited, stages, report: r2.report };
+    } catch (e) { value = { ok: false, case: n, query, elapsed_ms: Date.now() - t0, error: e.code || 'error', message: e.message, detail: e.extra || null, stages }; }
+    await recordCheck(checkId, value.ok, value);
     sendJson(res, 200, value);
   });
 
