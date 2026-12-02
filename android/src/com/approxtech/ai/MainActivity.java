@@ -1162,6 +1162,23 @@ public class MainActivity extends Activity {
         return col;
     }
 
+    /** An image attachment (upload or generated), loaded with the signed-in session. */
+    View imageView(final String fileId) {
+        final android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setMaxHeight(dp(320)); iv.setMaxWidth(dp(320));
+        iv.setContentDescription("Image");
+        iv.setPadding(0, dp(4), 0, dp(4));
+        pool.execute(new Runnable() { public void run() {
+            try {
+                byte[] b = api.bytes("/api/files/" + Uri.encode(fileId) + "/download");
+                final android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length);
+                ui.post(new Runnable() { public void run() { if (bm != null) iv.setImageBitmap(bm); } });
+            } catch (Exception ignored) { }
+        } });
+        return iv;
+    }
+
     void addMessage(JSONObject m) {
         boolean isUser = "user".equals(m.optString("role"));
         LinearLayout wrap = vbox();
@@ -1182,8 +1199,12 @@ public class MainActivity extends Activity {
         JSONArray atts = m.optJSONArray("attachments");
         if (atts != null && atts.length() > 0) {
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < atts.length(); i++) sb.append("📎 ").append(atts.optJSONObject(i).optString("filename")).append("  ");
-            wrap.addView(text(sb.toString(), 12.5f, MUTED, false));
+            for (int i = 0; i < atts.length(); i++) {
+                JSONObject a = atts.optJSONObject(i);
+                if ("image".equals(a.optString("kind")) && a.optString("id").length() > 0) { wrap.addView(imageView(a.optString("id"))); continue; }
+                sb.append("📎 ").append(a.optString("filename")).append("  ");
+            }
+            if (sb.length() > 0) wrap.addView(text(sb.toString(), 12.5f, MUTED, false));
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         wrap.addView(body, lp);
@@ -1485,6 +1506,7 @@ public class MainActivity extends Activity {
         if (chatId == null && messageList != null) messageList.removeAllViews();   // drop the welcome
         addMessage(obj("role", "user", "content", text, "attachments", attMeta, "created_at", System.currentTimeMillis()));
         final JSONObject msgBody = obj("content", text, "model", model, "mode", mode, "attachments", ids);
+        if (pendingTool != null) { try { msgBody.put("tool", pendingTool); } catch (JSONException ignored) { } pendingTool = null; }
         if (chatId != null) { runStream("/api/chats/" + chatId + "/messages", msgBody); return; }
         final TextView waiting = text("…", 15.5f, TEXT, false);
         add(messageList, waiting, 14);
@@ -1527,6 +1549,9 @@ public class MainActivity extends Activity {
             try {
                 api.stream(path, body, new Api.StreamHandler() {
                     public void onRoute(JSONObject r) { route[0] = r; }
+                    public void onStatus(final String label) {
+                        ui.post(new Runnable() { public void run() { if (acc.length() == 0) { live.setText(label); scrollDown(); } } });
+                    }
                     public void onDelta(final String t) {
                         acc.append(t);
                         final String snap = acc.toString();
@@ -1537,8 +1562,11 @@ public class MainActivity extends Activity {
                         ui.post(new Runnable() { public void run() {
                             messageList.removeView(live);
                             if (regen) { showChat(chatId); return; }
-                            addMessage(obj("role", "assistant", "content", acc.toString(), "model_id", route[0] == null ? null : route[0].optString("model_id"),
-                                    "mode", route[0] == null ? mode : route[0].optString("mode"), "created_at", System.currentTimeMillis()));
+                            // API 1.15: the final text (research answers end with the server-built Sources) and any generated images.
+                            JSONObject m = obj("role", "assistant", "content", d.optString("content", acc.toString()), "model_id", route[0] == null ? null : route[0].optString("model_id"),
+                                    "mode", route[0] == null ? mode : route[0].optString("mode"), "created_at", System.currentTimeMillis());
+                            try { if (d.optJSONArray("attachments") != null) m.put("attachments", d.optJSONArray("attachments")); } catch (JSONException ignored) { }
+                            addMessage(m);
                             JSONObject mem = d.optJSONObject("memory_saved");
                             if (mem != null) toast("Saved to memory: " + mem.optString("content"));
                             showUsage(d.optJSONObject("usage"));
@@ -1656,8 +1684,10 @@ void helpFeedback() {
                 .show();
     }
 
+    String pendingTool = null;   // API 1.15: "research" or "image" for the next message
+
     void plusMenu() {
-        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research (web)"};
+        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research the web (next message)", "Create an image (next message)"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
                 .setTitle("Add to message")
                 .setItems(items, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
@@ -1667,7 +1697,8 @@ void helpFeedback() {
                         case 2: pick("application/pdf"); break;
                         case 3: pick("application/vnd.openxmlformats-officedocument.wordprocessingml.document"); break;
                         case 5: pick("text/*"); break;
-                        default: openWeb("/#/research");
+                        case 6: pendingTool = "research"; toast("Research is on for your next message"); break;
+                        default: pendingTool = "image"; toast("Describe the image you want");
                     }
                 } }).show();
     }

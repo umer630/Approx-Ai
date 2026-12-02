@@ -31,6 +31,7 @@ public class ApiJvmTest {
             public void onDelta(String t) { acc.append(t); }
             public void onDone(JSONObject d) { done[0] = true; }
             public void onError(String c, String m) { System.out.println("stream error " + c + " " + m); }
+            public void onStatus(String label) { }
         });
         check(done[0] && acc.length() > 0, "SSE streaming chat (" + acc.length() + " chars, routed " + routed[0] + ")");
         check(routed[0] != null && routed[0].endsWith("/high"), "High mode honoured");

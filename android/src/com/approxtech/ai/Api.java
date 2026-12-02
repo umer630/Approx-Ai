@@ -36,6 +36,8 @@ public class Api {
         void onDelta(String text);
         void onDone(JSONObject done);
         void onError(String code, String message);
+        /** API 1.15: what the server is doing right now (browsing, reading a page, running a tool, generating an image). */
+        void onStatus(String label);
     }
 
     private final String base;
@@ -144,6 +146,26 @@ public class Api {
     }
 
     public JSONObject get(String path) throws ApiException { return request("GET", path, null); }
+
+    /** Raw bytes of an authenticated GET (e.g. an image from /api/files/{id}/download), at most 15 MB. */
+    public byte[] bytes(String path) throws ApiException {
+        HttpURLConnection c = null;
+        try {
+            c = open("GET", path);
+            c.setReadTimeout(45000);
+            int status = c.getResponseCode();
+            if (status >= 400) throw toError(status, readAll(c.getErrorStream()));
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384]; int n; int total = 0;
+            while ((n = in.read(buf)) > 0) { total += n; if (total > 15 * 1024 * 1024) throw new ApiException(0, "too_large", "File too large"); out.write(buf, 0, n); }
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw networkError(e);
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
     public JSONObject post(String path, JSONObject body) throws ApiException { return request("POST", path, body == null ? new JSONObject() : body); }
     public JSONObject patch(String path, JSONObject body) throws ApiException { return request("PATCH", path, body); }
     public JSONObject delete(String path) throws ApiException { return request("DELETE", path, null); }
@@ -231,6 +253,10 @@ public class Api {
             else if ("delta".equals(event)) h.onDelta(j.optString("text"));
             else if ("done".equals(event)) h.onDone(j);
             else if ("error".equals(event)) h.onError(j.optString("code"), j.optString("message"));
+            else if ("status".equals(event)) h.onStatus("complete".equals(j.optString("stage")) ? "✓ " + j.optString("label") : j.optString("label") + "…");
+            else if ("source".equals(event)) h.onStatus(("failed".equals(j.optString("state")) ? "Could not open " : "read".equals(j.optString("state")) ? "Read " : "Opening ") + j.optString("site", j.optString("url")) + "…");
+            else if ("tool".equals(event)) h.onStatus(j.optString("label"));
+            else if ("image".equals(event)) h.onStatus("Image ready…");
         } catch (JSONException ignored) { /* malformed event */ }
     }
 }
