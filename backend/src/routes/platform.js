@@ -82,10 +82,26 @@ export function registerPlatformRoutes(r) {
         const probe = await one("SELECT verified_detail FROM model_registry WHERE model_id = 'gaga-1.5'").catch(() => null);
         let d = null; try { d = probe?.verified_detail ? JSON.parse(probe.verified_detail) : null; } catch { d = null; }
         const { CONNECTORS, oauthApp, encryptionReady } = await import('../connectors.js');
+        const { lastCheck, statusFrom } = await import('../capchecks.js');
+        const { imageBackend } = await import('../imagegen.js');
+        const gaga = await getModel('gaga-1.5').catch(() => null);
+        const { upstreamFor } = await import('../providers/index.js');
+        const vision = !gaga || !upstreamFor(gaga) ? { status: 'not_available' }
+          : !d ? { status: 'not_verified' } : d.vision?.ok && Date.now() - (d.at || 0) < 24 * 3600_000 ? { status: 'available', checked_at: d.at }
+            : { status: d.vision ? 'error' : 'not_verified', checked_at: d.at, detail: d.vision?.error || null };
+        const video = catalog.pipelines.some((p) => p.id === 'video-generation' && pipelineStatus(p).status === 'connected');
         return {
-          image_understanding: !!d?.vision?.ok && Date.now() - (d.at || 0) < 24 * 3600_000,
-          video_generation: catalog.pipelines.some((p) => p.id === 'video-generation' && pipelineStatus(p).status === 'connected'),
+          // Booleans kept for older clients: true only when the status is 'available'.
+          image_understanding: vision.status === 'available',
+          video_generation: video,
           connectors: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_connectors: true,
+          status: {
+            image_understanding: vision,
+            image_generation: imageBackend() ? statusFrom(await lastCheck('image_generation')) : { status: 'not_available', detail: 'No image service is configured' },
+            research: statusFrom(await lastCheck('research')),
+            video_generation: video ? { status: 'available' } : { status: 'not_available', detail: 'No video generation service is connected' },
+            connectors: { status: 'available', oauth_services: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_mcp: true },
+          },
         };
       })(),
     };

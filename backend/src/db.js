@@ -737,6 +737,12 @@ async function migrate(c) {
         connector_key TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (chat_id, connector_key))` },
     ]);
   }
+  if (!applied.has('2026-12-capability-checks')) {
+    // Evidence for the Capabilities page: the last real end-to-end check of each feature (research, image generation).
+    await apply('2026-12-capability-checks', [
+      { sql: 'CREATE TABLE IF NOT EXISTS capability_checks (id TEXT PRIMARY KEY, ok INTEGER NOT NULL, detail TEXT, checked_at INTEGER NOT NULL)' },
+    ]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

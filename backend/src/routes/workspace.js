@@ -8,7 +8,8 @@ import { runResearch } from '../research.js';
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
 
-let researchProbe = null;
+import { claimCheck, recordCheck } from '../capchecks.js';
+import { generateImage, imageBackend } from '../imagegen.js';
 import { config } from '../config.js';
 import { TEMPLATES } from '../templates.js';
 import { notify } from '../notify.js';
@@ -119,10 +120,11 @@ export function registerWorkspaceRoutes(r) {
   // Production self-test (no sign-in): a FIXED question runs the real pipeline — web search, page reading and an answer
   // from the internal model — at most once per 10 minutes per instance and 6 times per hour overall. No user input is used.
   r.get('/api/research/selftest', async (req, res, ctx) => {
-    if (researchProbe && Date.now() - researchProbe.at < 10 * 60_000) return sendJson(res, 200, { cached: true, ...researchProbe.value });
-    await rateLimit('research-selftest', 6, 3_600_000);
+    const c = await claimCheck('research', 10 * 60_000);
+    if (!c.claimed) return sendJson(res, 200, { cached: true, ...(c.last?.detail || {}), ok: c.last?.ok ?? false });
+    await rateLimit('research-selftest', 12, 3_600_000);
     const m = await getModel('gaga-1.5');
-    if (!m || !upstreamFor(m)) throw new HttpError(503, 'not_configured', 'The internal answer model is not configured');
+    if (!m || !upstreamFor(m)) { await recordCheck('research', false, { error: 'not_configured', message: 'The internal answer model is not configured' }); throw new HttpError(503, 'not_configured', 'The internal answer model is not configured'); }
     const query = 'When was the James Webb Space Telescope launched, and where does it operate?';
     const t0 = Date.now();
     let value;
@@ -134,7 +136,26 @@ export function registerWorkspaceRoutes(r) {
       value = { ok: r2.sources.length > 0 && /## Sources/.test(r2.report) && r2.cited.length > 0, query, elapsed_ms: Date.now() - t0, search: r2.search,
         pages_read: r2.sources.length, pages_failed: r2.failed.length, cited: r2.cited, report: r2.report };
     } catch (e) { value = { ok: false, query, elapsed_ms: Date.now() - t0, error: e.code || 'error', message: e.message, detail: e.extra || null }; }
-    researchProbe = { at: Date.now(), value };
+    await recordCheck('research', value.ok, value);
+    sendJson(res, 200, value);
+  });
+
+  // Image generation self-test (no sign-in): one fixed prompt through the real image service, at most every 6 hours
+  // (the image itself is not returned). Its result is what the Capabilities page shows.
+  r.get('/api/image/selftest', async (req, res, ctx) => {
+    if (!imageBackend()) { await recordCheck('image_generation', false, { error: 'image_generation_not_configured', message: 'No image service is configured' }); return sendJson(res, 200, { ok: false, error: 'image_generation_not_configured' }); }
+    const c = await claimCheck('image_generation', 6 * 3600_000);
+    if (!c.claimed) return sendJson(res, 200, { cached: true, ok: c.last?.ok ?? false, ...(c.last?.detail || {}) });
+    await rateLimit('image-selftest', 6, 3_600_000);
+    const t0 = Date.now();
+    let value;
+    try {
+      const img = await generateImage('A simple flat illustration of a green leaf on a white background.');
+      const png = img.data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const jpg = img.data[0] === 0xff && img.data[1] === 0xd8;
+      value = { ok: (png || jpg || img.mime === 'image/webp') && img.data.length > 1000, mime: img.mime, bytes: img.data.length, elapsed_ms: Date.now() - t0 };
+    } catch (e) { value = { ok: false, error: e.code || 'error', message: e.message, elapsed_ms: Date.now() - t0 }; }
+    await recordCheck('image_generation', value.ok, value);
     sendJson(res, 200, value);
   });
 

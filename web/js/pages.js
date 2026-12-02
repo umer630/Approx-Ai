@@ -247,20 +247,29 @@ const PAGES = {
     try { draw(await cached('/api/usage/details', 10_000, draw)); } catch (e) { box.replaceChildren(errBox(e)); }
   },
   async capabilities(b) {
-    // What you can do — from the server's real evidence (self-tests, connected services). No pipelines or providers.
-    const c = await cached('/api/capabilities', 60_000);
-    const f = c.features || {};
-    const row = (ic, title, sub, ok) => h('div', { class: 'list-item static' }, icon(ic), h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)),
-      ok === undefined ? null : h('span', { class: `badge ${ok ? 'green' : ''}` }, ok ? 'Available' : 'Not available'));
+    // What you can do — from the server's real evidence (end-to-end self-tests, connected services). Four states:
+    // Available (tested and working) · Error (set up but the last real test failed) · Not available (not set up) ·
+    // Not verified yet (set up, no real test has run yet). No pipelines or providers are named.
+    const c = await cached('/api/status', 30_000);
+    const f = c.features || {}; const st = f.status || {};
+    const BADGE = { available: ['green', 'Available'], error: ['red', 'Error'], not_available: ['', 'Not available'], not_verified: ['', 'Not verified yet'] };
+    const row = (ic, title, sub, status) => {
+      const [cls, text] = BADGE[status] || BADGE.not_verified;
+      return h('div', { class: 'list-item static' }, icon(ic), h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)), h('span', { class: `badge ${cls}` }, text));
+    };
+    const s = (k) => st[k]?.status || 'not_verified';
+    const why = (k, ok, otherwise) => (s(k) === 'available' ? ok : st[k]?.detail ? `${otherwise} (${st[k].detail})` : otherwise);
     b.append(h('div', { class: 'list' },
-      row('spark', 'Response modes', 'Choose effort per message', true),
-      row('file', 'File attachments', 'Text, code, data and PDFs — up to 10 MB', true),
-      row('image', 'Image understanding', f.image_understanding ? 'Ask about the images you attach' : 'Not available right now', !!f.image_understanding),
-      row('code', 'Approx Code', 'AI coding workspace', true),
-      row('search', 'Research', 'Research with sources', true),
-      row('tasks', 'Background tasks', 'Run and review background work', true),
-      row('link', 'Connectors', f.connectors ? 'Connect external services' : 'Custom connectors available; built-in services need server setup', !!(f.connectors || f.custom_connectors)),
-      row('play', 'Video generation', f.video_generation ? 'Create short videos' : 'Not available right now', !!f.video_generation)));
+      row('spark', 'Response modes', 'Low, Medium and High change how much effort each answer gets', 'available'),
+      row('file', 'File attachments', 'Text, code, data, PDF, Word, PowerPoint and Excel — up to 10 MB', 'available'),
+      row('image', 'Image understanding', why('image_understanding', 'Ask about the images you attach', s('image_understanding') === 'not_available' ? 'Not set up on this server' : 'Not working right now'), s('image_understanding')),
+      row('wand', 'Image generation', why('image_generation', 'Create images from a description', s('image_generation') === 'not_available' ? 'Not set up on this server' : 'Not working right now'), s('image_generation')),
+      row('globe', 'Research', why('research', 'Searches the web, reads pages and cites its sources', 'Not working right now'), s('research')),
+      row('code', 'Approx Code', 'AI coding workspace', 'available'),
+      row('tasks', 'Background tasks', 'Run and review background work', 'available'),
+      row('link', 'Connectors', f.connectors ? 'Connect services and your own MCP servers' : 'Your own MCP servers; built-in services need server setup', 'available'),
+      row('play', 'Video generation', 'No video service is connected', s('video_generation'))),
+    h('p', { class: 'small muted' }, 'Available means Approx ran a real end-to-end test of the feature on this server.'));
   },
   async code(b) {
     const perm = state.settings?.permissions_mode === 'automatic' ? 'Automatic' : 'Manual';

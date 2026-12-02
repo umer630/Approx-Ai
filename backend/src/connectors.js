@@ -97,7 +97,10 @@ export async function mcpTools(url, headers = {}) {
     params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'Approx AI', version: '1' } } });
   await rpc(url, headers, init.sid, { jsonrpc: '2.0', method: 'notifications/initialized' }).catch(() => {});
   const list = await rpc(url, headers, init.sid, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-  return { server: init.result?.serverInfo?.name || null, tools: (list.result?.tools || []).slice(0, 100).map((t) => ({ name: String(t.name).slice(0, 80), description: String(t.description || '').slice(0, 200) })) };
+  return { server: init.result?.serverInfo?.name || null, tools: (list.result?.tools || []).slice(0, 100).map((t) => {
+    const schema = t.inputSchema && typeof t.inputSchema === 'object' ? JSON.stringify(t.inputSchema) : '';
+    return { name: String(t.name).slice(0, 80), description: String(t.description || '').slice(0, 300), ...(schema && schema.length <= 3000 ? { input_schema: JSON.parse(schema) } : {}) };
+  }) };
 }
 export async function mcpCall(url, headers, name, args) {
   const init = await rpc(url, headers, null, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'Approx AI', version: '1' } } });
@@ -105,3 +108,60 @@ export async function mcpCall(url, headers, name, args) {
   const r = await rpc(url, headers, init.sid, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args || {} } });
   return r.result;
 }
+
+/** Auth headers for a stored custom MCP server (secret decrypted on the server only). */
+export function customHeaders(row) {
+  const secret = row.secret_enc ? JSON.parse(unseal(row.secret_enc) || '{}') : {};
+  if (row.auth_mode === 'bearer' && secret.token) return { authorization: `Bearer ${secret.token}` };
+  if (row.auth_mode === 'headers' && secret.headers) return secret.headers;
+  return {};
+}
+
+// ---------------------------------------------------------------- built-in tools of the OAuth connectors
+// Read-only calls made with the person's own stored token. API bases are overridable for tests: <PREFIX>_API_URL.
+const apiBase = (def, dflt) => (process.env[`${def.env}_API_URL`] || dflt).replace(/\/$/, '');
+async function getJsonAuth(url, token, extra = {}) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': 'Approx-AI', ...extra } });
+  if (r.status === 401) throw new HttpError(401, 'connector_auth_expired', 'The connection has expired or was revoked. Reconnect the service in Settings → Connectors.');
+  if (r.status === 403) throw new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
+  if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
+  return r.json();
+}
+const q1 = (s) => String(s || '').replace(/[\\']/g, ' ').slice(0, 200);
+export const BUILTIN_TOOLS = {
+  github: [
+    { name: 'list_my_repositories', description: 'List the repositories of the connected GitHub account (most recently updated first).', input_schema: { type: 'object', properties: {} },
+      run: async (def, tok) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/user/repos?sort=updated&per_page=20`, tok)).map((x) => ({ name: x.full_name, private: x.private, description: x.description, url: x.html_url, updated_at: x.updated_at })) },
+    { name: 'search_issues', description: 'Search GitHub issues and pull requests (GitHub search syntax).', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/search/issues?per_page=10&q=${encodeURIComponent(String(a.query || '').slice(0, 256))}`, tok)).items?.map((x) => ({ title: x.title, state: x.state, url: x.html_url, updated_at: x.updated_at })) || [] },
+  ],
+  'google-drive': [
+    { name: 'search_files', description: 'Search the connected Google Drive by words in file names or contents.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/drive/v3/files?pageSize=10&fields=files(id,name,mimeType,modifiedTime,webViewLink)&q=${encodeURIComponent(`fullText contains '${q1(a.query)}' and trashed = false`)}`, tok)).files || [] },
+  ],
+  gmail: [
+    { name: 'search_email', description: 'Search the connected mailbox (Gmail search syntax); returns sender, subject, date and snippet.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      run: async (def, tok, a) => {
+        const base = apiBase(def, 'https://gmail.googleapis.com');
+        const ids = (await getJsonAuth(`${base}/gmail/v1/users/me/messages?maxResults=5&q=${encodeURIComponent(String(a.query || '').slice(0, 200))}`, tok)).messages || [];
+        return Promise.all(ids.map(async (m) => {
+          const d = await getJsonAuth(`${base}/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, tok);
+          const hd = Object.fromEntries((d.payload?.headers || []).map((x) => [x.name.toLowerCase(), x.value]));
+          return { from: hd.from, subject: hd.subject, date: hd.date, snippet: d.snippet };
+        }));
+      } },
+  ],
+  'google-calendar': [
+    { name: 'upcoming_events', description: 'List the next events in the primary calendar.', input_schema: { type: 'object', properties: {} },
+      run: async (def, tok) => ((await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(new Date().toISOString())}`, tok)).items || [])
+        .map((e) => ({ summary: e.summary, start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date, location: e.location })) },
+  ],
+  slack: [
+    { name: 'list_channels', description: 'List public channels in the connected Slack workspace.', input_schema: { type: 'object', properties: {} },
+      run: async (def, tok) => {
+        const j = await getJsonAuth(`${apiBase(def, 'https://slack.com/api')}/conversations.list?limit=50&exclude_archived=true`, tok);
+        if (j.ok === false) throw new HttpError(502, 'connector_error', `Slack: ${j.error}`);
+        return (j.channels || []).map((c) => ({ name: c.name, members: c.num_members, topic: c.topic?.value }));
+      } },
+  ],
+};

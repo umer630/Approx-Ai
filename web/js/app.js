@@ -679,16 +679,81 @@ function scrollDown(force = false) {
   if (force || near) requestAnimationFrame(() => { mainEl.scrollTop = mainEl.scrollHeight; });
 }
 
+/**
+ * Live activity of a reply, driven ONLY by the server's progress events (status / source / tool / image): what Approx
+ * is really doing right now — browsing, which pages it opened or could not open, connector tools running, an image
+ * being generated. Nothing here is simulated.
+ */
+const STAGE_ICON = { browsing: 'globe', searching: 'globe', found: 'globe', reading: 'globe', writing: 'edit', complete: 'check', image: 'wand', saving: 'wand', tools: 'tool' };
+function activityPanel(initial) {
+  const ic = h('span', { class: 'act-icon' });
+  const label = h('span', { class: 'act-label' });
+  const head = h('div', { class: 'act-head' }, ic, label);
+  const list = h('ul', { class: 'act-list' });
+  const el = h('div', { class: 'activity running', role: 'status', 'aria-live': 'polite' }, head, list);
+  const items = new Map();
+  const set = (stage, text) => { ic.replaceChildren(icon(STAGE_ICON[stage] || 'spark')); label.textContent = text; el.dataset.stage = stage; };
+  const row = (key, cls, content) => {
+    let li = items.get(key);
+    if (!li) { li = h('li'); items.set(key, li); list.append(li); }
+    li.className = cls; li.replaceChildren(...content);
+  };
+  if (initial) set(initial.stage, initial.label);
+  let pages = 0; let failed = 0;
+  return {
+    el,
+    status(d) { set(d.stage, d.label + (d.stage === 'complete' ? '' : '…')); if (d.stage === 'complete') { el.classList.remove('running'); el.classList.add('done'); } },
+    source(d) {
+      const key = d.request_url || d.url;
+      if (d.state === 'read') pages++; if (d.state === 'failed') failed++;
+      row(key, `src ${d.state}`, [h('span', { class: 'src-state', 'aria-hidden': 'true' }, d.state === 'read' ? icon('check') : d.state === 'failed' ? icon('close') : h('i', { class: 'mini-spin' })),
+        h('span', { class: 'src-site' }, d.site || ''),
+        d.state === 'failed' ? h('span', { class: 'src-title' }, `${d.title} — could not be opened (${d.error})`) : h('a', { class: 'src-title', href: d.url, target: '_blank', rel: 'noopener noreferrer' }, d.title)]);
+    },
+    tool(d) {
+      row(d.id || `${d.connector}:${d.label}`, `src ${d.state === 'running' ? 'opening' : d.state === 'completed' ? 'read' : 'failed'}`,
+        [h('span', { class: 'src-state', 'aria-hidden': 'true' }, d.state === 'completed' ? icon('check') : d.state === 'failed' ? icon('close') : h('i', { class: 'mini-spin' })),
+          h('span', { class: 'src-site' }, d.connector || 'Tool'), h('span', { class: 'src-title' }, d.label)]);
+      if (d.state === 'running') set('tools', `${d.label}…`);
+    },
+    summary() { return { label: label.textContent.replace(/…$/, ''), stage: el.dataset.stage, pages, failed, html: list.innerHTML }; },
+    finish() { el.classList.remove('running'); if (!el.classList.contains('done')) el.classList.add('done'); },
+  };
+}
+/** A finished reply's activity, collapsed (open to see the pages / tools it used). */
+function activitySummary(a) {
+  if (!a || !a.html) return null;
+  const label = a.stage === 'complete' ? `Research complete · ${a.pages} source${a.pages === 1 ? '' : 's'} read${a.failed ? ` · ${a.failed} could not be opened` : ''}` : (a.label || 'Activity');
+  const d = h('details', { class: 'activity done' }, h('summary', { class: 'act-head' }, h('span', { class: 'act-icon' }, icon(a.stage === 'complete' ? 'check' : 'tool')), h('span', { class: 'act-label' }, label)));
+  const ul = h('ul', { class: 'act-list' }); ul.innerHTML = a.html; d.append(ul);   // html built by activityPanel from escaped nodes
+  return d;
+}
+/** Images in a message: the person's own uploads and generated images, from the authenticated download route. */
+function imageFigures(m) {
+  const imgs = (m.attachments || []).filter((a) => a.kind === 'image' && a.id);
+  if (!imgs.length) return null;
+  return h('div', { class: `msg-images ${m.role}` }, imgs.map((a) => {
+    const src = `/api/files/${encodeURIComponent(a.id)}/download`;
+    return h('figure', { class: 'msg-image' }, h('img', { src, alt: a.generated ? `Generated image: ${m.content.slice(0, 120)}` : a.filename, loading: 'lazy', decoding: 'async' }),
+      a.generated ? h('figcaption', {}, h('a', { class: 'btn small', href: src, download: a.filename }, icon('download'), 'Download'),
+        navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: async () => {
+          try { const b = await (await fetch(src, { credentials: 'same-origin' })).blob(); await navigator.share({ files: [new File([b], a.filename, { type: b.type })] }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing is not available here — use Download.'); }
+        } }, icon('share'), 'Share') : null) : null);
+  }));
+}
+
 function messageEl(m) {
   const isUser = m.role === 'user';
   const bubble = h('div', { class: `bubble ${isUser ? '' : 'md'}` });
   if (isUser) { bubble.textContent = m.content; if (/[؀-ۿ]/.test(m.content)) bubble.setAttribute('dir', 'rtl'); }
   else bubble.innerHTML = markdown(m.content);
   bubble.addEventListener('click', (e) => { const b = e.target.closest('[data-copy-code]'); if (b) { navigator.clipboard.writeText(b.closest('pre').querySelector('code').textContent); toast('Code copied'); } });
-  const atts = m.attachments?.length ? h('div', { class: 'att-chips' }, m.attachments.map((a) => h('span', { class: 'chip' }, icon(a.kind === 'image' ? 'image' : 'file'), a.filename))) : null;
+  const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id));
+  const atts = nonImg.length ? h('div', { class: 'att-chips' }, nonImg.map((a) => h('span', { class: 'chip' }, icon('file'), a.filename))) : null;
+  const figs = imageFigures(m);
   const actions = h('div', { class: 'actions' },
     h('button', { 'aria-label': 'Copy', title: 'Copy', onclick: () => { navigator.clipboard.writeText(m.content); toast('Copied'); } }, icon('copy')),
-    !isUser ? h('button', { 'aria-label': 'Regenerate', title: 'Regenerate', onclick: regenerate }, icon('refresh')) : null,
+    !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => regenerate((m.attachments || []).some((a) => a.generated) ? 'image' : null) }, icon('refresh')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
     isUser ? h('button', { 'aria-label': 'Edit', title: 'Edit and resend', onclick: () => {
@@ -698,7 +763,7 @@ function messageEl(m) {
   const meta = h('div', { class: 'meta' }, actions,
     !isUser && m.model_id ? h('span', { class: 'tag', title: m.route_reason || '' }, `${state.models.find((x) => x.id === m.model_id)?.name || m.model_id} · ${modeLabel(m.mode)}`) : null,
     m.created_at ? h('span', {}, fmtTime(m.created_at)) : null);
-  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''}`, 'data-id': m.id || '' }, atts, bubble, meta);
+  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''}`, 'data-id': m.id || '' }, isUser ? figs : activitySummary(m.activity), atts, bubble, isUser ? null : figs, meta);
 }
 
 // 👍 / 👎 / Report on an assistant reply (stored per message; tapping the active rating clears it).
@@ -750,11 +815,23 @@ function renderComposer() {
   const renderChips = () => chips.replaceChildren(...state.attachments.map((a) => h('span', { class: 'chip' }, icon(a.kind === 'image' ? 'image' : 'file'), `${a.filename} · ${fmtBytes(a.size)}`,
     h('button', { 'aria-label': `Remove ${a.filename}`, onclick: () => { state.attachments = state.attachments.filter((x) => x.id !== a.id); renderChips(); } }, '×'))));
   renderChips();
-  const plus = h('button', { class: 'round', 'aria-label': 'Add attachments and tools', onclick: () => openPlusMenu(renderChips, ta) }, icon('plus'));
+  const plus = h('button', { class: 'round', 'aria-label': 'Add attachments and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
   const modelChip = h('button', { class: 'select-chip', id: 'model-chip', 'aria-label': 'Select model', onclick: openModelPicker });
   const mic = micButton(ta, sync);
+  // Tools for the next message: Research (real web browsing) and Create image (real image service). Pressed state
+  // shows at once; the placeholder tells the person what the message will do.
+  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want…', null: 'Write your message…' };
+  const toolBtn = (tool, ic, label) => h('button', { class: 'tool-toggle', type: 'button', 'data-tool': tool, 'aria-pressed': String(state.tool === tool), title: label,
+    onclick: () => setTool(state.tool === tool ? null : tool) }, icon(ic), h('span', { class: 'tool-label' }, label));
+  const tools = h('div', { class: 'tool-toggles', role: 'group', 'aria-label': 'Tools' }, toolBtn('research', 'globe', 'Research'), toolBtn('image', 'wand', 'Image'));
+  function setTool(t) {
+    state.tool = t;
+    tools.querySelectorAll('.tool-toggle').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+    ta.placeholder = PLACE[t] || PLACE.null; ta.focus();
+  }
+  ta.placeholder = PLACE[state.tool] || PLACE.null;
   composerEl.replaceChildren(h('div', { class: 'composer' }, chips, ta,
-    h('div', { class: 'bar' }, plus, modelChip, h('div', { class: 'spacer' }), mic, send)),
+    h('div', { class: 'bar' }, plus, tools, modelChip, h('div', { class: 'spacer' }), mic, send)),
   h('div', { class: 'composer-note' }, usageNote()));
   updateIndicator();
 }
@@ -829,8 +906,14 @@ async function sendMessage(text, sendBtn) {
   const list = document.getElementById('messages');
   list.querySelector('.welcome')?.remove();
   list.append(messageEl(userMsg));
-  const live = h('article', { class: 'msg assistant' }, h('div', { class: 'bubble md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i'))));
+  const tool = state.tool || null;
+  if (tool === 'image') { state.tool = null; document.querySelectorAll('.tool-toggle').forEach((b) => b.setAttribute('aria-pressed', 'false')); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Write your message…'; }
+  // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
+  const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : null);
+  const body = h('div', { class: 'md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i')));
+  const live = h('article', { class: 'msg assistant' }, tool ? act.el : null, h('div', { class: 'bubble' }, body));
   list.append(live); scrollDown(true);
+  const showAct = () => { if (!act.el.isConnected) live.prepend(act.el); };
   // Busy from the first moment: a second tap stops instead of sending a duplicate.
   const ctrl = new AbortController();
   state.streaming = ctrl; sendBtn.replaceChildren(icon('stop')); sendBtn.disabled = false; sendBtn.setAttribute('aria-label', 'Stop');
@@ -851,18 +934,24 @@ async function sendMessage(text, sendBtn) {
   let idle;
   const touch = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ctrl.abort(); }, 75_000); };
   touch();
-  const bubble = live.querySelector('.bubble');
-  const paint = () => { pending = false; bubble.innerHTML = markdown(acc); scrollDown(); };
+  const paint = () => { pending = false; body.innerHTML = markdown(acc); scrollDown(); };
+  let imgFig = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id) }, {
+    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}) }, {
       route: (r) => { touch(); routeInfo = r; },
+      status: (d) => { touch(); showAct(); act.status(d); scrollDown(); },
+      source: (d) => { touch(); showAct(); act.source(d); scrollDown(); },
+      tool: (d) => { touch(); showAct(); act.tool(d); scrollDown(); },
+      image: (d) => { touch(); imgFig = imageFigures({ role: 'assistant', content: text, attachments: [d.file] }); live.querySelector('.bubble').after(imgFig); body.replaceChildren(); scrollDown(true); },
       delta: (d) => { touch(); acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
       done: (d) => {
         finished = true;
         state.usage = d.usage;
         if (d.memory_saved) toast(`Saved to memory: “${d.memory_saved.content.slice(0, 40)}”`);
         state.chat.title = d.title; setHeaderTitle(d.title); refreshRecent(true);
-        const msg = { id: d.message_id, role: 'assistant', content: acc, model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now() };
+        act.finish();
+        const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now(),
+          activity: act.el.isConnected ? act.summary() : null };
         state.messages.push(msg); live.replaceWith(messageEl(msg));
       },
       error: (e) => { throw new ApiError(500, { error: e }); },
@@ -871,8 +960,9 @@ async function sendMessage(text, sendBtn) {
   } catch (e) {
     const aborted = e.name === 'AbortError';
     const msg = stalled ? 'No response for 75 seconds — the request was stopped. Tap Retry.' : aborted ? 'Stopped.' : e.message;
-    live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
-      h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); sendMessage(text, document.querySelector('.round.send')); } }, icon('refresh'))),
+    if (act.el.isConnected) { act.finish(); act.el.classList.add('failed'); }
+    live.replaceWith(h('article', { class: 'msg assistant error' }, act.el.isConnected ? act.el : null, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
+      h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); if (tool) state.tool = tool; sendMessage(text, document.querySelector('.round.send')); } }, icon('refresh'))),
         e.code === 'email_not_verified' ? h('a', { href: '#/verify' }, 'Verify email') : null, e.code === 'quota_exceeded' ? h('span', {}, 'Quota resets automatically.') : null)));
   } finally {
     clearTimeout(idle);
@@ -883,7 +973,7 @@ async function sendMessage(text, sendBtn) {
   }
 }
 
-async function regenerate() {
+async function regenerate(tool = null) {
   if (!state.chat || state.streaming) return;
   const lastUserIdx = state.messages.map((m) => m.role).lastIndexOf('user');
   if (lastUserIdx < 0) return;
@@ -896,10 +986,11 @@ async function regenerate() {
   list.append(live);
   let acc = ''; let routeInfo = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/regenerate`, { model: state.model, mode: state.mode }, {
+    await stream(`/api/chats/${state.chat.id}/regenerate`, { model: state.model, mode: state.mode, ...(tool ? { tool } : {}) }, {
       route: (r) => { routeInfo = r; },
+      status: (d) => { live.querySelector('.bubble').replaceChildren(h('p', { class: 'muted' }, `${d.label}…`)); },
       delta: (d) => { acc += d.text; live.querySelector('.bubble').innerHTML = markdown(acc); },
-      done: (d) => { state.usage = d.usage; const msg = { id: d.message_id, role: 'assistant', content: acc, model_id: routeInfo?.model_id, mode: routeInfo?.mode, created_at: Date.now() }; state.messages.push(msg); live.replaceWith(messageEl(msg)); },
+      done: (d) => { state.usage = d.usage; const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, created_at: Date.now() }; state.messages.push(msg); live.replaceWith(messageEl(msg)); },
       error: (e) => { throw new ApiError(500, { error: e }); },
     });
   } catch (e) { live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, e.message))); }
@@ -920,8 +1011,7 @@ function pickFiles(accept, renderChips, { capture, after } = {}) {
       try {
         const r = await upload(f, state.projectId);
         state.attachments.push(r.file); renderChips();
-        if (r.file.kind === 'image') toast('Image attached. Note: the current Nick text backend cannot see image pixels.', 4000);
-        if (r.file.kind === 'document' || (r.file.kind === 'pdf' && !r.file.has_text)) toast('Attached. Text could not be extracted from this file type in v1.0.', 4000);
+        if (!r.file.has_text && r.file.kind !== 'image') toast(`${r.file.filename}: no readable text was found in this file, so Approx can only see its name.`, 4500);
       } catch (e) { toast(`${f.name}: ${e.message}`, 4000); }
     }
     inp.remove(); after?.();
@@ -929,12 +1019,14 @@ function pickFiles(accept, renderChips, { capture, after } = {}) {
   document.body.append(inp); inp.click();
 }
 
-function openPlusMenu(renderChips, ta) {
+function openPlusMenu(renderChips, ta, setTool) {
   sheet('Add', (s, close) => {
     const item = (ic, label, sub, fn) => h('button', { class: 'list-item', onclick: () => { close(); fn(); } }, h('span', { class: 'li-icon' }, icon(ic)),
       h('span', { class: 'grow' }, h('span', { class: 'title' }, label), sub ? h('span', { class: 'sub' }, sub) : null), icon('chevron'));
     const perm = state.settings?.permissions_mode === 'automatic' ? 'Automatic' : 'Manual';
     s.append(h('div', { class: 'list' },
+      setTool ? item('globe', 'Research the web', 'Search, open and read pages; answer with sources', () => setTool('research')) : null,
+      setTool ? item('wand', 'Create an image', 'Generate an image from a description', () => setTool('image')) : null,
       item('image', 'Photo', 'Choose images from your gallery', () => pickFiles('image/*', renderChips)),
       item('file', 'Files', 'Documents, code, data, PDFs', () => pickFiles(ACCEPT.file, renderChips)),
       item('camera', 'Camera', 'Take a photo', () => pickFiles('image/*', renderChips, { capture: 'environment' })),

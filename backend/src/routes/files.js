@@ -1,5 +1,6 @@
 // Secure file handling: size limit, type allow-list, magic-byte sniffing, executable blocking,
 // heuristic + optional ClamAV scanning, per-user authorization, random storage keys.
+import { officeText } from '../officetext.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -155,6 +156,7 @@ export function registerFileRoutes(r) {
     if (scan_status === 'clean') {
       if (['text', 'code', 'data'].includes(kind)) extracted = buf.toString('utf8').slice(0, 500_000);
       else if (kind === 'pdf') extracted = await readPdfText(buf);
+      else if (['docx', 'pptx', 'xlsx'].includes(ext)) { try { extracted = officeText(buf, ext); } catch { extracted = null; } }
     }
     const id = newId('fil_');
     await run(`INSERT INTO files (id,user_id,project_id,session_id,filename,mime,kind,size,sha256,storage_key,scan_status,scan_detail,extracted_text,created_at)

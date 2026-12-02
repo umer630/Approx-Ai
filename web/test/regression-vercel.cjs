@@ -42,6 +42,13 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
   // Research stand-in: a search results page + two readable web pages (no open internet in the test machine).
   const webS = await listen(async (req, res) => {
     const W = `http://127.0.0.1:${webS.address().port}`;
+    if (req.url === '/v1/images/generations') { const zl = require('zlib');
+      const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+      const ch = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+      const ih = Buffer.alloc(13); ih.writeUInt32BE(64, 0); ih.writeUInt32BE(64, 4); ih[8] = 8; ih[9] = 2;
+      const raw = Buffer.alloc(64 * 193); for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) raw.set([14, 159, 85], y * 193 + 1 + x * 3);
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ch('IHDR', ih), ch('IDAT', zl.deflateSync(raw)), ch('IEND', Buffer.alloc(0))]);
+      res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ data: [{ b64_json: png.toString('base64') }] })); }
     if (req.url.startsWith('/html/')) { res.writeHead(200, { 'Content-Type': 'text/html' });
       return res.end(['tides', 'moon'].map((x) => `<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(`${W}/${x}`)}">Ocean tides and the Moon (${x})</a><a class="result__snippet">Why ocean tides happen</a></div>`).join('')); }
     if (req.url === '/tides' || req.url === '/moon') { res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -55,7 +62,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       MAIL_TRANSPORT: 'brevo', MAIL_HTTP_ENDPOINT: `http://127.0.0.1:${brevo.address().port}`, MAIL_HTTP_API_KEY: 'test-key',
       MAIL_FROM: 'Approx AI <noreply@example.com>', APPROX_BOOTSTRAP_SUPERADMIN_EMAIL: 'owner@example.com', APPROX_ADMIN_EMAILS: 'owner@example.com', APPROX_PUBLIC_URL: 'https://approx-ai.vercel.app',
       SUPABASE_URL: supabase.url, SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey,
-      SEARCH_DDG_URL: `http://127.0.0.1:${webS.address().port}/html/`, APPROX_RESEARCH_ALLOW_PRIVATE: '1' },
+      SEARCH_DDG_URL: `http://127.0.0.1:${webS.address().port}/html/`, APPROX_RESEARCH_ALLOW_PRIVATE: '1', IMAGE_API_URL: `http://127.0.0.1:${webS.address().port}/v1` },
     stdio: ['ignore', 'pipe', 'inherit'] });
   const port = await new Promise((r) => { let o = ''; emu.stdout.on('data', (d) => { o += d; const m = /PORT (\d+)/.exec(o); if (m) r(m[1]); }); });
   const BASE = `http://127.0.0.1:${port}`;
@@ -400,7 +407,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const capText = await p.locator('#main').innerText();
     ok('Capabilities: simple list of what you can do (no "[object …]", pipelines or providers)', ['Response modes', 'File attachments', 'Image understanding', 'Approx Code', 'Research', 'Background tasks', 'Connectors', 'Video generation'].every((x) => capText.includes(x))
       && !/\[object|pipeline|ollama|gemini|anthropic|google api/i.test(capText), capText.slice(0, 400));
-    ok('Capabilities: image understanding is NOT claimed without a passed real image test', /Image understanding\s+Not available right now\s+Not available/.test(capText), capText.slice(0, 400));
+    ok('Capabilities: image understanding is NOT claimed without a passed real image test', /Image understanding\s+Not set up on this server\s+Not available/.test(capText), capText.slice(0, 600));
+    ok('Capabilities: image generation set up but untested → "Not verified yet"; video → Not available', /Image generation[\s\S]{0,80}Not verified yet/.test(capText) && /Video generation\s+No video service is connected\s+Not available/.test(capText), capText.slice(0, 900));
     await p.evaluate(() => { location.hash = '#/settings/connectors'; }); await p.waitForTimeout(900);
     const conText = await p.locator('#main').innerText();
     ok('Connectors: real directory (Drive, Gmail, Calendar, GitHub, Slack) + custom connector; no internal infrastructure, no secrets',
@@ -556,6 +564,38 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Research UI: answer ends with a Sources section', /Sources\s*$/m.test(rep.split('\n').slice(-6).join('\n')) || /\nSources\n/.test(rep), rep.slice(-300));
     ok('Research UI: sources are real clickable links to the pages read', links.length === 2 && links.every(([t, h]) => /Ocean tides explained/.test(t) && /^http:\/\/127\.0\.0\.1:\d+\/(tides|moon)$/.test(h)), JSON.stringify(links));
     await p.screenshot({ path: path.join(S, 'v-07b-research-result.png'), fullPage: true });
+
+    // Research INSIDE chat: Research toggle → live browsing activity from the server → answer → Sources.
+    await p.goto(BASE + '/#/', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
+    await p.locator('.tool-toggle[data-tool="research"]').click();
+    ok('Research toggle shows its pressed state at once', await p.locator('.tool-toggle[data-tool="research"]').getAttribute('aria-pressed') === 'true'
+      && /research on the web/.test(await p.locator('#prompt').getAttribute('placeholder')));
+    await p.locator('#prompt').fill('Why do ocean tides happen?');
+    await p.locator('.round.send').click();
+    await p.locator('.activity').first().waitFor({ timeout: 3000 }).catch(() => {});
+    const actEarly = await p.locator('.activity').first().innerText().catch(() => '');
+    ok('Research in chat: browsing indicator appears immediately', /research|brows|search/i.test(actEarly), actEarly);
+    await p.locator('.msg.assistant .activity.done').last().waitFor({ timeout: 30000 }).catch(() => {});
+    await p.waitForTimeout(400);
+    await p.screenshot({ path: path.join(S, 'v-07c-research-in-chat.png'), fullPage: false });
+    const resA = p.locator('.msg.assistant').last();
+    const actDone = await resA.locator('.activity').innerText().catch(() => '');
+    const ans = await resA.locator('.bubble').innerText().catch(() => '');
+    ok('Research in chat: activity ends with "Research complete" and the pages read', /Research complete · 2 sources read/.test(actDone), actDone);
+    ok('Research in chat: answer ends with Sources and clickable links', /Sources/.test(ans) && (await resA.locator('.bubble a[target="_blank"]').count()) === 2, ans.slice(-300));
+
+    // Image generation in chat: Image toggle → "Generating image" → the real image (bytes from the image service).
+    await p.locator('.tool-toggle[data-tool="image"]').click();
+    await p.locator('#prompt').fill('A green leaf on white');
+    await p.locator('.round.send').click();
+    await p.waitForTimeout(150);
+    const imgAct = await p.locator('.msg.assistant').last().innerText().catch(() => '');
+    ok('Image in chat: "Generating image" shows at once', /image/i.test(imgAct), imgAct);
+    await p.locator('.msg.assistant .msg-image img').last().waitFor({ timeout: 30000 }).catch(() => {});
+    const nat = await p.locator('.msg.assistant .msg-image img').last().evaluate((im) => (im.complete ? im.naturalWidth : 0)).catch(() => 0);
+    ok('Image in chat: generated image displayed (64×64 from the image service) with Download', nat === 64 && await p.locator('.msg.assistant').last().locator('a[download]').count() === 1, String(nat));
+    ok('Image toggle switches itself off after one image', await p.locator('.tool-toggle[data-tool="image"]').getAttribute('aria-pressed') === 'false');
+    await p.screenshot({ path: path.join(S, 'v-07d-image-in-chat.png'), fullPage: false });
     await p.goto(BASE + '/#/admin', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
     ok('old client #/admin route is gone (falls back to chat)', await p.locator('#prompt').count() === 1 && !/Admin console/.test(await p.locator('body').innerText()));
 

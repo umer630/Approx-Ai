@@ -28,7 +28,8 @@ export const VERSIONS = Object.freeze({
   // 1.12: verify-email signs in and changes the password only with set_password: true; Lala health states.
   // 1.11: Lala 3.5 (Ollama gateway), model router state machine + fallback, /api/releases/latest, /api/integrations.
   // 1.10: devices + device jobs, scheduled tasks/runs, /api/recents, /api/session-history, artifact sharing, Co Approx runs.
-  api_contract: '1.14',
+  // 1.15: chat tools — body.tool (research | image | chat), progress events (status / source / tool / image), done.content + done.attachments; GET /api/image/selftest; /api/status features.status.
+  api_contract: '1.15',
   min_apk_version_code: 5,
 });
 

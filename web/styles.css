@@ -182,6 +182,7 @@ button:not(:disabled):active, .btn:not(:disabled):active, .round:not(:disabled):
 .option .name { font-weight: 600; }
 .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface-3); border: 1px solid var(--line); color: var(--muted); }
 .badge.green { color: var(--on-green); background: var(--green); border-color: transparent; }
+.badge.red { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .tabs { display: flex; gap: 6px; margin: 8px 0 10px; flex-wrap: wrap; }
 .tabs button { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 13px; color: var(--text); }
@@ -510,3 +511,47 @@ html[data-text-size="large"] body { zoom: 1.15; }
 .code-new { margin: 8px 0 4px; }
 .code-setup { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 10px; }
 .code-setup > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+
+/* ---------- Tools in the composer (Research / Image) ---------- */
+.tool-toggles { display: inline-flex; gap: 4px; min-width: 0; }
+.tool-toggle { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--muted); font-size: 13px; cursor: pointer; transition: background .12s, color .12s, border-color .12s, transform .08s; white-space: nowrap; }
+.tool-toggle svg { width: 16px; height: 16px; }
+.tool-toggle:hover { background: var(--surface-2); color: var(--text); }
+.tool-toggle[aria-pressed="true"] { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 45%, transparent); color: var(--green); font-weight: 600; }
+@media (max-width: 520px) { .tool-toggle .tool-label { display: none; } .tool-toggle { padding: 0 9px; } }
+/* Instant press feedback on every control (the click registered even before the network answers). */
+button:not(:disabled):active, .btn:active, .list-item:active, .select-chip:active, .tool-toggle:active { transform: scale(.97); }
+
+/* ---------- Live activity of a reply (driven by real server progress events) ---------- */
+.activity { margin: 0 0 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); max-width: 680px; font-size: 13.5px; }
+.activity .act-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; color: var(--text); list-style: none; cursor: default; }
+details.activity > summary.act-head { cursor: pointer; }
+details.activity > summary::-webkit-details-marker { display: none; }
+.activity .act-icon { display: inline-flex; color: var(--green); }
+.activity .act-icon svg { width: 16px; height: 16px; }
+.activity.running .act-icon { animation: act-pulse 1.4s ease-in-out infinite; }
+.activity.running .act-label { background: linear-gradient(90deg, var(--text) 30%, var(--muted) 50%, var(--text) 70%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.8s linear infinite; }
+.activity.done .act-label { color: var(--muted); }
+.activity.failed .act-icon { color: var(--danger); }
+.act-list { list-style: none; margin: 0; padding: 0 12px 8px; display: grid; gap: 4px; }
+.act-list:empty { display: none; }
+.act-list li { display: grid; grid-template-columns: 18px minmax(70px, auto) 1fr; align-items: center; gap: 8px; min-width: 0; color: var(--muted); animation: rise .18s ease-out; }
+.act-list .src-state { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }
+.act-list .src-state svg { width: 14px; height: 14px; }
+.act-list li.read .src-state { color: var(--green); } .act-list li.failed .src-state { color: var(--danger); }
+.act-list .src-site { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.act-list .src-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; color: var(--text); text-decoration: none; }
+.act-list a.src-title:hover { text-decoration: underline; }
+.act-list li.failed .src-title { color: var(--muted); }
+.mini-spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--green); animation: spin .8s linear infinite; display: inline-block; }
+@keyframes act-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .activity.running .act-icon, .activity.running .act-label, .mini-spin { animation: none; } .activity.running .act-label { color: var(--text); background: none; } }
+
+/* ---------- Images in messages (uploads + generated) ---------- */
+.msg-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.msg-images.user { justify-content: flex-end; }
+.msg-image { margin: 0; display: grid; gap: 6px; }
+.msg-image img { display: block; max-width: min(420px, 100%); max-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); object-fit: contain; }
+.msg-images.user .msg-image img { max-width: 180px; max-height: 180px; }
+.msg-image figcaption { display: flex; gap: 6px; flex-wrap: wrap; }

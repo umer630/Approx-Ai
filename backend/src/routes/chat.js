@@ -7,6 +7,11 @@ import { backendStatus } from '../providers/index.js';
 import { modeList, DEFAULT_MODE } from '../catalog.js';
 import { complete } from '../engine.js';
 import { usageSummary } from '../quota.js';
+import crypto from 'node:crypto';
+import * as storage from '../storage.js';
+import { runResearch } from '../research.js';
+import { generateImage, imageBackend, wantsImage } from '../imagegen.js';
+import { runChatTools } from '../chattools.js';
 
 async function ownChat(userId, id) {
   const c = await one('SELECT * FROM chats WHERE id = ? AND user_id = ?', id, userId);
@@ -174,7 +179,8 @@ export function registerChatRoutes(r) {
     const c = await ownChat(u.id, p.id);
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
-    await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [] });
+    await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
+      tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'chat']) });
   });
 
   // Regenerate the last assistant reply.
@@ -187,16 +193,17 @@ export function registerChatRoutes(r) {
     if (!lastUser) throw bad('Nothing to regenerate');
     await run("DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?", c.id, u.id, lastUser.created_at);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: lastUser.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
-      attachments: JSON.parse(lastUser.attachments).map((a) => a.id) });
+      attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'chat']) });
   });
 }
 
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments }) {
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
   let sse = null;
   let routeInfo = null;
+  let routeSent = false;
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableEnded) abort.abort(); }); // client went away → stop upstream generation
   // The question is saved right away, so History shows it at once (not only after the whole answer). If no answer
@@ -206,47 +213,88 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     userMsgId, chat.id, user.id, 'user', text, '[]', t0);
   await run('UPDATE chats SET updated_at = ? WHERE id = ?', t0, chat.id);
   let streamed = '';
+  // Progress events (status / source / tool / image) are sent the moment the server starts each real step.
+  const emit = (event, data) => { if (!sse) sse = startSse(res); sse.send(event, data); };
+  const sendRoute = () => {
+    if (routeSent || !routeInfo) return;
+    routeSent = true;
+    emit('route', { model_id: routeInfo.model.id, model_name: routeInfo.model.name, model_version: routeInfo.version, mode: routeInfo.mode, reason: routeInfo.reason, task: routeInfo.task?.primary, request_id: ctx.requestId });
+  };
+  const onRoute = async (r) => {
+    if (chat.is_fab !== (r.model.family === 'fab' ? 1 : 0) && r.model.family === 'fab') {
+      await run('UPDATE chats SET is_fab = 1, training_eligible = 0 WHERE id = ?', chat.id); // FAB taints chat: never trainable
+    }
+    routeInfo = r;
+  };
+  const onDelta = (d) => { sendRoute(); streamed += d; emit('delta', { text: d }); };
+  const kind = tool === 'research' ? 'research' : (tool === 'image' || (!tool && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
   try {
-    const result = await complete({
-      signal: abort.signal,
-      user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-      onRoute: async (r) => {
-        if (chat.is_fab !== (r.model.family === 'fab' ? 1 : 0) && r.model.family === 'fab') {
-          await run('UPDATE chats SET is_fab = 1, training_eligible = 0 WHERE id = ?', chat.id); // FAB taints chat: never trainable
-        }
-        routeInfo = r;
-      },
-      onDelta: (d) => {
-        if (!sse) {
-          sse = startSse(res);
-          sse.send('route', { model_id: routeInfo.model.id, model_name: routeInfo.model.name, model_version: routeInfo.version, mode: routeInfo.mode, reason: routeInfo.reason, task: routeInfo.task.primary, request_id: ctx.requestId });
-        }
-        streamed += d;
-        sse.send('delta', { text: d });
-      },
-    });
+    let result;
+    let asstAttachments = [];
+    if (kind === 'image') {
+      result = await imageTurn({ user, chat, text, emit, signal: abort.signal });
+      asstAttachments = result.images;
+    } else if (kind === 'research') {
+      emit('status', { stage: 'browsing', label: 'Browsing the web' });
+      const r = await runResearch({ user, chat, query: text, model, mode, requestId: ctx.requestId, signal: abort.signal, onRoute, onDelta,
+        onStage: (stage, info) => emit(stage === 'source' ? 'source' : 'status', stage === 'source' ? info : { stage, ...info }) });
+      emit('status', { stage: 'complete', label: 'Research complete', pages_read: r.sources.length, pages_failed: r.failed.length });
+      result = { text: r.report, route: routeInfo, usage: r.usage || { prompt_tokens: 0, completion_tokens: 0 }, refused: false, attachments: r.userAttachments || [], memorySaved: null,
+        research: { sources: r.sources, failed: r.failed } };
+    } else {
+      // Connector tools enabled for this chat run first (real calls with the person's own credentials).
+      const tools = await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
+        ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
+      if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
+      result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
+        systemExtra: tools.context || undefined, onRoute, onDelta });
+      if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
+    }
     const t = now();
     await run("UPDATE messages SET attachments = ?, status = 'complete' WHERE id = ?", JSON.stringify(result.attachments || []), userMsgId);
-    await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,tokens_in,tokens_out,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      asstId, chat.id, user.id, 'assistant', result.text, result.route.model.id, result.route.version, result.route.mode, result.route.reason,
-      result.refused ? 'refused' : 'complete', result.usage.prompt_tokens || 0, result.usage.completion_tokens || 0, Math.max(t, t0 + 1));
+    const r2 = result.route || routeInfo;
+    await run('INSERT INTO messages (id,chat_id,user_id,role,content,attachments,model_id,model_version,mode,route_reason,status,tokens_in,tokens_out,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      asstId, chat.id, user.id, 'assistant', result.text, JSON.stringify(asstAttachments), r2?.model?.id || null, r2?.version || null, r2?.mode || null, r2?.reason || null,
+      result.refused ? 'refused' : 'complete', result.usage?.prompt_tokens || 0, result.usage?.completion_tokens || 0, Math.max(t, t0 + 1));
     const title = chat.title === 'New chat' ? text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat' : chat.title;
-    await run('UPDATE chats SET updated_at = ?, title = ?, model_id = ?, mode = ? WHERE id = ?', t, title, result.route.model.id, result.route.mode, chat.id);
-    if (!sse) { sse = startSse(res); }
-    sse.send('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user) });
+    await run('UPDATE chats SET updated_at = ?, title = ?, model_id = COALESCE(?, model_id), mode = COALESCE(?, mode) WHERE id = ?', t, title, r2?.model?.id || null, r2?.mode || null, chat.id);
+    emit('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user),
+      kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [] });
     sse.end();
   } catch (e) {
-    if (!sse) {   // nothing streamed yet → roll the question back, normal JSON error response
-      await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});
-      throw e;
+    if (!streamed) await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});   // no answer started → roll the question back
+    if (!sse) throw e;   // nothing sent yet → normal JSON error response
+    if (streamed) {
+      await run("UPDATE messages SET status = 'complete' WHERE id = ?", userMsgId).catch(() => {});
+      // Interrupted after part of the answer: keep what the person already saw, marked as interrupted.
+      await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        asstId, chat.id, user.id, 'assistant', streamed, routeInfo?.model.id || null, routeInfo?.version || null, routeInfo?.mode || null, routeInfo?.reason || null, 'interrupted', Math.max(now(), t0 + 1)).catch(() => {});
     }
-    await run("UPDATE messages SET status = 'complete' WHERE id = ?", userMsgId).catch(() => {});
-    // Interrupted after part of the answer: keep what the person already saw, marked as interrupted.
-    if (streamed) await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      asstId, chat.id, user.id, 'assistant', streamed, routeInfo?.model.id || null, routeInfo?.version || null, routeInfo?.mode || null, routeInfo?.reason || null, 'interrupted', Math.max(now(), t0 + 1)).catch(() => {});
     const err = e instanceof HttpError ? { code: e.code, message: e.message } : { code: 'internal_error', message: 'The response was interrupted' };
     if (!(e instanceof HttpError)) console.error(e);
     sse.send('error', err);
     sse.end();
   }
+}
+
+/** Image request: real generation, stored as the person's own file and attached to the reply. */
+async function imageTurn({ user, chat, text, emit, signal }) {
+  if (!imageBackend()) throw new HttpError(503, 'image_generation_not_configured', 'Image generation is not set up on this server (no image service is configured).');
+  await rateLimit(`imagegen:${user.id}`, 30, 86_400_000);
+  emit('status', { stage: 'image', label: 'Generating image' });
+  const t0 = Date.now();
+  const img = await generateImage(text, { signal });
+  emit('status', { stage: 'saving', label: 'Saving image' });
+  const key = crypto.randomBytes(16).toString('hex');
+  await storage.put('uploads', key, img.data);
+  const id = newId('fil_');
+  const ext = img.mime === 'image/jpeg' ? 'jpg' : img.mime === 'image/webp' ? 'webp' : 'png';
+  const filename = `approx-image-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+  await run(`INSERT INTO files (id,user_id,project_id,session_id,filename,mime,kind,size,sha256,storage_key,scan_status,scan_detail,extracted_text,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, chat.project_id || null, null, filename, img.mime, 'image', img.data.length,
+  crypto.createHash('sha256').update(img.data).digest('hex'), key, 'clean', 'generated', null, now());
+  const att = { id, filename, kind: 'image', size: img.data.length, mime: img.mime, generated: true };
+  emit('image', { file: att, ms: Date.now() - t0 });
+  const note = img.note ? img.note.slice(0, 2000) : '';
+  return { text: note || 'Here is the image you asked for.', route: null, usage: { prompt_tokens: 0, completion_tokens: 0 }, refused: false, attachments: [], memorySaved: null, images: [att] };
 }

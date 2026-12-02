@@ -5,17 +5,11 @@ import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, HttpError, clientIp } from '../http.js';
 import { requireUser, rateLimit, sha256 } from '../security.js';
 import { config } from '../config.js';
-import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall } from '../connectors.js';
+import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders } from '../connectors.js';
 
 const redirectUri = () => `${(config.publicUrl || '').replace(/\/$/, '')}/api/connectors/oauth/callback`;
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
-async function customHeaders(row) {
-  const secret = row.secret_enc ? JSON.parse(unseal(row.secret_enc) || '{}') : {};
-  if (row.auth_mode === 'bearer' && secret.token) return { authorization: `Bearer ${secret.token}` };
-  if (row.auth_mode === 'headers' && secret.headers) return secret.headers;
-  return {};
-}
 
 export function registerConnectorRoutes(r) {
   r.get('/api/connectors', async (req, res, ctx) => {
