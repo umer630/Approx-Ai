@@ -12,9 +12,10 @@ export async function lastCheck(id) {
   return { ok: !!r.ok, detail, checked_at: r.checked_at };
 }
 /** Claim the right to run a check (at most once per `everyMs` across all instances). */
-export async function claimCheck(id, everyMs) {
+export async function claimCheck(id, everyMs, retryFailedMs = 15 * 60_000) {
   const last = await lastCheck(id);
-  if (last && Date.now() - last.checked_at < everyMs) return { claimed: false, last };
+  const wait = last && !last.ok && last.detail?.state !== 'running' ? Math.min(everyMs, retryFailedMs) : everyMs;
+  if (last && Date.now() - last.checked_at < wait) return { claimed: false, last };
   // Mark "in progress" by bumping the timestamp first, keeping the previous verdict until the new one is recorded.
   await run('INSERT INTO capability_checks (id, ok, detail, checked_at) VALUES (?,0,?,?) ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at',
     id, JSON.stringify({ state: 'running' }), Date.now());

@@ -13,7 +13,9 @@ export const wantsImage = (text) => IMAGE_INTENT.test(String(text || '').slice(0
 export function imageBackend() {
   if (env('IMAGE_API_URL')) return { kind: 'openai', url: env('IMAGE_API_URL').replace(/\/$/, ''), key: env('IMAGE_API_KEY'), model: env('IMAGE_API_MODEL', 'gpt-image-1') };
   const key = env('GAGA_API_KEY', env('GEMINI_API_KEY'));
-  if (key) return { kind: 'native', url: env('IMAGE_GEN_URL', 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, ''), key, model: env('IMAGE_GEN_MODEL', 'gemini-2.5-flash-image') };
+  // Models tried in order (IMAGE_GEN_MODEL first when set): the next one is used only when one is unavailable or out of quota.
+  if (key) return { kind: 'native', url: env('IMAGE_GEN_URL', 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, ''), key,
+    models: [...new Set([env('IMAGE_GEN_MODEL'), 'gemini-2.5-flash-image', 'gemini-2.0-flash-preview-image-generation'].filter(Boolean))] };
   return null;
 }
 
@@ -29,6 +31,18 @@ const reason = (status, body) => {
 export async function generateImage(prompt, { signal } = {}) {
   const be = imageBackend();
   if (!be) throw new HttpError(503, 'image_generation_not_configured', 'Image generation is not set up on this server (no image service is configured).');
+  if (be.kind === 'openai') return generateOnce(be, null, prompt, signal);
+  let last;
+  for (const model of be.models) {
+    try { return await generateOnce(be, model, prompt, signal); } catch (e) {
+      last = e;
+      if (!(e instanceof HttpError) || !/^(429|404)$/.test(String(e.extra?.upstream_status))) throw e;   // only quota / missing model moves on
+    }
+  }
+  throw last;
+}
+
+async function generateOnce(be, model, prompt, signal) {
   const timeout = AbortSignal.timeout(50_000);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let r;
@@ -36,14 +50,14 @@ export async function generateImage(prompt, { signal } = {}) {
     r = be.kind === 'openai'
       ? await fetch(`${be.url}/images/generations`, { method: 'POST', signal: sig, headers: { 'content-type': 'application/json', ...(be.key ? { authorization: `Bearer ${be.key}` } : {}) },
         body: JSON.stringify({ model: be.model, prompt, n: 1, size: '1024x1024', response_format: 'b64_json' }) })
-      : await fetch(`${be.url}/models/${encodeURIComponent(be.model)}:generateContent`, { method: 'POST', signal: sig, headers: { 'content-type': 'application/json', 'x-goog-api-key': be.key },
+      : await fetch(`${be.url}/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', signal: sig, headers: { 'content-type': 'application/json', 'x-goog-api-key': be.key },
         body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'] } }) });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new HttpError(504, 'image_generation_timeout', timeout.aborted ? 'The image took too long to generate (over 50 s). Please try again.' : 'Could not reach the image service.');
   }
   const txt = await r.text();
-  if (!r.ok) throw new HttpError(502, 'image_generation_failed', reason(r.status, txt));
+  if (!r.ok) throw new HttpError(502, 'image_generation_failed', reason(r.status, txt), { upstream_status: r.status });
   let j; try { j = JSON.parse(txt); } catch { throw new HttpError(502, 'image_generation_failed', 'The image service returned an unreadable response.'); }
   if (be.kind === 'openai') {
     const b64 = j.data?.[0]?.b64_json;
