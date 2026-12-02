@@ -6,6 +6,12 @@
 //   4. Wikipedia's public search API (keyless, always last).
 // Every result is a real URL returned by a search service; nothing is generated. Page contents are fetched separately
 // by the SSRF-guarded reader in netguard.js. All keys stay on the server.
+//
+// Tavily (recommended): official SDK @tavily/core. Enabled by SEARCH_PROVIDER=tavily + SEARCH_API_KEY (the project's
+// search convention) or by Tavily's standard TAVILY_API_KEY. The key is always passed explicitly, so the SDK's keyless
+// mode is never used; it is never logged, returned or sent to a client. Basic search depth (1 credit per search) keeps
+// within the free plan; there is no paid fallback.
+import { tavily, TavilyRequestError } from '@tavily/core';
 import { config } from './config.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
@@ -28,10 +34,10 @@ async function getJson(url, init = {}, ms = 8000) {
 function configuredProvider() {
   const p = env('SEARCH_PROVIDER').toLowerCase();
   const key = config.search.apiKey || env('SEARCH_API_KEY');
-  if (p === 'brave' && key) return { id: 'brave', run: async (q, n) => (await getJson(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`, { headers: { 'x-subscription-token': key } }))
+  if (p === 'brave' && key) return { id: 'brave', configured: true, run: async (q, n) => (await getJson(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}`, { headers: { 'x-subscription-token': key } }))
     .web?.results?.map((x) => ({ title: x.title, url: x.url, snippet: x.description, date: x.page_age || x.age })) || [] };
-  if (p === 'tavily' && key) return { id: 'tavily', run: async (q, n) => (await getJson('https://api.tavily.com/search', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify({ query: q, max_results: n }) }))
-    .results?.map((x) => ({ title: x.title, url: x.url, snippet: x.content, date: x.published_date })) || [] };
+  const tk = tavilyKey();
+  if (tk && (p === 'tavily' || !p)) return tavilyProvider(tk);
   if (p === 'serper' && key) return { id: 'serper', run: async (q, n) => (await getJson('https://google.serper.dev/search', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key }, body: JSON.stringify({ q, num: n }) }))
     .organic?.map((x) => ({ title: x.title, url: x.link, snippet: x.snippet, date: x.date })) || [] };
   if (p === 'searxng' && config.search.endpoint) return { id: 'searxng', run: async (q) => (await getJson(`${config.search.endpoint.replace(/\/$/, '')}/search?format=json&q=${encodeURIComponent(q)}`))
@@ -39,6 +45,34 @@ function configuredProvider() {
   if (config.search.endpoint) return { id: 'custom', run: async (q) => (await getJson(`${config.search.endpoint}?q=${encodeURIComponent(q)}`, { headers: key ? { authorization: `Bearer ${key}` } : {} }))
     .results?.map((x) => ({ title: x.title, url: x.url, snippet: x.snippet || x.content, date: x.date })) || [] };
   return null;
+}
+
+/** The Tavily key, from TAVILY_API_KEY or (with SEARCH_PROVIDER=tavily) SEARCH_API_KEY. Server-side only. */
+function tavilyKey() {
+  const p = env('SEARCH_PROVIDER').toLowerCase();
+  if (p && p !== 'tavily') return '';
+  return env('TAVILY_API_KEY') || (p === 'tavily' ? (config.search.apiKey || env('SEARCH_API_KEY')) : '');
+}
+/** Clear, key-free messages for Tavily failures (the SDK error text is not passed on). */
+export function tavilyErrorMessage(e) {
+  const st = e instanceof TavilyRequestError ? e.status : Number(e?.status || e?.response?.status || 0);
+  if (st === 401 || st === 403) return 'web search refused the API key (check TAVILY_API_KEY / SEARCH_API_KEY)';
+  if (st === 429) return 'web search rate limit reached — try again in a minute';
+  if (st === 432) return 'web search plan credit limit reached (monthly quota used up)';
+  if (st === 433) return 'web search pay-as-you-go spending limit reached';
+  if (st >= 500) return `web search service error (HTTP ${st})`;
+  if (/timed out/i.test(String(e?.message))) return 'web search did not answer within 12 seconds';
+  return st ? `web search failed (HTTP ${st})` : 'web search could not be reached';
+}
+function tavilyProvider(apiKey) {
+  // SEARCH_TAVILY_URL only points tests at a local stand-in; production uses the SDK's default endpoint.
+  const client = tavily({ apiKey, ...(env('SEARCH_TAVILY_URL') ? { apiBaseURL: env('SEARCH_TAVILY_URL') } : {}), clientSource: 'approx-ai' });
+  return { id: 'tavily', configured: true, run: async (q, n) => {
+    let r;
+    try { r = await client.search(q.slice(0, 400), { maxResults: Math.min(n, 10), searchDepth: 'basic', topic: 'general', includePublishedDate: true, timeout: 12 }); }
+    catch (e) { const err = new Error(tavilyErrorMessage(e)); err.status = e?.status; throw err; }
+    return (r.results || []).map((x) => ({ title: x.title, url: x.url, snippet: x.content, date: x.publishedDate || null }));
+  } };
 }
 
 // ---------------------------------------------------------------- 2. keyless web search
@@ -194,7 +228,8 @@ export async function webSearch(query, { limit = 6, minResults = 3 } = {}) {
     if (p !== wiki && Date.now() - t0 > 15_000) { tried.push({ provider: p.id, ok: false, error: 'skipped: search time budget used' }); continue; }
     try {
       const raw = (await p.run(query, limit + 4)).filter((x) => x && httpUrl(x.url));
-      const got = raw.filter((x) => relevance({ ...x, title: decode(x.title), snippet: decode(x.snippet) }, kws) >= need);
+      // A configured search API ranks by relevance itself; the keyword check only guards the scraped keyless engines.
+      const got = p.configured ? raw : raw.filter((x) => relevance({ ...x, title: decode(x.title), snippet: decode(x.snippet) }, kws) >= need);
       let added = 0;
       for (const x of got) {
         const k = x.url.replace(/#.*$/, '').replace(/\/$/, '');
@@ -205,6 +240,9 @@ export async function webSearch(query, { limit = 6, minResults = 3 } = {}) {
       if (added) used.push(p.id);
     } catch (e) { tried.push({ provider: p.id, ok: false, error: String(e.message || e).slice(0, 160) }); }
   }
-  return { results, providers_used: used, tried };
+  const cfg = chain[0]?.configured ? tried.find((t) => t.provider === chain[0].id) : null;
+  return { results, providers_used: used, tried, configured: chain[0]?.configured ? { provider: chain[0].id, ok: !!cfg?.ok, error: cfg?.ok ? null : cfg?.error || null } : null };
 }
 export const searchConfigured = () => true;   // keyless providers are always present
+/** Which configured search API is active (no key material). */
+export function searchProviderInfo() { const c = configuredProvider(); return c ? { provider: c.id, configured: true } : { provider: null, configured: false }; }

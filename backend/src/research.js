@@ -72,6 +72,8 @@ export async function runResearch({ user, query, urls = [], model = 'auto', mode
     onStage?.('searching', { label: 'Searching the web' });
     search = await webSearch(query, { limit: 6 });
     candidates = search.results;
+    // The configured web search failed (quota, rate limit, bad key, timeout): say so plainly; other sources were used.
+    if (search.configured && !search.configured.ok) onStage?.('searching', { label: `Web search unavailable (${search.configured.error}) — using other sources`, provider_error: search.configured.error });
     onStage?.('found', { label: `Found ${candidates.length} relevant result${candidates.length === 1 ? '' : 's'}`, count: candidates.length });
     if (!candidates.length) {
       throw new HttpError(502, 'search_failed', 'Web search returned no results right now. Try again, rephrase the question, or add source URLs.',
@@ -83,7 +85,7 @@ export async function runResearch({ user, query, urls = [], model = 'auto', mode
   if (!read.length) throw new HttpError(422, 'no_sources', 'None of the pages found could be opened and read, so no answer was written.', { failed });
   read.forEach((s, i) => { s.n = i + 1; });
   const block = read.map((s) => `[${s.n}] ${s.title} — ${s.site_name}${s.published ? ` (published ${s.published})` : ''}\nURL: ${s.url}\n${s.text}`).join('\n\n---\n\n');
-  onStage?.('writing', { label: `Read ${read.length} source${read.length === 1 ? '' : 's'} — writing the answer` });
+  onStage?.('writing', { label: `Synthesizing results from ${read.length} source${read.length === 1 ? '' : 's'}` });
   const remaining = deadlineMs - (Date.now() - started);
   if (remaining < 12_000) throw new HttpError(504, 'research_timeout', 'Reading the sources took too long to also write an answer. Please try again.');
   const timer = AbortSignal.timeout(remaining - 1500);
@@ -113,7 +115,7 @@ export async function runResearch({ user, query, urls = [], model = 'auto', mode
   return {
     query, answer, report: `${answer}\n\n${sec.markdown}`, cited: sec.cited,
     sources: read.map(({ text, ...s }) => ({ ...s, retrieved_at: new Date().toISOString() })), failed,
-    search: search ? { providers_used: search.providers_used, tried: search.tried.map(({ provider, ok, count, error }) => ({ ok, count, error, step: provider })) } : null,
+    search: search ? { providers_used: search.providers_used, configured: search.configured, tried: search.tried.map(({ provider, ok, count, error }) => ({ ok, count, error, step: provider })) } : null,
     model_id: out.route?.model?.id, mode: out.route?.mode, usage: out.usage, knowledge_type: 'retrieval', elapsed_ms: Date.now() - started,
   };
 }
