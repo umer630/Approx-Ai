@@ -18,7 +18,7 @@ export function h(tag, attrs = {}, ...children) {
 
 const P = {
   plus: 'M12 5v14M5 12h14',
-  send: 'M5 12h14M13 6l6 6-6 6',
+  send: 'M12 19V5M6 11l6-6 6 6',
   stop: 'M7 7h10v10H7z',
   chat: 'M4 5h16v11H8l-4 4z',
   history: 'M12 8v4l3 2M3.05 11a9 9 0 1 1 .5 4M3 4v4h4',
@@ -55,7 +55,12 @@ const P = {
   up: 'M7 10v11H4V10zM7 10l4-7a2 2 0 0 1 3 2l-1 5h6a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 21H7',
   down: 'M17 14V3h3v11zM17 14l-4 7a2 2 0 0 1-3-2l1-5H5a2 2 0 0 1-2-2.3l1.3-7A2 2 0 0 1 6.3 3H17',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
-  menu: 'M4 7h16M4 12h16M4 17h10',
+  menu: 'M4 9h16M4 15h10',
+  ghost: 'M6 20V10a6 6 0 0 1 12 0v10l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6zM10 11.5v.5M14 11.5v.5',
+  filter: 'M4 7h16M7 12h10M10 17h4',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  cloud: 'M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z',
+  warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   home: 'M4 11l8-7 8 7v9H4zM10 20v-6h4v6',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   card: 'M3 6h18v12H3zM3 10h18M7 15h3',

@@ -142,7 +142,7 @@ export function registerAccountRoutes(r) {
     const pr = await ownProject(u.id, p.id);
     sendJson(res, 200, {
       project: await projView(pr),
-      chats: await all('SELECT id, title, model_id, updated_at FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC', pr.id, u.id),
+      chats: await all('SELECT id, title, model_id, updated_at FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL AND temporary = 0 ORDER BY updated_at DESC', pr.id, u.id),
       files: await all('SELECT id, filename, kind, size, scan_status, created_at FROM files WHERE project_id = ? AND user_id = ?', pr.id, u.id),
     });
   });

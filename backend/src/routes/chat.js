@@ -20,7 +20,7 @@ async function ownChat(userId, id) {
 }
 function chatView(c) {
   return { id: c.id, title: c.title, model_id: c.model_id, mode: c.mode, project_id: c.project_id, session_id: c.session_id || null, archived: !!c.archived,
-    deleted: !!c.deleted_at, training_eligible: !!c.training_eligible, is_fab: !!c.is_fab, created_at: c.created_at, updated_at: c.updated_at };
+    deleted: !!c.deleted_at, training_eligible: !!c.training_eligible, is_fab: !!c.is_fab, temporary: !!c.temporary, created_at: c.created_at, updated_at: c.updated_at };
 }
 function msgView(m) {
   return { id: m.id, role: m.role, content: m.content, model_id: m.model_id, model_version: m.model_version ?? null, mode: m.mode, route_reason: m.route_reason,
@@ -50,7 +50,7 @@ export function registerChatRoutes(r) {
     const q = (url.searchParams.get('q') || '').slice(0, 200);
     const view = url.searchParams.get('view') || 'active'; // active | archived | trash
     const project = url.searchParams.get('project_id');
-    const where = ['c.user_id = ?'];
+    const where = ['c.user_id = ?', 'c.temporary = 0'];   // temporary chats are never listed
     const args = [u.id];
     if (view === 'trash') where.push('c.deleted_at IS NOT NULL');
     else { where.push('c.deleted_at IS NULL'); where.push(`c.archived = ${view === 'archived' ? 1 : 0}`); }
@@ -86,10 +86,13 @@ export function registerChatRoutes(r) {
     const mode = oneOf(b.mode, 'mode', MODES, s.default_mode);
     if (b.project_id && !await one('SELECT id FROM projects WHERE id = ? AND user_id = ?', b.project_id, u.id)) throw notFound('Project not found');
     const isFab = m.family === 'fab' ? 1 : 0;
-    const eligible = !isFab && s.training_opt_in && m.history_training_allowed ? 1 : 0;
+    const temporary = b.temporary === true ? 1 : 0;
+    const eligible = !isFab && !temporary && s.training_opt_in && m.history_training_allowed ? 1 : 0;
+    // Temporary chats older than 24 hours are purged whenever a new chat starts (they are never listed anywhere).
+    await run('DELETE FROM chats WHERE user_id = ? AND temporary = 1 AND updated_at < ?', u.id, now() - 86_400_000);
     const id = newId('cht_');
-    await run('INSERT INTO chats (id,user_id,project_id,title,model_id,mode,training_eligible,is_fab,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      id, u.id, b.project_id || null, str(b.title, 'title', { max: 120, required: false }) || 'New chat', m.id, mode, eligible, isFab, now(), now());
+    await run('INSERT INTO chats (id,user_id,project_id,title,model_id,mode,training_eligible,is_fab,temporary,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      id, u.id, temporary ? null : (b.project_id || null), str(b.title, 'title', { max: 120, required: false }) || 'New chat', m.id, mode, eligible, isFab, temporary, now(), now());
     sendJson(res, 201, { chat: chatView(await ownChat(u.id, id)) });
   });
 
@@ -247,7 +250,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: tools.context || undefined, onRoute, onDelta });
+        systemExtra: tools.context || undefined, onRoute, onDelta, skipMemoryCapture: !!chat.temporary });   // temporary chats never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
     }
     const t = now();

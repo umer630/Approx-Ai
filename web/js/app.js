@@ -1,7 +1,7 @@
 import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache } from './api.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown } from './md.js';
-import { firstName, rotatingGreeting } from './greeting.js';
+import { firstName } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
@@ -414,12 +414,12 @@ function tokenView(kind) {
 // ---------------- shell: top bar + main + composer + three-button nav ----------------
 // ---------------- persistent app shell: drawer + header + main + composer + bottom nav ----------------
 // Built once per sign-in and kept: navigating only swaps the main area (no full re-render, no reload).
-let mainEl; let composerEl; let shellEl; let titleEl; let moreBtn; let drawerEl; let recentEl;
+let mainEl; let composerEl; let shellEl; let headModel = null; let headActions = null; let titleEl; let moreBtn; let drawerEl; let recentEl;
 // Mobile-first primary navigation: Home · Work · Code · Education · Profile (Projects, Sessions, Files, History in the menu).
 const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-code' && m.available);
 // The menu is the central navigation (no bottom bar): every major area is one click away; Recents below.
 // Workspaces first (each its own page and its own sessions), then the rest, then settings.
-const DRAWER_LINKS = [['#/', 'plus', 'New chat'], null,
+const DRAWER_LINKS = [
   ['#/projects', 'folder', 'Projects'], ['#/w/code', 'code', 'Approx Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/research', 'search', 'Research'], ['#/scheduled', 'calendar', 'Scheduled tasks'], null,
   ['#/history', 'history', 'History'], ['#/history?search', 'search', 'Search conversations'], ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'],
   ['#/sessions', 'tasks', 'Sessions'], ['#/files', 'file', 'Files'], null,
@@ -429,13 +429,14 @@ function buildShell() {
   const initials = (state.user.display_name || state.user.email).trim()[0].toUpperCase();
   titleEl = h('div', { class: 'head-title', id: 'chat-title' }, 'New chat');
   moreBtn = h('button', { class: 'icon-btn', 'aria-label': 'Session options', title: 'Session options', onclick: openChatMenu }, icon('more'));
+  // Header (reference screens 1, 4, 6): menu on the left, the page title — or, in chat, the compact model selector —
+  // centred, and the page's own actions on the right (set per page with setHeaderActions).
+  headModel = h('button', { class: 'select-chip head-model', id: 'model-chip', 'aria-label': 'Select model and mode', onclick: openModelPicker });
+  headActions = h('div', { class: 'head-actions' });
   const top = h('header', { class: 'topbar' },
     h('button', { class: 'icon-btn drawer-toggle', 'aria-label': 'Open menu', 'aria-controls': 'drawer', onclick: openDrawer }, icon('menu')),
-    h('a', { class: 'brand', href: '#/', 'aria-label': 'Approx AI home' }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }),
-      h('span', { class: 'brand-stack' }, h('span', { class: 'brand-name' }, 'Approx ', h('span', { class: 'ai' }, 'AI')), titleEl)),
-    h('div', { class: 'spacer' }),
-    h('button', { class: 'icon-btn', 'aria-label': 'New chat', title: 'New chat (Ctrl+K)', onclick: newChat }, icon('edit')),
-    moreBtn);
+    h('div', { class: 'head-center' }, titleEl, headModel),
+    headActions);
   recentEl = h('div', { class: 'drawer-recent', id: 'drawer-recent' });
   drawerEl = h('aside', { class: 'drawer', id: 'drawer', 'aria-label': 'Approx navigation' },
     h('div', { class: 'drawer-head' }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('b', { class: 'grow' }, 'Approx'),
@@ -466,6 +467,8 @@ function shell(renderMain, { composer = true } = {}) {
     const r = a.getAttribute('data-route');
     a.classList.toggle('active', r === '#/' ? route === '#/' : route.startsWith(r));
   }
+  shellEl.classList.toggle('is-chat', composer);
+  headActions.replaceChildren();
   setHeaderTitle(composer ? (state.chat?.title || 'New chat') : pageTitle(route));
   refreshUnread(false);   // menu badge stays current on desktop, where the menu is always visible
   mainEl.scrollTop = 0;
@@ -475,7 +478,26 @@ function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Approx Work', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
     '#/workspace': 'Artifacts', '#/research': 'Research' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
-export function setHeaderTitle(t) { if (titleEl) titleEl.textContent = t; if (moreBtn) moreBtn.classList.toggle('hidden', !state.chat?.id || !location.hash.startsWith('#/c/')); }
+export function setHeaderTitle(t) {
+  if (titleEl) titleEl.textContent = t;
+  document.title = t && t !== 'New chat' ? `${t} · Approx AI` : 'Approx AI';
+  if (moreBtn) moreBtn.classList.toggle('hidden', !state.chat?.id || !location.hash.startsWith('#/c/'));
+}
+/** Right side of the header for the current page (cleared on every navigation). */
+export function setHeaderActions(...nodes) { headActions?.replaceChildren(...nodes.filter(Boolean)); }
+/** Chat header actions: an empty chat offers the temporary-chat switch; an open chat offers New chat + its menu. */
+function chatHeaderActions() {
+  if (!headActions) return;
+  if (state.chat?.id) {
+    setHeaderActions(state.chat.temporary ? h('span', { class: 'temp-badge', title: 'Not saved to history' }, icon('ghost'), 'Temporary') : null,
+      h('button', { class: 'icon-btn', 'aria-label': 'New chat', title: 'New chat (Ctrl+K)', onclick: newChat }, icon('edit')), moreBtn);
+    moreBtn.classList.remove('hidden');
+  } else {
+    setHeaderActions(h('button', { class: 'icon-btn ghost-btn', 'aria-label': 'Temporary chat', 'aria-pressed': String(!!state.temporary),
+      title: state.temporary ? 'Temporary chat is on — not saved to history' : 'Temporary chat (not saved to history)',
+      onclick: () => { state.temporary = !state.temporary; chatHeaderActions(); renderMessages(); toast(state.temporary ? 'Temporary chat — not saved to history or memory' : 'Temporary chat off', 2200); } }, icon('ghost')));
+  }
+}
 
 /** Unread notifications next to "Notifications" in the menu (from the server). */
 let unreadAt = 0;
@@ -588,17 +610,27 @@ function modelBadge(m) {
 }
 
 // ---------------- chat ----------------
-export function newChat() { state.chat = null; state.messages = []; state.attachments = []; state.projectId = null; go('#/'); }
+export function newChat() {
+  leaveTemporary();
+  state.chat = null; state.messages = []; state.attachments = []; state.projectId = null; state.temporary = false; go('#/');
+}
+/** A temporary chat is deleted as soon as the person leaves it (the server also purges any left over after 24 h). */
+function leaveTemporary(nextId = null) {
+  const c = state.chat;
+  if (c?.temporary && c.id && c.id !== nextId) api(`/api/chats/${c.id}?purge=1`, { method: 'DELETE' }).catch(() => {});
+}
 
 async function chatView(id) {
   composerEl.classList.remove('hidden');
   if (id) {
+    leaveTemporary(id);
     try {
       const r = await api(`/api/chats/${id}`);
       state.chat = r.chat; state.messages = r.messages; state.mode = r.chat.mode; state.projectId = r.chat.project_id;
     } catch (e) { toast(e.message); return go('#/'); }
   } else if (!state.chat || state.chat.id) { state.chat = null; state.messages = []; }
   setHeaderTitle(state.chat?.title || 'New chat');
+  chatHeaderActions();
   for (const a of document.querySelectorAll('.recent-item')) a.classList.toggle('active', a.getAttribute('href') === `#/c/${state.chat?.id}`);
   renderMessages();
   renderComposer();
@@ -659,12 +691,12 @@ function openChatMenu() {
 function renderMessages() {
   const list = h('div', { class: 'messages', id: 'messages' });
   if (!state.messages.length) {
-    // Minimal welcome: a greeting and the composer. No questionnaire, no task categories — the person just types.
+    // Welcome (reference screen 1): the Approx mark and one greeting line, centred; nothing else competes with the composer.
     const n = firstName({ displayName: state.user.display_name, email: state.user.email });
-    const g = rotatingGreeting(n);   // one of the 10 approved greetings, picked once per app open
-    list.append(h('div', { class: 'welcome' }, h('img', { src: '/assets/logo-mark-192.png', alt: '' }),
-      h('h1', {}, g.title),
-      g.subtitle ? h('p', { class: 'lead' }, g.subtitle) : null,
+    list.classList.add('empty');
+    list.append(h('div', { class: 'welcome' }, h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
+      h('h1', { class: 'greet' }, `Peace be upon you${n ? `, ${n}` : ''}`),
+      state.temporary ? h('p', { class: 'temp-note' }, icon('ghost'), 'Temporary chat — not saved to history or memory') : null,
       !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
   }
   for (const m of state.messages) list.append(messageEl(m));
@@ -798,9 +830,12 @@ async function saveToWorkspace(m) {
 }
 
 function renderComposer() {
-  const ta = h('textarea', { id: 'prompt', rows: '1', placeholder: 'Write your message…', 'aria-label': 'Message', dir: 'auto', maxlength: '100000', enterkeyhint: 'send' });
+  // Composer (reference screen 1): one rounded row — + · message · mic · send. The active tool (Research / Image) sits
+  // above the text as a removable chip; tools are chosen from +. The model selector lives in the header.
+  const ta = h('textarea', { id: 'prompt', rows: '1', placeholder: 'Type a message', 'aria-label': 'Message', dir: 'auto', maxlength: '100000', enterkeyhint: 'send' });
   const send = h('button', { class: 'round send', 'aria-label': 'Send', disabled: true }, icon('send'));
   const chips = h('div', { class: 'att-chips', id: 'att-chips' });
+  const toolChip = h('div', { class: 'tool-chips' });
   const sync = () => {
     ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.4) + 'px';
     send.disabled = !state.streaming && !ta.value.trim();
@@ -815,25 +850,22 @@ function renderComposer() {
   const renderChips = () => chips.replaceChildren(...state.attachments.map((a) => h('span', { class: 'chip' }, icon(a.kind === 'image' ? 'image' : 'file'), `${a.filename} · ${fmtBytes(a.size)}`,
     h('button', { 'aria-label': `Remove ${a.filename}`, onclick: () => { state.attachments = state.attachments.filter((x) => x.id !== a.id); renderChips(); } }, '×'))));
   renderChips();
-  const plus = h('button', { class: 'round', 'aria-label': 'Add attachments and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
-  const modelChip = h('button', { class: 'select-chip', id: 'model-chip', 'aria-label': 'Select model', onclick: openModelPicker });
-  const mic = micButton(ta, sync);
-  // Tools for the next message: Research (real web browsing) and Create image (real image service). Pressed state
-  // shows at once; the placeholder tells the person what the message will do.
-  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want…', null: 'Write your message…' };
-  const toolBtn = (tool, ic, label) => h('button', { class: 'tool-toggle', type: 'button', 'data-tool': tool, 'aria-pressed': String(state.tool === tool), title: label,
-    onclick: () => setTool(state.tool === tool ? null : tool) }, icon(ic), h('span', { class: 'tool-label' }, label));
-  const tools = h('div', { class: 'tool-toggles', role: 'group', 'aria-label': 'Tools' }, toolBtn('research', 'globe', 'Research'), toolBtn('image', 'wand', 'Image'));
+  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want', null: 'Type a message' };
+  const TOOL = { research: ['globe', 'Research'], image: ['wand', 'Image'] };
   function setTool(t) {
     state.tool = t;
-    tools.querySelectorAll('.tool-toggle').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+    toolChip.replaceChildren(...(t ? [h('span', { class: 'tool-chip', 'data-tool': t }, icon(TOOL[t][0]), TOOL[t][1],
+      h('button', { 'aria-label': `Turn off ${TOOL[t][1]}`, onclick: () => setTool(null) }, '×'))] : []));
     ta.placeholder = PLACE[t] || PLACE.null; ta.focus();
   }
-  ta.placeholder = PLACE[state.tool] || PLACE.null;
-  composerEl.replaceChildren(h('div', { class: 'composer' }, chips, ta,
-    h('div', { class: 'bar' }, plus, tools, modelChip, h('div', { class: 'spacer' }), mic, send)),
+  setTool(state.tool || null);
+  const plus = h('button', { class: 'round plus', 'aria-label': 'Add files and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
+  const mic = micButton(ta, sync);
+  composerEl.replaceChildren(h('div', { class: 'composer' }, chips, toolChip,
+    h('div', { class: 'composer-row' }, plus, ta, mic, send)),
   h('div', { class: 'composer-note' }, usageNote()));
   updateIndicator();
+  sync();
 }
 /**
  * Voice input with the browser's own speech recognition (not rendered where the browser has none — no fake mic).
@@ -898,7 +930,7 @@ function usageNote() {
 async function sendMessage(text, sendBtn) {
   // The message and the "responding" indicator appear at once; a new chat is created while they are on screen
   // (before: the message only appeared after the chat-creation round trip — seconds on a cold start).
-  const creating = state.chat ? null : api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined } });
+  const creating = state.chat ? null : api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined, ...(state.temporary ? { temporary: true } : {}) } });
   const attachments = state.attachments; state.attachments = [];
   document.getElementById('att-chips')?.replaceChildren();
   const userMsg = { role: 'user', content: text, attachments, created_at: Date.now() };
@@ -907,7 +939,7 @@ async function sendMessage(text, sendBtn) {
   list.querySelector('.welcome')?.remove();
   list.append(messageEl(userMsg));
   const tool = state.tool || null;
-  if (tool === 'image') { state.tool = null; document.querySelectorAll('.tool-toggle').forEach((b) => b.setAttribute('aria-pressed', 'false')); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Write your message…'; }
+  if (tool === 'image') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Type a message'; }
   // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
   const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : null);
   const body = h('div', { class: 'md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i')));
@@ -921,7 +953,7 @@ async function sendMessage(text, sendBtn) {
     try {
       const r = await creating;
       state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`);
-      setHeaderTitle(r.chat.title);
+      setHeaderTitle(r.chat.title); chatHeaderActions();
     } catch (e) {
       live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, h('p', {}, e.message))));
       state.streaming = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send');

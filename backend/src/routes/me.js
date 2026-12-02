@@ -95,7 +95,7 @@ export function registerMeRoutes(r) {
   r.get('/api/account/activity', async (req, res, ctx) => {
     const u = requireUser(ctx);
     const rows = await all("SELECT action, created_at FROM audit_logs WHERE user_id = ? AND actor IN (?, 'anonymous') ORDER BY id DESC LIMIT 50", u.id, u.id);
-    const stats = await one(`SELECT (SELECT COUNT(*) FROM chats WHERE user_id = ? AND deleted_at IS NULL) chats,
+    const stats = await one(`SELECT (SELECT COUNT(*) FROM chats WHERE user_id = ? AND deleted_at IS NULL AND temporary = 0) chats,
       (SELECT COUNT(*) FROM messages WHERE user_id = ? AND role = 'user') messages,
       (SELECT COUNT(*) FROM projects WHERE user_id = ?) projects, (SELECT COUNT(*) FROM files WHERE user_id = ?) files`, u.id, u.id, u.id, u.id);
     sendJson(res, 200, { activity: rows, stats });

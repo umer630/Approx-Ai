@@ -743,6 +743,13 @@ async function migrate(c) {
       { sql: 'CREATE TABLE IF NOT EXISTS capability_checks (id TEXT PRIMARY KEY, ok INTEGER NOT NULL, detail TEXT, checked_at INTEGER NOT NULL)' },
     ]);
   }
+  if (!applied.has('2026-12-temporary-chats')) {
+    // Temporary chats (the ghost button): never listed in History / Recents / projects, never trained on, purged when
+    // the person leaves them and at the latest after 24 hours.
+    const stmts = [];
+    if (!(await hasColumn(c, 'chats', 'temporary'))) stmts.push({ sql: 'ALTER TABLE chats ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0' });
+    await apply('2026-12-temporary-chats', stmts);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

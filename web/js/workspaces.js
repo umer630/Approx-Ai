@@ -3,7 +3,7 @@
 // → tasks · files · outputs · logs; Code adds changes / commit / branches / runner, Education adds quiz / progress.
 import { api } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
-import { go, setMain, setHeaderTitle } from './app.js';
+import { go, setMain, setHeaderTitle, setHeaderActions } from './app.js';
 
 const TITLE = { work: 'Approx Work', code: 'Approx Code', education: 'Education' };
 const NEW = { work: 'New session', code: 'New session', education: 'New study session' };
@@ -347,36 +347,66 @@ function sessionRow2(s) {
     h('div', { class: 'grow' }, h('div', { class: 'title' }, s.title), h('div', { class: 'sub' }, meta)), h('span', { class: `badge ${s.status === 'running' ? 'green' : ''}` }, s.status));
 }
 
-/** Code: Devices (+ Add device → pairing) and Sessions (search, filter), + New session. */
+/** Short relative time as in the reference lists: 5m · 20h · 3d · Nov 10. */
+export function shortAgo(t) {
+  if (!t) return '';
+  const d = Date.now() - t;
+  if (d < 3600_000) return `${Math.max(1, Math.round(d / 60_000))}m`;
+  if (d < 86_400_000) return `${Math.round(d / 3600_000)}h`;
+  if (d < 7 * 86_400_000) return `${Math.round(d / 86_400_000)}d`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+/** Session state shown by the row indicator — from the server's real run / task state, nothing simulated. */
+function sessionState(s) {
+  if (s.status === 'running') return ['running', 'Running'];
+  if (['failed', 'error', 'stopped'].includes(s.last_run_status)) return ['stopped', 'Stopped'];
+  if (s.open_tasks > 0) return ['waiting', 'Waiting for you'];
+  if (s.status === 'archived') return ['archived', 'Archived'];
+  return ['idle', ''];
+}
+function sessionRow(s) {
+  const [st, label] = sessionState(s);
+  return h('a', { class: 'session-row', href: `#/s/${s.id}`, 'data-state': st },
+    h('span', { class: `sr-ind ${st}`, 'aria-hidden': 'true' }, st === 'stopped' ? icon('warn') : null),
+    h('div', { class: 'sr-body' },
+      h('div', { class: 'sr-top' }, h('span', { class: 'sr-title' }, s.title), h('span', { class: 'sr-time' }, shortAgo(s.last_activity))),
+      h('div', { class: 'sr-sub' }, label ? h('span', { class: 'sr-state' }, `${label} · `) : null, icon('cloud'),
+        h('span', { class: 'sr-msg' }, s.last_message || [s.project?.name, s.device?.name, s.branch].filter(Boolean).join(' · ') || 'No messages yet'))));
+}
+
+/** Approx Code landing (reference screen 4): Devices (+ Add device), Sessions with filter, search and New session. */
 export async function codePage(filter = 'all') {
   setHeaderTitle('Approx Code');
-  const devices = h('div', { class: 'list' }, skel(1));
-  const perm = h('span', { class: 'badge', title: 'Approx Code agent permissions (Settings → Approx Code)' }, '…');
-  api('/api/settings').then((r) => { const m = r.settings.permissions_mode; perm.textContent = m === 'auto' ? 'Auto-apply changes' : 'Review before applying'; perm.className = `badge ${m === 'auto' ? 'warn' : 'green'}`; }).catch(() => { perm.remove(); });
-  const list = h('div', { class: 'list' }, skel(2));
-  const q = h('input', { class: 'input', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search sessions' });
+  setHeaderActions(h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('clock')));
+  const devices = h('div', { class: 'device-list' });
+  const list = h('div', { class: 'session-list' }, skel(3));
+  const q = h('input', { class: 'input search-field', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search sessions' });
+  const searchBar = h('div', { class: 'search-bar hidden' }, q);
+  const FILTERS = [['all', 'All sessions'], ['active', 'Active'], ['archived', 'Archived']];
   const load = async () => {
     const view = filter === 'all' ? 'recent' : filter;
     const r = await api(`/api/session-history?workspace=code&view=${view}${q.value.trim() ? `&q=${encodeURIComponent(q.value.trim())}` : ''}`);
-    list.replaceChildren(...(r.sessions.length ? r.sessions.map(sessionRow2) : [empty(q.value.trim() ? `No session matches “${q.value.trim()}”.` : 'No sessions yet')]));
+    list.replaceChildren(...(r.sessions.length ? r.sessions.map(sessionRow) : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one with New session.')]));
   };
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
-  setMain(h('div', { class: 'page ws-page' },
-    h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, 'Approx Code')), h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('history'))),
-    // Landing: one clear action + previous sessions. Setup (devices, repositories, permissions) stays one tap away.
-    h('button', { class: 'btn primary block code-new', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session'),
-    h('h2', { class: 'section' }, 'Previous sessions'), q,
-    h('div', { class: 'tabs', role: 'tablist' }, [['all', 'All'], ['active', 'Active'], ['archived', 'Archived']].map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === filter), onclick: () => codePage(k) }, l))),
-    list,
-    h('details', { class: 'code-setup' }, h('summary', {}, 'Setup — devices, repositories, permissions'),
-      h('div', { class: 'code-topbar' }, h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm),
-      h('h2', { class: 'section' }, 'Devices'), devices)));
-  const dr = await api('/api/devices');
-  devices.replaceChildren(...(dr.devices.length ? dr.devices.map((d) => h('div', { class: 'list-item' }, icon('code'),
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, d.name), h('div', { class: 'sub' }, [d.hostname, d.last_seen_at ? `seen ${ago(d.last_seen_at)}` : 'not seen yet'].filter(Boolean).join(' · '))),
-    h('span', { class: `badge ${d.online ? 'green' : ''}` }, d.status === 'pending' ? 'pending' : d.online ? 'online' : 'offline'),
-    h('button', { class: 'icon-btn', 'aria-label': `Remove ${d.name}`, onclick: async () => { if (await confirmDialog(`Remove ${d.name}?`, 'It stops receiving commands; its token is revoked.', 'Remove', true)) { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); codePage(filter); } } }, icon('trash'))))
-    : [empty('No devices connected')]), h('button', { class: 'list-item', onclick: addDevice }, icon('plus'), h('span', { class: 'grow' }, 'Add device')));
+  const perm = h('span', { class: 'badge' }, '…');
+  api('/api/settings').then((r) => { const m = r.settings.permissions_mode; perm.textContent = m === 'auto' ? 'Auto-apply changes' : 'Review before applying'; perm.className = `badge ${m === 'auto' ? 'warn' : 'green'}`; }).catch(() => { perm.remove(); });
+  setMain(h('div', { class: 'page code-landing' },
+    h('div', { class: 'sec-label' }, 'Devices'), devices,
+    h('button', { class: 'pill-btn add-device', onclick: (e) => { e.currentTarget.classList.add('busy'); addDevice().finally(() => document.querySelector('.add-device')?.classList.remove('busy')); } }, icon('plus'), 'Add device'),
+    h('div', { class: 'sec-head' }, h('span', { class: 'sec-label' }, filter === 'all' ? 'Sessions' : `Sessions · ${FILTERS.find((f) => f[0] === filter)[1]}`),
+      h('button', { class: 'icon-btn', 'aria-label': 'Filter sessions', title: 'Filter sessions', onclick: () => sheet('Show', (s2, close) => s2.append(h('div', { class: 'list' },
+        FILTERS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === filter), onclick: () => { close(); codePage(k); } }, h('span', { class: 'grow' }, l), k === filter ? icon('check') : null))))) }, icon('filter'))),
+    searchBar, list,
+    h('details', { class: 'code-setup' }, h('summary', {}, 'Setup — repositories, permissions, Claude'),
+      h('div', { class: 'code-topbar' }, h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm)),
+    h('div', { class: 'float-bar' },
+      h('button', { class: 'round-fab', 'aria-label': 'Search sessions', onclick: () => { searchBar.classList.toggle('hidden'); if (!searchBar.classList.contains('hidden')) q.focus(); else if (q.value) { q.value = ''; load(); } } }, icon('search')),
+      h('button', { class: 'pill-fab code-new', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session'))));
+  api('/api/devices').then((dr) => devices.replaceChildren(...dr.devices.map((d) => h('div', { class: 'device-row' },
+    h('span', { class: `sr-ind ${d.online ? 'running' : 'idle'}`, 'aria-hidden': 'true' }),
+    h('div', { class: 'sr-body' }, h('div', { class: 'sr-title' }, d.name), h('div', { class: 'sr-sub' }, d.status === 'pending' ? 'Waiting for pairing' : d.online ? `Online${d.hostname ? ` · ${d.hostname}` : ''}` : `Offline${d.last_seen_at ? ` · seen ${ago(d.last_seen_at)}` : ''}`)),
+    h('button', { class: 'icon-btn', 'aria-label': `Remove ${d.name}`, onclick: async () => { if (await confirmDialog(`Remove ${d.name}?`, 'It stops receiving commands; its token is revoked.', 'Remove', true)) { await api(`/api/devices/${d.id}`, { method: 'DELETE' }); codePage(filter); } } }, icon('trash')))))).catch(() => {});
   await load();
 }
 
@@ -464,29 +494,45 @@ function newTaskSheet() {
   });
 }
 
-/** Artifacts: everything Approx produced, searchable; open / edit / rename / share / delete. */
-export async function artifactsPage() {
+/** Artifacts (reference screen 6): cards with preview, title, who can see it and when it was edited; + and sort in the
+ *  header; search from the floating button; each card's menu renames, shares or deletes. */
+export async function artifactsPage(sort = 'recent') {
   setHeaderTitle('Artifacts');
-  const list = h('div', { class: 'list' }, skel(2));
-  const q = h('input', { class: 'input', type: 'search', placeholder: 'Search artifacts', 'aria-label': 'Search artifacts' });
+  const create = async () => {
+    const title = await promptDialog('Create artifact', 'Title');
+    if (!title) return;
+    const r = await api('/api/workspace/artifacts', { method: 'POST', body: { title, kind: 'markdown', content: `# ${title}\n` } });
+    location.hash = `#/workspace/${r.artifact.id}`;
+  };
+  const SORTS = [['recent', 'Recently edited'], ['title', 'Title A–Z'], ['shared', 'Shared first']];
+  setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Create artifact', title: 'Create artifact', onclick: create }, icon('plus')),
+    h('button', { class: 'icon-btn', 'aria-label': 'Sort artifacts', title: 'Sort', onclick: () => sheet('Sort by', (s2, close) => s2.append(h('div', { class: 'list' },
+      SORTS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === sort), onclick: () => { close(); artifactsPage(k); } }, h('span', { class: 'grow' }, l), k === sort ? icon('check') : null))))) }, icon('filter')));
+  const list = h('div', { class: 'art-list' }, skel(3));
+  const q = h('input', { class: 'input search-field', type: 'search', placeholder: 'Search artifacts', 'aria-label': 'Search artifacts' });
+  const searchBar = h('div', { class: 'search-bar hidden' }, q);
+  const TYPE_ICON = { code: 'code', quiz: 'help', flashcards: 'layers', document: 'doc', markdown: 'doc', html: 'code' };
+  const card = (a) => {
+    const type = a.language === 'quiz' ? 'quiz' : a.language === 'flashcards' ? 'flashcards' : a.kind;
+    const more = h('button', { class: 'icon-btn art-more', 'aria-label': `Options for ${a.title}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); sheet(a.title, (s2, close) => s2.append(h('div', { class: 'list' },
+      h('button', { class: 'list-item', onclick: async () => { close(); const t2 = await promptDialog('Rename', 'Title', a.title); if (t2) { await api(`/api/artifacts/${a.id}`, { method: 'PATCH', body: { title: t2 } }); load(); } } }, icon('edit'), h('span', { class: 'grow' }, 'Rename')),
+      h('button', { class: 'list-item', onclick: async () => { close(); const x = await api(`/api/artifacts/${a.id}/share`, { method: 'POST' }); await navigator.clipboard?.writeText(x.url).catch(() => {}); toast('Share link copied'); load(); } }, icon('share'), h('span', { class: 'grow' }, a.shared ? 'Copy share link' : 'Share')),
+      h('button', { class: 'list-item danger', onclick: async () => { close(); if (await confirmDialog('Delete artifact?', 'All versions are deleted.', 'Delete', true)) { await api(`/api/workspace/artifacts/${a.id}`, { method: 'DELETE' }); load(); } } }, icon('trash'), h('span', { class: 'grow' }, 'Delete'))))); } }, icon('more'));
+    return h('a', { class: 'art-card', href: `#/workspace/${a.id}` },
+      h('div', { class: 'art-thumb', 'aria-hidden': 'true' }, icon('layers'), h('span', { class: 'art-type' }, icon(TYPE_ICON[type] || 'doc'))),
+      h('div', { class: 'art-info' }, h('div', { class: 'art-title' }, a.title),
+        h('div', { class: 'art-meta' }, icon(a.shared ? 'share' : 'lock'), a.shared ? 'Shared by link' : 'Only you'),
+        h('div', { class: 'art-meta muted' }, `Edited ${shortAgo(a.updated_at)} ago`)), more);
+  };
   const load = async () => {
     const r = await api(`/api/artifacts${q.value.trim() ? `?q=${encodeURIComponent(q.value.trim())}` : ''}`);
-    list.replaceChildren(...(r.artifacts.length ? r.artifacts.map((a) => h('div', { class: 'list-item' }, icon('layers'),
-      h('a', { class: 'grow', href: `#/workspace/${a.id}` }, h('div', { class: 'title' }, a.title), h('div', { class: 'sub' }, [a.language === 'quiz' ? 'quiz' : a.language === 'flashcards' ? 'flashcards' : a.kind, `v${a.current_version}`, a.session_title, ago(a.updated_at)].filter(Boolean).join(' · '))),
-      a.shared ? h('span', { class: 'badge green' }, 'shared') : null,
-      h('button', { class: 'icon-btn', 'aria-label': `Rename ${a.title}`, onclick: async () => { const t2 = await promptDialog('Rename', 'Title', a.title); if (t2) { await api(`/api/artifacts/${a.id}`, { method: 'PATCH', body: { title: t2 } }); load(); } } }, icon('edit')),
-      h('button', { class: 'icon-btn', 'aria-label': `Share ${a.title}`, onclick: async () => { const x = await api(`/api/artifacts/${a.id}/share`, { method: 'POST' }); await navigator.clipboard?.writeText(x.url).catch(() => {}); toast('Share link copied'); load(); } }, icon('share')),
-      h('button', { class: 'icon-btn', 'aria-label': `Delete ${a.title}`, onclick: async () => { if (await confirmDialog('Delete artifact?', 'All versions are deleted.', 'Delete', true)) { await api(`/api/workspace/artifacts/${a.id}`, { method: 'DELETE' }); load(); } } }, icon('trash'))))
-      : [h('div', { class: 'empty-state' }, h('h3', {}, q.value.trim() ? 'No artifact matches' : 'No artifacts yet'))]));
+    const arts = [...r.artifacts].sort(sort === 'title' ? (x, y) => x.title.localeCompare(y.title) : sort === 'shared' ? (x, y) => (y.shared ? 1 : 0) - (x.shared ? 1 : 0) || y.updated_at - x.updated_at : (x, y) => y.updated_at - x.updated_at);
+    list.replaceChildren(...(arts.length ? arts.map(card) : [h('div', { class: 'empty-state' }, h('h3', {}, q.value.trim() ? 'No artifact matches' : 'No artifacts yet'),
+      q.value.trim() ? null : h('button', { class: 'pill-btn', onclick: create }, icon('plus'), 'Create artifact'))]));
   };
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
-  setMain(h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, 'Artifacts'))), q, list,
-    h('button', { class: 'btn primary fab', onclick: async () => {
-      const title = await promptDialog('Create artifact', 'Title');
-      if (!title) return;
-      const r = await api('/api/workspace/artifacts', { method: 'POST', body: { title, kind: 'markdown', content: `# ${title}\n` } });
-      location.hash = `#/workspace/${r.artifact.id}`;
-    } }, icon('plus'), 'Create artifact')));
+  setMain(h('div', { class: 'page art-page' }, searchBar, list,
+    h('div', { class: 'float-bar' }, h('button', { class: 'round-fab', 'aria-label': 'Search artifacts', onclick: () => { searchBar.classList.toggle('hidden'); if (!searchBar.classList.contains('hidden')) q.focus(); else if (q.value) { q.value = ''; load(); } } }, icon('search')))));
   await load();
 }
 

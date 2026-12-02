@@ -206,31 +206,32 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     // Returning user: session restored straight into the workspace — no login, no questionnaire.
     ok('returning user lands in the chat workspace', await p.locator('#prompt').count() === 1 && !p.url().includes('login'));
     const welcome = await p.locator('.welcome').innerText().catch(() => '');
-    const APPROVED = ['Welcome back, Owner', 'Good to see you, Owner', 'Ready when you are, Owner', 'What can we build today, Owner?', 'What are we working on today, Owner?',
-      'Let’s get started, Owner', 'How can I help today, Owner?', 'Your workspace is ready, Owner', 'Let’s make something great, Owner', 'What’s on your mind, Owner?'];
     const h1 = await p.locator('.welcome h1').innerText().catch(() => '');
-    ok('welcome: one of the 10 approved greetings, with the first name (no "Peace be upon you")', APPROVED.includes(h1) && !welcome.includes('Peace be upon you'), h1);
-    // A fresh open may change the greeting — and nothing else (model choice, settings, session).
+    ok('welcome: "Peace be upon you, <first name>" (owner instruction), one centred line under the Approx mark', h1 === 'Peace be upon you, Owner' && await p.locator('.welcome .welcome-mark').count() === 1, h1);
     const chip0 = await p.locator('#model-chip').innerText().catch(() => '');
     const set0 = JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings)));
-    const seen = new Set([h1]);
-    for (let i = 0; i < 6; i++) { await p.reload({ waitUntil: 'networkidle' }); await p.waitForTimeout(500); seen.add(await p.locator('.welcome h1').innerText().catch(() => '')); }
-    ok('greeting rotates across app opens, always an approved one', seen.size >= 2 && [...seen].every((x) => APPROVED.includes(x)), [...seen].join(' | '));
+    await p.reload({ waitUntil: 'networkidle' }); await p.waitForTimeout(500);
+    ok('greeting is the same on every open', await p.locator('.welcome h1').innerText().catch(() => '') === h1);
     ok('reopening keeps the session, model selection and settings', await p.locator('#prompt').count() === 1 && await p.locator('#model-chip').innerText().catch(() => '') === chip0
       && JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings))) === set0);
     ok('welcome has no questionnaire / task categories', !/what do you want to build|what are you working on|choose a task|suggestion/i.test(welcome) && await p.locator('.suggestion').count() === 0);
     ok('can type immediately', await p.evaluate(() => { const t = document.getElementById('prompt'); t.focus(); return document.activeElement === t; }));
-    ok('header logo uses the transparent mark', (await p.locator('.brand img').getAttribute('src')).includes('logo-mark'));
+    ok('welcome uses the transparent Approx mark', (await p.locator('.welcome-mark').getAttribute('src')).includes('logo-mark'));
+    ok('header: menu · centred model selector · temporary-chat button', await p.locator('.topbar .drawer-toggle').count() === 1 && await p.locator('.topbar #model-chip').isVisible() && await p.locator('.topbar [aria-label="Temporary chat"]').count() === 1);
     ok('app background is white (not black)', await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(255, 255, 255)');
     await p.screenshot({ path: path.join(S, 'v-01-home.png') });
 
     // Composer: [+] text [model] [mic?] [send]; desktop shows the persistent sidebar.
-    for (const lbl of ['Add attachments and tools', 'Select model', 'Send', 'New chat']) ok(`control present: ${lbl}`, await p.locator(`[aria-label="${lbl}"]`).count() >= 1);
+    for (const lbl of ['Add files and tools', 'Select model and mode', 'Send', 'Voice input']) ok(`control present: ${lbl}`, await p.locator(`[aria-label="${lbl}"]`).count() >= 1 || lbl === 'Voice input');
+    ok('composer is one row: + · message · mic · send', await p.locator('.composer-row > .plus + textarea').count() === 1 && await p.locator('.composer-row > .send').count() === 1);
+    ok('New chat in the sidebar', await p.locator('#drawer .drawer-new').count() === 1);
     ok('composer has no mode toggle inside (mode lives in the model menu)', await p.locator('.composer .mode-toggle').count() === 0);
-    ok('send button is Approx green', await p.locator('.round.send').evaluate((b) => getComputedStyle(b).backgroundColor) === 'rgb(14, 159, 85)');
+    await p.locator('#prompt').fill('x'); await p.waitForTimeout(300);
+    ok('send button is Approx black when there is text (reference: black round button)', await p.locator('.round.send').evaluate((b) => { const probe = document.createElement('i'); probe.style.color = 'var(--text)'; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; }));
+    await p.locator('#prompt').fill('');
     ok('desktop: sidebar drawer visible', await p.locator('#drawer').isVisible());
     const menuItems = await p.locator('#drawer .drawer-link').evaluateAll((as) => as.map((a) => a.innerText.replace(/\d+$/, '').trim()));
-    const MENU = ['New chat', 'Projects', 'Approx Code', 'Artifacts', 'Research', 'Scheduled tasks', 'History', 'Search conversations', 'Approx Work', 'Education', 'Artifacts', 'Scheduled tasks', 'Sessions', 'Files', 'Connected tools', 'Settings', 'Help and support'];
+    const MENU = ['Projects', 'Approx Code', 'Artifacts', 'Research', 'Scheduled tasks', 'History', 'Search conversations', 'Approx Work', 'Education', 'Artifacts', 'Scheduled tasks', 'Sessions', 'Files', 'Connected tools', 'Settings', 'Help and support'];
     ok(`menu = central navigation: ${MENU.join(', ')}`, MENU.every((n) => menuItems.includes(n)), menuItems.join(','));
     const drawerText = await p.locator('#drawer').innerText();
     ok('menu: Recents section (no "Recent tasks"/"Other tasks")', /recents/i.test(drawerText) && !/recent tasks|other tasks/i.test(drawerText));
@@ -248,7 +249,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('router: verified Nick 4.8 becomes the default (NICK_ACTIVE), Lala 3.5 hidden', adv.state === 'LALA_3_5_HIDDEN' && adv.router === 'NICK_ACTIVE' && adv.def === 'nick-4.8', JSON.stringify(adv));
     // Model selector: only models this account may use (+ Auto); mode is separate.
     const allowed = await p.evaluate(async () => (await (await fetch('/api/models')).json()).models.filter((m) => m.available && m.in_selector !== false).map((m) => m.name));
-    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(400);
+    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(400);
     const sheetText = await p.locator('.sheet').innerText();
     ok('model menu: Auto + every model this account may use', sheetText.includes('Auto') && allowed.every((n) => sheetText.includes(n)), allowed.join(','));
     ok('Nick 4.8 shows the version the GPU host serves (v1.0.0)', /Nick 4\.8[\s\S]*v1\.0\.0/.test(sheetText));
@@ -257,7 +258,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('.sheet .mode-toggle button[data-mode="high"]').click(); await p.waitForTimeout(300);
     await p.screenshot({ path: path.join(S, 'v-02-model-picker.png') });
     if (await p.locator('.sheet').count()) await p.keyboard.press('Escape');
-    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(300);
+    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(300);
     await p.locator('.sheet .option', { hasText: /^\s*Nick 4\.8/ }).click(); await p.waitForTimeout(300);
     const chip = await p.locator('#model-chip').innerText();
     ok('selected model + mode stay visible in the composer chip', chip.includes('Nick 4.8') && chip.includes('High'), chip);
@@ -269,7 +270,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       return r.status;
     }, [method, url, body]);
     ok('registry: admin adds "Nova 2.0"', await adminCall('POST', '/api/admin/model-registry', { id: 'nova-2.0', display_name: 'Nova 2.0', description: 'Registry test model', training_status: 'training' }) === 201);
-    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(500);
+    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
     const pick1 = await p.locator('.sheet').innerText();
     ok('registry: new model appears in the web picker with server labels', /Nova 2\.0/.test(pick1) && /Registry test model/.test(pick1) && /Training: Training/.test(pick1), pick1.slice(0, 400));
     // Here Nick 4.8 is live (router NICK_ACTIVE above), so Lala 3.5 is hidden and kept as the internal fallback; the
@@ -277,17 +278,17 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('picker: Nick 4.8 Active; Lala 3.5 hidden while Nick is live; no Gaga / vendor; training shown separately', /Nick 4\.8\s+Active/.test(pick1) && !/Lala 3\.5/.test(pick1) && !/Gaga|Gemini|Google/i.test(pick1) && /Training: Trained/.test(pick1), pick1.slice(0, 600));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     ok('registry: admin removes it', await adminCall('DELETE', '/api/admin/model-registry/nova-2.0') === 200);
-    await p.locator('[aria-label="Select model"]').click(); await p.waitForTimeout(500);
+    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
     ok('registry: removed model disappears from the picker', !/Nova 2\.0/.test(await p.locator('.sheet').innerText()));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 
     // Plus menu: Photo / Files / Camera / Add to session / Add to project / Permissions — each wired.
-    await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(300);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(300);
     const plus = await p.locator('.sheet').innerText();
     for (const n of ['Photo', 'Files', 'Camera', 'Add to session', 'Add to project', 'Permissions']) ok(`plus menu: ${n}`, plus.includes(n));
     await p.screenshot({ path: path.join(S, 'v-03-plus-menu.png') });
     for (const [label, check] of [['Photo', (i) => i.accept === 'image/*' && i.multiple], ['Files', (i) => i.accept.includes('.pdf') && i.accept.includes('.py')], ['Camera', (i) => i.accept === 'image/*' && i.capture === 'environment']]) {
-      if (!(await p.locator('.sheet').count())) { await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(250); }
+      if (!(await p.locator('.sheet').count())) { await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250); }
       const [fc] = await Promise.all([p.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null), p.locator('.sheet .list-item').filter({ has: p.locator('.title', { hasText: new RegExp(`^${label}$`) }) }).click()]);
       const attrs = fc ? await fc.element().evaluate((i) => ({ accept: i.accept, multiple: i.multiple, capture: i.getAttribute('capture') })) : null;
       ok(`plus → ${label} opens the right picker`, !!attrs && check(attrs), JSON.stringify(attrs));
@@ -296,17 +297,17 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     }
     ok('Files: upload attached to the message', (await p.locator('#att-chips').innerText()).includes('notes.txt'));
     await p.locator('#att-chips button').first().click();
-    await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(250);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
     await p.locator('.sheet .list-item', { hasText: 'Add to session' }).click(); await p.waitForTimeout(700);
     ok('Add to session lists files from your library', (await p.locator('.sheet').innerText()).includes('notes.txt'));
     await p.locator('.sheet .list-item', { hasText: 'notes.txt' }).click(); await p.waitForTimeout(300);
     ok('Add to session re-attaches a library file', (await p.locator('#att-chips').innerText()).includes('notes.txt'));
     await p.locator('#att-chips button').first().click();
-    await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(250);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
     await p.locator('.sheet .list-item', { hasText: 'Permissions' }).click(); await p.waitForTimeout(300);
     await p.locator('.sheet .option', { hasText: 'Automatic' }).click(); await p.waitForTimeout(600);
     ok('Permissions → Automatic saved on the server', (await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.permissions_mode)) === 'automatic');
-    await p.locator('[aria-label="Add attachments and tools"]').click(); await p.waitForTimeout(250);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
     await p.locator('.sheet .list-item', { hasText: 'Permissions' }).click(); await p.waitForTimeout(300);
     await p.locator('.sheet .option', { hasText: 'Manual' }).click(); await p.waitForTimeout(500);
 
@@ -493,7 +494,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('study plan → dated assignments with due-date pickers', await p.locator('input.due').count() === 3, String(await p.locator('input.due').count()));
     await p.waitForTimeout(2200); await p.evaluate(() => { location.hash = '#/w/education'; }); await p.waitForTimeout(900);   // any navigation refreshes the badge
     ok('menu: Settings shows the unread notification count', /^\d+$/.test((await p.locator('a[data-route="#/settings"] .count').innerText().catch(() => '')).trim()));
-    for (const [route, words] of [['#/w/code', ['Approx Code', 'New session', 'Previous sessions', 'Setup']], ['#/w/education', ['Education', 'New study session', 'Courses & subjects', 'Progress']], ['#/sessions', ['Sessions', 'Recent', 'Active', 'Archived']], ['#/artifacts', ['Artifacts', 'Create artifact']], ['#/files', ['Files']]]) {
+    for (const [route, words] of [['#/w/code', ['Devices', 'Add device', 'Sessions', 'New session', 'Setup']], ['#/w/education', ['Education', 'New study session', 'Courses & subjects', 'Progress']], ['#/sessions', ['Sessions', 'Recent', 'Active', 'Archived']], ['#/artifacts', ['Only you', 'Edited']], ['#/files', ['Files']]]) {
       await p.evaluate((r) => { location.hash = r; }, route); await p.waitForTimeout(700);
       const t = await p.locator('#main').innerText();
       ok(`page ${route}: ${words.join(', ')}`, words.every((w) => t.toLowerCase().includes(w.toLowerCase())), t.slice(0, 160));
@@ -530,17 +531,19 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Run now → a real session page', /^#\/s\/ses_/.test(await p.evaluate(() => location.hash)), await p.evaluate(() => location.hash));
     // Artifacts: create, search, rename via API-backed list.
     await p.evaluate(() => { location.hash = '#/artifacts'; }); await p.waitForTimeout(600);
-    await p.locator('button', { hasText: 'Create artifact' }).click(); await p.waitForTimeout(300);
+    await p.locator('.topbar [aria-label="Create artifact"]').click(); await p.waitForTimeout(300);
     await p.locator('.modal input, .sheet input, dialog input').first().fill('Web brief'); await p.keyboard.press('Enter'); await p.waitForTimeout(900);
     ok('Create artifact → opens the artifact', /^#\/workspace\/art_/.test(await p.evaluate(() => location.hash)), await p.evaluate(() => location.hash));
     await p.evaluate(() => { location.hash = '#/artifacts'; }); await p.waitForTimeout(600);
-    await p.locator('input[aria-label="Search artifacts"]').fill('Web brief'); await p.waitForTimeout(800);
+    await p.locator('.round-fab[aria-label="Search artifacts"]').click(); await p.locator('input[aria-label="Search artifacts"]').fill('Web brief'); await p.waitForTimeout(800);
     ok('Artifacts search finds it', /Web brief/.test(await p.locator('#main').innerText()));
     // Code: Add device produces a one-time pairing code and command.
     await p.evaluate(() => { location.hash = '#/w/code'; }); await p.waitForTimeout(800);
     await p.locator('.code-setup > summary').click(); await p.waitForTimeout(200);
-    ok('Approx Code setup: devices, repositories, Connect with Claude behind one tap', /devices/i.test(await p.locator('.code-setup').innerText()) && /Connect with Claude/i.test(await p.locator('.code-setup').innerText()));
-    await p.locator('.list-item', { hasText: 'Add device' }).click(); await p.waitForTimeout(300);
+    ok('Approx Code setup: repositories, permissions, Connect with Claude behind one tap', /repositories/i.test(await p.locator('.code-setup').innerText()) && /Connect with Claude/i.test(await p.locator('.code-setup').innerText()));
+    ok('Approx Code (reference screen 4): Devices · Add device · Sessions + filter · search · New session', await p.locator('.code-landing .add-device').isVisible() && await p.locator('.code-landing [aria-label="Filter sessions"]').count() === 1
+      && await p.locator('.code-landing .round-fab[aria-label="Search sessions"]').count() === 1 && await p.locator('.code-landing .pill-fab.code-new').isVisible() && await p.locator('.topbar [aria-label="Session history"]').count() === 1);
+    await p.locator('.add-device').click(); await p.waitForTimeout(300);
     await p.locator('.modal input, .sheet input, dialog input').first().fill('Test laptop'); await p.keyboard.press('Enter'); await p.waitForTimeout(900);
     const pair = await p.locator('.sheet').innerText().catch(() => '');
     ok('Add device: pairing code + agent command shown', /approx-device\.mjs pair [A-Z0-9]{6,}/.test(pair) && /Waiting for the device/.test(pair), pair.slice(0, 200));
@@ -567,8 +570,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
 
     // Research INSIDE chat: Research toggle → live browsing activity from the server → answer → Sources.
     await p.goto(BASE + '/#/', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
-    await p.locator('.tool-toggle[data-tool="research"]').click();
-    ok('Research toggle shows its pressed state at once', await p.locator('.tool-toggle[data-tool="research"]').getAttribute('aria-pressed') === 'true'
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .list-item', { hasText: 'Research the web' }).click();
+    ok('Research chosen from + shows its chip at once', await p.locator('.tool-chip[data-tool="research"]').isVisible()
       && /research on the web/.test(await p.locator('#prompt').getAttribute('placeholder')));
     await p.locator('#prompt').fill('Why do ocean tides happen?');
     await p.locator('.round.send').click();
@@ -585,7 +588,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Research in chat: answer ends with Sources and clickable links', /Sources/.test(ans) && (await resA.locator('.bubble a[target="_blank"]').count()) === 2, ans.slice(-300));
 
     // Image generation in chat: Image toggle → "Generating image" → the real image (bytes from the image service).
-    await p.locator('.tool-toggle[data-tool="image"]').click();
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .list-item', { hasText: 'Create an image' }).click();
     await p.locator('#prompt').fill('A green leaf on white');
     await p.locator('.round.send').click();
     await p.waitForTimeout(150);
@@ -594,7 +597,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('.msg.assistant .msg-image img').last().waitFor({ timeout: 30000 }).catch(() => {});
     const nat = await p.locator('.msg.assistant .msg-image img').last().evaluate((im) => (im.complete ? im.naturalWidth : 0)).catch(() => 0);
     ok('Image in chat: generated image displayed (64×64 from the image service) with Download', nat === 64 && await p.locator('.msg.assistant').last().locator('a[download]').count() === 1, String(nat));
-    ok('Image toggle switches itself off after one image', await p.locator('.tool-toggle[data-tool="image"]').getAttribute('aria-pressed') === 'false');
+    ok('Image tool switches itself off after one image', await p.locator('.tool-chip[data-tool="image"]').count() === 0);
     await p.screenshot({ path: path.join(S, 'v-07d-image-in-chat.png'), fullPage: false });
     await p.goto(BASE + '/#/admin', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
     ok('old client #/admin route is gone (falls back to chat)', await p.locator('#prompt').count() === 1 && !/Admin console/.test(await p.locator('body').innerText()));

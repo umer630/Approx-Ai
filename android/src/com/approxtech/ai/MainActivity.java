@@ -1076,8 +1076,9 @@ public class MainActivity extends Activity {
         w.addView(logo(52));
         boolean returning = "1".equals(store.get("seen", ""));
         store.put("seen", "1");
-        // One of the 10 approved greetings (same list as the web app), picked once per app start.
-        String[] g = Greeting.rotating(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"), Greeting.SESSION_INDEX);
+        // Owner instruction: one greeting line, "Peace be upon you, <first name>" (same as the web app).
+        String gn = Greeting.firstName(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"));
+        String[] g = { gn.isEmpty() ? "Peace be upon you" : "Peace be upon you, " + gn, "" };
         TextView h = text(g[0], 26, TEXT, true);
         h.setGravity(Gravity.CENTER);
         add(w, h, 14);

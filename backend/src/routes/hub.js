@@ -123,7 +123,7 @@ export function registerHubRoutes(r) {
     const u = requireUser(ctx);
     await runDue({ limit: 1, userId: u.id }).catch(() => []);   // opportunistic: a due task of yours runs when you open Approx
     const items = [
-      ...(await all("SELECT id, title, updated_at at FROM chats WHERE user_id = ? AND session_id IS NULL AND deleted_at IS NULL AND archived = 0 ORDER BY updated_at DESC LIMIT 8", u.id)).map((x) => ({ type: 'chat', ...x })),
+      ...(await all("SELECT id, title, updated_at at FROM chats WHERE user_id = ? AND session_id IS NULL AND deleted_at IS NULL AND archived = 0 AND temporary = 0 ORDER BY updated_at DESC LIMIT 8", u.id)).map((x) => ({ type: 'chat', ...x })),
       ...(await all("SELECT id, title, kind, COALESCE(last_opened_at, updated_at) at FROM work_sessions WHERE user_id = ? AND status = 'active' ORDER BY at DESC LIMIT 8", u.id)).map((x) => ({ type: x.kind === 'work' ? 'co_approx' : x.kind, id: x.id, title: x.title, at: x.at })),
       ...(await all('SELECT id, title, updated_at at FROM artifacts WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5', u.id)).map((x) => ({ type: 'artifact', ...x })),
       ...(await all('SELECT id, name title, updated_at at FROM scheduled_tasks WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3', u.id)).map((x) => ({ type: 'scheduled', ...x })),
@@ -150,13 +150,15 @@ export function registerHubRoutes(r) {
     const rows = await all(`SELECT s.*, p.name project_name, d.name device_name,
         (SELECT COUNT(*) FROM chats c WHERE c.session_id = s.id AND c.deleted_at IS NULL) thread_count,
         (SELECT COUNT(*) FROM tasks t WHERE t.session_id = s.id AND t.status != 'done') open_tasks,
-        (SELECT status FROM agent_runs a WHERE a.session_id = s.id ORDER BY a.created_at DESC LIMIT 1) last_run_status
+        (SELECT status FROM agent_runs a WHERE a.session_id = s.id ORDER BY a.created_at DESC LIMIT 1) last_run_status,
+        (SELECT substr(m.content, 1, 160) FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.session_id = s.id AND c.user_id = s.user_id ORDER BY m.created_at DESC LIMIT 1) last_message
       FROM work_sessions s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN devices d ON d.id = s.device_id
       WHERE ${where.join(' AND ')} ORDER BY COALESCE(s.last_opened_at, s.updated_at) DESC LIMIT 100`, ...args);
     sendJson(res, 200, { sessions: rows.map((s) => ({ id: s.id, kind: s.kind, workspace: s.kind === 'work' ? 'Co Approx' : s.kind === 'code' ? 'Code' : 'Education',
       title: s.title, status: s.last_run_status === 'running' ? 'running' : s.status, project: s.project_id ? { id: s.project_id, name: s.project_name } : null,
       branch: s.branch, device: s.device_id ? { id: s.device_id, name: s.device_name } : null, thread_count: s.thread_count, open_tasks: s.open_tasks,
-      created_at: s.created_at, last_activity: Math.max(s.updated_at, s.last_opened_at || 0) })) });
+      created_at: s.created_at, last_activity: Math.max(s.updated_at, s.last_opened_at || 0), last_run_status: s.last_run_status || null,
+      last_message: s.last_message ? s.last_message.replace(/\s+/g, ' ').slice(0, 140) : null })) });
   });
 
   // ---------------------------------------------------------------- Co Approx: run a task in the session (survives leaving)
