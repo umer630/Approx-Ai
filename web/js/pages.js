@@ -301,7 +301,7 @@ const PAGES = {
         h('div', { class: 'list' }, r.directory.map((c) => h('div', { class: 'list-item static' }, icon(c.icon), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name),
           h('div', { class: 'sub' }, c.status === 'connected' ? `Connected${c.account_label ? ` as ${c.account_label}` : ''}` : c.description)),
           c.status === 'connected' ? h('button', { class: 'btn small', onclick: async () => { if (await confirmDialog(`Disconnect ${c.name}?`, 'Approx will no longer have access. You can connect again any time.', 'Disconnect', true)) { await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); load(); } } }, 'Disconnect')
-            : c.status === 'available' ? h('button', { class: 'btn small primary', onclick: async () => { try { const x = await api(`/api/connectors/${c.id}/connect`, { method: 'POST' }); location.href = x.authorize_url; } catch (e) { toast(e.message); } } }, 'Connect')
+            : c.status === 'available' ? h('button', { class: 'btn small primary', onclick: async (e) => { const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Connecting…'; try { const x = await api(`/api/connectors/${c.id}/connect`, { method: 'POST' }); btn.textContent = 'Opening sign-in…'; location.href = x.authorize_url; } catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Connect'; } } }, 'Connect')
               : h('span', { class: 'badge' }, STATUS.needs_setup[0])))),
         h('h2', { class: 'section' }, 'Custom connectors'),
         r.custom.length ? h('div', { class: 'list' }, r.custom.map((c) => h('div', { class: 'list-item static' }, icon('link'), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name),

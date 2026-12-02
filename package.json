@@ -1,7 +1,7 @@
 {
   "name": "approx-ai",
   "private": true,
-  "description": "Approx AI — Vercel deployment wrapper. The application lives in backend/ (API) and web/ (frontend).",
+  "description": "Approx AI \u2014 Vercel deployment wrapper. The application lives in backend/ (API) and web/ (frontend).",
   "type": "module",
   "license": "UNLICENSED",
   "engines": {
@@ -9,7 +9,8 @@
   },
   "scripts": {
     "test": "cd backend && npm test",
-    "test:vercel": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 backend/test/vercel.test.js"
+    "test:vercel": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 backend/test/vercel.test.js",
+    "smoke:prod": "node scripts/prod-smoke.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
