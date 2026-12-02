@@ -32,14 +32,15 @@ export async function generateImage(prompt, { signal } = {}) {
   const be = imageBackend();
   if (!be) throw new HttpError(503, 'image_generation_not_configured', 'Image generation is not set up on this server (no image service is configured).');
   if (be.kind === 'openai') return generateOnce(be, null, prompt, signal);
-  let last;
+  const errs = [];
   for (const model of be.models) {
     try { return await generateOnce(be, model, prompt, signal); } catch (e) {
-      last = e;
+      errs.push(e);
       if (!(e instanceof HttpError) || !/^(429|404)$/.test(String(e.extra?.upstream_status))) throw e;   // only quota / missing model moves on
     }
   }
-  throw last;
+  // Report the most useful reason: a quota limit beats "model not found" from an older fallback model.
+  throw errs.find((e) => e.extra?.upstream_status === 429) || errs[errs.length - 1];
 }
 
 async function generateOnce(be, model, prompt, signal) {
