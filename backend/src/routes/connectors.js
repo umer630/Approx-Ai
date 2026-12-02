@@ -5,13 +5,50 @@ import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, HttpError, clientIp } from '../http.js';
 import { requireUser, rateLimit, sha256 } from '../security.js';
 import { config } from '../config.js';
+import { claimCheck, recordCheck } from '../capchecks.js';
+import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js';
+import { getModel } from '../models.js';
+import { upstreamFor, streamCompletion } from '../providers/index.js';
 import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders } from '../connectors.js';
 
 const redirectUri = () => `${(config.publicUrl || '').replace(/\/$/, '')}/api/connectors/oauth/callback`;
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 
+// Production self-test (no sign-in): a REAL public MCP server (default: DeepWiki, no authentication) — tool discovery,
+// the internal model chooses a tool call, the server executes it, and the model answers from the real result.
+// At most every 6 hours (15 minutes after a failure). Its result is what Capabilities shows for Connectors.
+const SELFTEST_MCP = () => (process.env.CONNECTOR_SELFTEST_MCP_URL || 'https://mcp.deepwiki.com/mcp').trim();
+async function connectorSelftest() {
+  const m = await getModel('gaga-1.5');
+  if (!m || !upstreamFor(m)) return { ok: false, error: 'not_configured', message: 'The internal answer model is not configured' };
+  const t0 = Date.now(); const steps = [];
+  const emit = (ev, d) => steps.push({ event: ev, ...d, at_ms: Date.now() - t0 });
+  const ask = async (prompt, sys) => (await streamCompletion({ model: m, mode: 'low', messages: [...(sys ? [{ role: 'system', content: sys }] : []), { role: 'user', content: prompt }] })).text;
+  try {
+    const url = SELFTEST_MCP();
+    emit('status', { stage: 'connecting', label: `Connecting to ${new URL(url).host}` });
+    const { server, tools } = await mcpServerTools('Self-test MCP', url);
+    emit('status', { stage: 'discovered', label: `${tools.length} tools discovered`, tools: tools.map((t) => t.name) });
+    const question = 'Using the available tools, what is the GitHub repository facebook/react mainly about? Answer in one or two sentences.';
+    const calls = await planAndExecute({ tools, text: question, ask, emit });
+    const okCall = calls.find((c) => c.ok);
+    const answer = okCall ? await ask(question, resultsContext(calls)) : '';
+    return { ok: !!okCall && answer.trim().length > 20, server, server_url: url, tools_discovered: tools.map((t) => t.name), calls: calls.map(({ tool, args, ok, error, result }) => ({ tool, args, ok, error, result_excerpt: result ? result.slice(0, 400) : null })),
+      answer: answer.slice(0, 1200), steps, elapsed_ms: Date.now() - t0 };
+  } catch (e) { return { ok: false, error: e.code || 'error', message: e.message, steps, elapsed_ms: Date.now() - t0 }; }
+}
+
 export function registerConnectorRoutes(r) {
+  r.get('/api/connectors/selftest', async (req, res) => {
+    const c = await claimCheck('connectors', 6 * 3600_000);
+    if (!c.claimed) return sendJson(res, 200, { cached: true, ok: c.last?.ok ?? false, ...(c.last?.detail || {}) });
+    await rateLimit('connector-selftest', 8, 3_600_000);
+    const v = await connectorSelftest();
+    await recordCheck('connectors', v.ok, v);
+    sendJson(res, 200, v);
+  });
+
   r.get('/api/connectors', async (req, res, ctx) => {
     const u = requireUser(ctx);
     const rows = await all('SELECT connector_id, status, account_label, created_at FROM connector_accounts WHERE user_id = ?', u.id);

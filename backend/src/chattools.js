@@ -61,6 +61,13 @@ export async function runChatTools({ userId, chatId, text, ask, emit }) {
   const { tools, problems } = await chatTools(userId, chatId);
   for (const p of problems) emit('tool', { state: 'failed', connector: p.connector, tool: null, label: `${p.connector}: ${p.error}` });
   if (!tools.length) return { context: problems.length ? `CONNECTOR PROBLEMS (tell the user): ${problems.map((p) => `${p.connector}: ${p.error}`).join('; ')}` : '', calls: [] };
+  const calls = await planAndExecute({ tools, text, ask, emit });
+  if (!calls.length && !problems.length) return { context: '', calls };
+  const ctxBlock = calls.map((c) => `[${c.connector} → ${c.tool}(${JSON.stringify(c.args)})] ${c.ok ? `RESULT:\n${c.result}` : `FAILED: ${c.error}`}`).join('\n\n');
+  return { calls, context: `CONNECTED TOOL RESULTS (real results of tool calls made just now for this message; base your answer on them and say which tool the information came from; if a call failed, say so):\n${ctxBlock}${problems.length ? `\n\nCONNECTOR PROBLEMS: ${problems.map((p) => `${p.connector}: ${p.error}`).join('; ')}` : ''}` };
+}
+/** Plan (model picks tool calls as JSON) and execute them; emits running / completed / failed. Returns the calls. */
+export async function planAndExecute({ tools, text, ask, emit }) {
   emit('status', { stage: 'tools', label: `Checking ${[...new Set(tools.map((t) => t.connector))].join(', ')}` });
   const plan = parsePlan(await ask(planPrompt(text, tools)), tools);
   const calls = [];
@@ -76,8 +83,16 @@ export async function runChatTools({ userId, chatId, text, ask, emit }) {
       emit('tool', { id, state: 'failed', connector: c.tool.connector, tool: c.tool.name, label: `${c.tool.name} failed: ${String(e.message || e).slice(0, 160)}` });
     }
   }
-  if (!calls.length && !problems.length) return { context: '', calls };
-  const ctxBlock = calls.map((c) => `[${c.connector} → ${c.tool}(${JSON.stringify(c.args)})] ${c.ok ? `RESULT:\n${c.result}` : `FAILED: ${c.error}`}`).join('\n\n');
-  return { calls, context: `CONNECTED TOOL RESULTS (real results of tool calls made just now for this message; base your answer on them and say which tool the information came from; if a call failed, say so):\n${ctxBlock}${problems.length ? `\n\nCONNECTOR PROBLEMS: ${problems.map((p) => `${p.connector}: ${p.error}`).join('; ')}` : ''}` };
+  return calls;
+}
+/** The tool-results block given to the answering model. */
+export function resultsContext(calls) {
+  return `CONNECTED TOOL RESULTS (real results of tool calls made just now for this message; base your answer on them and say which tool the information came from; if a call failed, say so):\n${calls.map((c) => `[${c.connector} → ${c.tool}(${JSON.stringify(c.args)})] ${c.ok ? `RESULT:\n${c.result}` : `FAILED: ${c.error}`}`).join('\n\n')}`;
+}
+/** Tools of one MCP server as chat tools (used by the production self-test with a public server). */
+export async function mcpServerTools(name, url, headers = {}) {
+  const info = await mcpTools(url, headers);
+  return { server: info.server, tools: info.tools.slice(0, 25).map((t) => ({ key: `mcp:${name}`, connector: name, name: t.name, description: t.description, input_schema: t.input_schema || null,
+    run: async (args) => { const r = await mcpCall(url, headers, t.name, args); if (r?.isError) throw new Error(clip((r.content || []).map((c) => c.text).join(' '), 300) || 'the tool reported an error'); return r; } })) };
 }
 export { CONNECTORS };

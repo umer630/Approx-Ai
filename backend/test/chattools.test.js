@@ -59,6 +59,7 @@ Object.assign(process.env, {
   GAGA_API_KEY: 'test-only', GAGA_API_URL: `http://127.0.0.1:${model.address().port}`, IMAGE_GEN_URL: W,
   SEARCH_DDG_URL: `${W}/html/`, SEARCH_DDG_LITE_URL: `${W}/x`, SEARCH_BING_URL: `${W}/x`, SEARCH_MOJEEK_URL: `${W}/x`, SEARCH_WIKI_URL: W, SEARCH_GROUNDING_URL: `${W}/x`,
   APPROX_RESEARCH_ALLOW_PRIVATE: '1', APPROX_ALLOW_PRIVATE_CONNECTORS: '1', APPROX_CONNECTOR_KEY: 'test-key-123456789',
+  CONNECTOR_SELFTEST_MCP_URL: `http://127.0.0.1:${mcp.address().port}/mcp`,
 });
 after(() => { model.close(); web.close(); mcp.close(); close(); });
 const newChat = async (u) => (await req('POST', '/api/chats', { token: u.token, body: {} })).data.chat;
@@ -142,4 +143,15 @@ test('capabilities are truthful: image generation is Available only after its re
   st = (await req('GET', '/api/status', { token: u.token })).data.features.status;
   assert.equal(st.image_generation.status, 'available');
   assert.equal((await req('GET', '/api/image/selftest')).data.cached, true, 'at most one real check per 6 hours');
+});
+
+test('connector self-test: discovery → model-planned call → execution → answer; Capabilities follows the result', async () => {
+  const u = await makeUser();
+  assert.equal((await req('GET', '/api/status', { token: u.token })).data.features.status.connectors.status, 'not_verified');
+  const t = (await req('GET', '/api/connectors/selftest')).data;
+  assert.equal(t.ok, true, JSON.stringify(t));
+  assert.deepEqual(t.tools_discovered, ['get_forecast']);
+  assert.equal(t.calls[0].ok, true); assert.match(t.calls[0].result_excerpt, /forecast: sunny/);
+  assert.equal((await req('GET', '/api/status', { token: u.token })).data.features.status.connectors.status, 'available');
+  assert.equal((await req('GET', '/api/connectors/selftest')).data.cached, true);
 });

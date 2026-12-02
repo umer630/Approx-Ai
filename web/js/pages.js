@@ -267,7 +267,7 @@ const PAGES = {
       row('globe', 'Research', why('research', 'Searches the web, reads pages and cites its sources', 'Not working right now'), s('research')),
       row('code', 'Approx Code', 'AI coding workspace', 'available'),
       row('tasks', 'Background tasks', 'Run and review background work', 'available'),
-      row('link', 'Connectors', f.connectors ? 'Connect services and your own MCP servers' : 'Your own MCP servers; built-in services need server setup', 'available'),
+      row('link', 'Connectors', why('connectors', f.connectors ? 'Connect services and your own MCP servers; Approx can use their tools' : 'Your own MCP servers — Approx can use their tools; Google, GitHub and Slack need server setup', 'Not working right now'), s('connectors')),
       row('play', 'Video generation', 'No video service is connected', s('video_generation'))),
     h('p', { class: 'small muted' }, 'Available means Approx ran a real end-to-end test of the feature on this server.'));
   },
