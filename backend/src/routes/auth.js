@@ -125,9 +125,9 @@ async function sessionResponse(res, req, user, client) {
 }
 
 export async function publicUser(u) {
-  const p = await one('SELECT display_name, language FROM profiles WHERE user_id = ?', u.id) || {};
+  const p = await one('SELECT display_name, language, full_name, avatar_file_id FROM profiles WHERE user_id = ?', u.id) || {};
   const approval = u.approval_status || 'approved';
-  return { id: u.id, email: u.email, email_verified: !!u.email_verified, mfa_enabled: !!u.mfa_enabled, role: u.role, plan: u.plan, display_name: p.display_name || '', language: p.language || 'auto', created_at: u.created_at,
+  return { id: u.id, email: u.email, email_verified: !!u.email_verified, mfa_enabled: !!u.mfa_enabled, role: u.role, plan: u.plan, display_name: p.display_name || '', full_name: p.full_name || '', avatar_file_id: p.avatar_file_id || null, language: p.language || 'auto', created_at: u.created_at,
     approval_status: approval, status_message: statusMessage(approval) };
 }
 

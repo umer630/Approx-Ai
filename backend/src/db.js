@@ -750,6 +750,14 @@ async function migrate(c) {
     if (!(await hasColumn(c, 'chats', 'temporary'))) stmts.push({ sql: 'ALTER TABLE chats ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0' });
     await apply('2026-12-temporary-chats', stmts);
   }
+  if (!applied.has('2026-12-ui-prefs')) {
+    // Reference-design settings: interface preferences (JSON), profile full name and photo.
+    const stmts = [];
+    if (!(await hasColumn(c, 'settings', 'prefs'))) stmts.push({ sql: "ALTER TABLE settings ADD COLUMN prefs TEXT NOT NULL DEFAULT '{}'" });
+    if (!(await hasColumn(c, 'profiles', 'full_name'))) stmts.push({ sql: 'ALTER TABLE profiles ADD COLUMN full_name TEXT' });
+    if (!(await hasColumn(c, 'profiles', 'avatar_file_id'))) stmts.push({ sql: 'ALTER TABLE profiles ADD COLUMN avatar_file_id TEXT' });
+    await apply('2026-12-ui-prefs', stmts);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

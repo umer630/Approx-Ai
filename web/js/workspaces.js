@@ -219,7 +219,7 @@ async function changesPanel(pid, sid, reload) {
       const r = await api(`/api/code/${pid}/commit`, { method: 'POST', body: { message: msg.value.trim() || 'Update', session_id: sid } });
       toast(`Committed ${r.commit.files.length} file(s) to ${r.commit.branch}`); reload('Changes');
     } }, 'Commit')),
-    ...(d.diffs.length ? d.diffs.map((x) => h('div', { class: 'card' }, h('b', {}, `${x.status.toUpperCase()} ${x.path}`), h('pre', { class: 'diff' }, x.diff))) : [empty('Working tree clean.')])];
+    ...(d.diffs.length ? d.diffs.map((x) => h('div', { class: 'card' }, h('b', {}, `${x.status.toUpperCase()} ${x.path}`), diffView(x.diff))) : [empty('Working tree clean.')])];
 }
 
 async function branchPanel(pid, reload) {
@@ -347,6 +347,13 @@ function sessionRow2(s) {
     h('div', { class: 'grow' }, h('div', { class: 'title' }, s.title), h('div', { class: 'sub' }, meta)), h('span', { class: `badge ${s.status === 'running' ? 'green' : ''}` }, s.status));
 }
 
+/** A unified diff, line by line: added / removed colouring; the +/− column follows Settings → Approx Code. */
+function diffView(text) {
+  return h('pre', { class: 'diff diff-lines' }, String(text || '').split('\n').map((l) => {
+    const k = l.startsWith('+') && !l.startsWith('+++') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : l.startsWith('@@') ? 'hunk' : 'ctx';
+    return h('span', { class: `dl ${k}` }, h('span', { class: 'sign' }, k === 'add' ? '+' : k === 'del' ? '−' : ' '), k === 'add' || k === 'del' ? l.slice(1) : l);
+  }));
+}
 /** Short relative time as in the reference lists: 5m · 20h · 3d · Nov 10. */
 export function shortAgo(t) {
   if (!t) return '';
@@ -376,7 +383,7 @@ function sessionRow(s) {
 
 /** Approx Code landing (reference screen 4): Devices (+ Add device), Sessions with filter, search and New session. */
 export async function codePage(filter = 'all') {
-  setHeaderTitle('Approx Code');
+  setHeaderTitle('Code');
   setHeaderActions(h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('clock')));
   const devices = h('div', { class: 'device-list' });
   const list = h('div', { class: 'session-list' }, skel(3));
@@ -452,20 +459,29 @@ export async function historyPage(kind = null, view = 'recent') {
 }
 
 const FREQS = [['once', 'Once'], ['hourly', 'Hourly'], ['daily', 'Daily'], ['weekdays', 'Weekdays'], ['weekly', 'Weekly']];
-/** Scheduled: tasks that run on their own schedule; each run is a real Co Approx session. */
+/** Scheduled tasks (reference screen 8): Active / Paused sections, clock · name · schedule · next run; New task. */
 export async function scheduledPage() {
-  setHeaderTitle('Scheduled');
-  const list = h('div', { class: 'list' }, skel(2));
-  setMain(h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, 'Scheduled'))), list,
-    h('button', { class: 'btn primary fab', onclick: newTaskSheet }, icon('plus'), 'New task')));
+  setHeaderTitle('Scheduled tasks');
+  const list = h('div', { class: 'sched-list' }, skel(2));
+  setMain(h('div', { class: 'page sched-page' }, list, h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: newTaskSheet }, icon('plus'), 'New task'))));
   const r = await api('/api/scheduled');
-  list.replaceChildren(...(r.tasks.length ? r.tasks.map((t) => h('div', { class: 'list-item' }, icon('calendar'),
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, [FREQS.find((f) => f[0] === t.frequency)?.[1], t.enabled && t.next_run_at ? `next ${new Date(t.next_run_at).toLocaleString()}` : 'paused',
-      t.last_run ? `last run ${t.last_run.status}` : null].filter(Boolean).join(' · ')), t.last_run?.session_id ? h('a', { class: 'small', href: `#/s/${t.last_run.session_id}` }, 'Open last run') : null),
-    h('input', { type: 'checkbox', role: 'switch', checked: t.enabled, 'aria-label': `Enabled: ${t.name}`, onchange: async (e) => { await api(`/api/scheduled/${t.id}`, { method: 'PATCH', body: { enabled: e.target.checked } }); scheduledPage(); } }),
-    h('button', { class: 'btn small', onclick: async (e) => { e.currentTarget.disabled = true; const x = await api(`/api/scheduled/${t.id}/run`, { method: 'POST' }); toast(`Run ${x.run.status}`); if (x.run.session_id) location.hash = `#/s/${x.run.session_id}`; } }, 'Run now'),
-    h('button', { class: 'icon-btn', 'aria-label': `Delete ${t.name}`, onclick: async () => { if (await confirmDialog('Delete this scheduled task?', 'Its past sessions stay in Approx Work.', 'Delete', true)) { await api(`/api/scheduled/${t.id}`, { method: 'DELETE' }); scheduledPage(); } } }, icon('trash'))))
-    : [h('div', { class: 'empty-state' }, h('h3', {}, 'No scheduled tasks yet'), h('p', { class: 'muted' }, 'Scheduled tasks run automatically on their configured schedule.'))]));
+  const until = (t) => { const d = t - Date.now(); if (d <= 0) return 'due'; if (d < 3600_000) return `in ${Math.max(1, Math.round(d / 60_000))}m`; if (d < 86_400_000) return `in ${Math.round(d / 3600_000)}h`; return `in ${Math.round(d / 86_400_000)}d`; };
+  const when = (t) => { const f = FREQS.find((x) => x[0] === t.frequency)?.[1] || t.frequency; const at = t.start_at ? new Date(t.start_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''; return t.frequency === 'once' ? `Once${at ? ` at ${at}` : ''}` : `${f}${at && t.frequency !== 'hourly' ? ` at ${at}` : ''}`; };
+  const rowEl = (t) => h('button', { class: 'sched-row', onclick: () => taskSheet(t) }, h('span', { class: 'sched-ic' }, icon('clock')),
+    h('span', { class: 'grow' }, h('span', { class: 'sched-title' }, t.name), h('span', { class: 'sched-sub' }, when(t))),
+    h('span', { class: 'sched-when' }, t.enabled && t.next_run_at ? until(t.next_run_at) : 'paused'));
+  const active = r.tasks.filter((t) => t.enabled); const paused = r.tasks.filter((t) => !t.enabled);
+  list.replaceChildren(...(r.tasks.length ? [active.length ? h('div', { class: 'sec-label' }, 'Active') : null, ...active.map(rowEl), paused.length ? h('div', { class: 'sec-label' }, 'Paused') : null, ...paused.map(rowEl)].filter(Boolean)
+    : [h('div', { class: 'proj-empty' }, h('span', { class: 'proj-empty-ic', 'aria-hidden': 'true' }, icon('clock')), h('p', {}, 'Scheduled tasks run automatically on the schedule you choose. Create one with New task.'))]));
+}
+/** One scheduled task: run now, pause / resume, open the last run, delete. */
+function taskSheet(t) {
+  sheet(t.name, (s, close) => s.append(h('p', { class: 'muted' }, t.instructions || ''),
+    h('div', { class: 'list' },
+      h('button', { class: 'list-item', onclick: async (e) => { e.currentTarget.disabled = true; e.currentTarget.querySelector('.grow').textContent = 'Running…'; const x = await api(`/api/scheduled/${t.id}/run`, { method: 'POST' }); close(); toast(`Run ${x.run.status}`); if (x.run.session_id) location.hash = `#/s/${x.run.session_id}`; } }, icon('play2'), h('span', { class: 'grow' }, 'Run now')),
+      h('label', { class: 'list-item' }, icon('clock'), h('span', { class: 'grow' }, 'Enabled'), h('input', { type: 'checkbox', role: 'switch', checked: t.enabled, 'aria-label': `Enabled: ${t.name}`, onchange: async (e) => { await api(`/api/scheduled/${t.id}`, { method: 'PATCH', body: { enabled: e.target.checked } }); close(); scheduledPage(); } })),
+      t.last_run?.session_id ? h('a', { class: 'list-item', href: `#/s/${t.last_run.session_id}`, onclick: close }, icon('history'), h('span', { class: 'grow' }, `Open last run (${t.last_run.status})`)) : null,
+      h('button', { class: 'list-item danger', onclick: async () => { if (await confirmDialog('Delete this scheduled task?', 'Its past sessions stay in Approx Work.', 'Delete', true)) { await api(`/api/scheduled/${t.id}`, { method: 'DELETE' }); close(); scheduledPage(); } } }, icon('trash'), h('span', { class: 'grow' }, 'Delete')))));
 }
 
 function newTaskSheet() {
@@ -518,7 +534,7 @@ export async function artifactsPage(sort = 'recent') {
       h('button', { class: 'list-item', onclick: async () => { close(); const t2 = await promptDialog('Rename', 'Title', a.title); if (t2) { await api(`/api/artifacts/${a.id}`, { method: 'PATCH', body: { title: t2 } }); load(); } } }, icon('edit'), h('span', { class: 'grow' }, 'Rename')),
       h('button', { class: 'list-item', onclick: async () => { close(); const x = await api(`/api/artifacts/${a.id}/share`, { method: 'POST' }); await navigator.clipboard?.writeText(x.url).catch(() => {}); toast('Share link copied'); load(); } }, icon('share'), h('span', { class: 'grow' }, a.shared ? 'Copy share link' : 'Share')),
       h('button', { class: 'list-item danger', onclick: async () => { close(); if (await confirmDialog('Delete artifact?', 'All versions are deleted.', 'Delete', true)) { await api(`/api/workspace/artifacts/${a.id}`, { method: 'DELETE' }); load(); } } }, icon('trash'), h('span', { class: 'grow' }, 'Delete'))))); } }, icon('more'));
-    return h('a', { class: 'art-card', href: `#/workspace/${a.id}` },
+    return h('a', { class: 'art-card', href: `#/workspace/${a.id}`, oncontextmenu: (e) => { e.preventDefault(); more.click(); } },
       h('div', { class: 'art-thumb', 'aria-hidden': 'true' }, icon('layers'), h('span', { class: 'art-type' }, icon(TYPE_ICON[type] || 'doc'))),
       h('div', { class: 'art-info' }, h('div', { class: 'art-title' }, a.title),
         h('div', { class: 'art-meta' }, icon(a.shared ? 'share' : 'lock'), a.shared ? 'Shared by link' : 'Only you'),

@@ -3,7 +3,8 @@
 // Pages render instantly from cache (stale-while-revalidate) and show skeletons only on the first load.
 import { api, cached, invalidate } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
-import { state, go, setMain, newChat, refreshRecent, applyTheme, applyTextSize, openPermissions, signOutLocal } from './app.js';
+import { state, go, setMain, newChat, refreshRecent, applyTheme, applyTextSize, openPermissions, signOutLocal, setHeaderTitle, setHeaderBack } from './app.js';
+import { settingsHome as settingsHomeX, SETTINGS_X } from './settingsx.js';
 import { SETTINGS } from './views.js';
 
 const skel = (n = 4) => h('div', { class: 'skeleton-list' }, Array.from({ length: n }, () => h('div', { class: 'skeleton line' })));
@@ -136,25 +137,20 @@ const GROUPS = [['Account', ['profile', 'billing', 'usage', 'notifications', 'da
   ['App', ['capabilities', 'code', 'connectors', 'models', 'workspaces']], ['Appearance', ['appearance']], ['Help', ['help', 'about']]];
 const EXTRA = { memory: 'Memory', personalization: 'Personalization', privacy: 'Privacy & data', api: 'Developer API', delete: 'Delete account', email: 'Email' };
 
-export function settingsHome() {
-  const u = state.user;
-  setMain(h('div', { class: 'page settings-home' }, pageHead('Settings'),
-    h('a', { class: 'profile-card', href: '#/settings/profile' }, h('span', { class: 'avatar lg' }, (u.display_name || u.email)[0].toUpperCase()),
-      h('div', { class: 'grow' }, h('b', {}, u.display_name || u.email.split('@')[0]), h('div', { class: 'small muted' }, u.email)), h('span', { class: 'badge green' }, `${u.plan}`)),
-    ...GROUPS.flatMap(([g, keys]) => [h('div', { class: 'settings-group' }, g), h('div', { class: 'settings-list' }, keys.map((k) => SECTIONS.find((x) => x[0] === k)).map(([k, ic, label, sub]) => h('a', { class: 'settings-row', href: `#/settings/${k}` },
-      h('span', { class: 'settings-icon' }, icon(ic)), h('span', { class: 'grow' }, h('span', { class: 'title' }, label), h('span', { class: 'sub' }, sub)), icon('chevron'))))]),
-    h('button', { class: 'settings-row signout', onclick: signOut }, h('span', { class: 'settings-icon' }, icon('logout')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Log out')))));
-}
+export function settingsHome() { return settingsHomeX(); }
 async function signOut() {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* signed out locally anyway */ }
   signOutLocal(); go('#/login');
 }
 
 export async function settingsSection(key) {
+  // Screens of the reference design (settingsx.js); the remaining Approx pages keep their content with the same header.
+  if (SETTINGS_X[key]) return SETTINGS_X[key]();
   const label = SECTIONS.find((x) => x[0] === key)?.[2] || EXTRA[key];
   if (!label) return go('#/settings');
   const body = h('div', { class: 'settings-body' });
-  setMain(h('div', { class: 'page' }, pageHead(label, null, EXTRA[key] ? '#/settings/account' : '#/settings'), body));
+  setHeaderTitle(label); setHeaderBack(EXTRA[key] && key !== 'delete' ? '#/settings/account' : key === 'delete' ? '#/settings/profile' : '#/settings');
+  setMain(h('div', { class: 'page st-page' }, body));
   try {
     if (PAGES[key]) await PAGES[key](body);
     else await SETTINGS[key](body, () => {});

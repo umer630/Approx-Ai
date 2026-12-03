@@ -4,6 +4,7 @@
 //   kind 'security' (new sign-in, password changed): always in the inbox and always emailed — these cannot be
 //   switched off. Other kinds ('task', 'code', 'access'): in the inbox when notify_task_updates is on (access grants
 //   always), emailed only when notifications_email is on.
+import { readPrefs } from './prefs.js';
 import { one, run, now } from './db.js';
 import { newId, bad } from './http.js';
 import { sendMail } from './mail.js';
@@ -11,10 +12,14 @@ import { sendMail } from './mail.js';
 export const KINDS = ['security', 'task', 'code', 'access', 'system'];
 
 export async function notify(userId, { kind = 'system', title, body, link = null }) {
-  const s = await one('SELECT notifications_email, notify_task_updates FROM settings WHERE user_id = ?', userId) || {};
+  const s = await one('SELECT notifications_email, notify_task_updates, prefs FROM settings WHERE user_id = ?', userId) || {};
   const u = await one("SELECT email FROM users WHERE id = ? AND status = 'active'", userId);
   if (!u) return null;
-  const inbox = kind === 'security' || kind === 'access' || kind === 'system' || s.notify_task_updates !== 0;
+  // Settings → Notifications: each kind has its own switch (security / access / system messages always arrive).
+  const p = readPrefs(s.prefs);
+  const PREF = { task: 'notify_scheduled', scheduled: 'notify_scheduled', code: 'notify_code_updates', code_permission: 'notify_code_permissions', research: 'notify_research', reply: 'notify_replies', product: 'notify_product' };
+  const always = kind === 'security' || kind === 'access' || kind === 'system';
+  const inbox = always || (s.notify_task_updates !== 0 && (!PREF[kind] || p[PREF[kind]] !== false));
   let id = null;
   if (inbox) {
     id = newId('ntf_');

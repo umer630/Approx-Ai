@@ -1,0 +1,39 @@
+// Interface preferences (Settings screens of the reference design): one validated JSON column `settings.prefs`.
+// Unknown keys or invalid values are rejected; missing keys fall back to these defaults.
+import { HttpError } from './http.js';
+
+const B = (d) => ({ type: 'bool', d });
+const E = (d, ...values) => ({ type: 'enum', d, values: [d, ...values.filter((v) => v !== d)] });
+export const PREFS = {
+  // App
+  haptic: B(true), default_tab: E('chat', 'projects', 'code', 'artifacts'), font_style: E('default', 'system'),
+  // Notifications (screen 15)
+  notify_replies: B(true), notify_scheduled: B(true), notify_research: B(true), notify_code_updates: B(true), notify_code_permissions: B(true), notify_product: B(false),
+  // Privacy / Sharing (screens 18, 19)
+  voice_data: B(false), per_chat_sharing: E('ask', 'always', 'never'), share_new_session: B(false),
+  // Capabilities (screen 20) — real switches for the tools Approx runs
+  cap_research: B(true), cap_image: B(true), cap_connector_tools: B(true),
+  // Connectors (screen 22)
+  connector_discovery: B(true),
+  // Approx Code appearance (screen 21)
+  code_text_size: E('medium', 'small', 'large'), transcript_font: E('default', 'system', 'serif'), code_font: E('system', 'mono'), code_wrap: B(false), diff_signs: B(false),
+  // Voice and dictation (screens 26–30)
+  voice_style: E('buttery', 'airy', 'mellow', 'glassy', 'rounded'), voice_language: E('en', 'ur', 'auto'), voice_speed: E('normal', 'slow', 'fast'),
+  dictation_language: E('auto', 'en-US', 'ur-PK', 'en-GB'),
+};
+export function readPrefs(raw) {
+  let j = {}; try { j = raw ? JSON.parse(raw) : {}; } catch { j = {}; }
+  return Object.fromEntries(Object.entries(PREFS).map(([k, s]) => [k, j[k] !== undefined ? j[k] : s.d]));
+}
+export function mergePrefs(raw, patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new HttpError(400, 'invalid_request', 'prefs must be an object');
+  const cur = readPrefs(raw);
+  for (const [k, v] of Object.entries(patch)) {
+    const s = PREFS[k];
+    if (!s) throw new HttpError(400, 'invalid_request', `Unknown preference: ${k}`);
+    if (s.type === 'bool' && typeof v !== 'boolean') throw new HttpError(400, 'invalid_request', `${k} must be true or false`);
+    if (s.type === 'enum' && !s.values.includes(v)) throw new HttpError(400, 'invalid_request', `${k} must be one of: ${s.values.join(', ')}`);
+    cur[k] = v;
+  }
+  return JSON.stringify(cur);
+}

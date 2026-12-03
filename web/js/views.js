@@ -183,13 +183,31 @@ export const SETTINGS = {
 function meterFill(pct) { const i = h('i'); i.style.width = `${Math.min(100, pct)}%`; return i; }
 
 // ================= PROJECTS =================
-export async function projectsView() {
+/** Projects (reference screen 4): search, list, sort, empty state, New project — drawn at once, filled when loaded. */
+export async function projectsView(sort = 'recent') {
   hideComposer();
-  const r = await api('/api/projects?kind=knowledge');
-  setMain(h('div', { class: 'page' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Projects'),
-    h('button', { class: 'btn primary', onclick: async () => { const n = await promptDialog('New project', 'Project name'); if (n) { const p = await api('/api/projects', { method: 'POST', body: { name: n } }); go(`#/projects/${p.project.id}`); } } }, icon('plus'), 'New')),
-  h('p', { class: 'muted' }, 'Projects keep instructions, knowledge files and chats together. Only you can access your projects.'),
-  r.projects.length ? h('div', { class: 'list' }, r.projects.map((p) => h('a', { class: 'list-item', href: `#/projects/${p.id}` }, icon('folder'), h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name), h('div', { class: 'sub' }, `${p.chat_count} chats · ${p.file_count} files · ${fmtTime(p.updated_at)}`))))) : h('p', { class: 'muted' }, 'No projects yet.')));
+  const { setHeaderTitle, setHeaderActions } = await import('./app.js');
+  setHeaderTitle('Projects');
+  const SORTS = [['recent', 'Recently updated'], ['name', 'Name A–Z']];
+  setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Sort projects', onclick: () => sheet('Sort by', (s2, close) => s2.append(h('div', { class: 'list' },
+    SORTS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === sort), onclick: () => { close(); projectsView(k); } }, h('span', { class: 'grow' }, l), k === sort ? icon('check') : null))))) }, icon('filter')));
+  const q = h('input', { class: 'st-search', type: 'search', placeholder: 'Search projects', 'aria-label': 'Search projects' });
+  const list = h('div', { class: 'proj-list' }, h('div', { class: 'skeleton line' }), h('div', { class: 'skeleton line' }));
+  const create = async () => { const n = await promptDialog('New project', 'Project name'); if (n) { const p = await api('/api/projects', { method: 'POST', body: { name: n } }); go(`#/projects/${p.project.id}`); } };
+  setMain(h('div', { class: 'page proj-page' }, h('div', { class: 'st-search-wrap' }, icon('search'), q), list,
+    h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: create }, icon('plus'), 'New project'))));
+  let all = [];
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    const items = all.filter((p) => !t || `${p.name} ${p.description || ''}`.toLowerCase().includes(t))
+      .sort(sort === 'name' ? (a2, b2) => a2.name.localeCompare(b2.name) : (a2, b2) => b2.updated_at - a2.updated_at);
+    list.replaceChildren(...(items.length ? items.map((p) => h('a', { class: 'proj-row', href: `#/projects/${p.id}` }, h('span', { class: 'proj-ic' }, icon('projects')),
+      h('span', { class: 'grow' }, h('span', { class: 'proj-title' }, p.name), h('span', { class: 'proj-sub' }, `${p.chat_count} chat${p.chat_count === 1 ? '' : 's'} · ${p.file_count} file${p.file_count === 1 ? '' : 's'} · ${fmtTime(p.updated_at)}`))))
+      : [h('div', { class: 'proj-empty' }, h('span', { class: 'proj-empty-ic', 'aria-hidden': 'true' }, icon('projects')),
+        h('p', {}, t ? `No project matches “${q.value.trim()}”.` : 'Create a project to organize sessions with Approx around a topic or set of documents.'))]));
+  };
+  q.addEventListener('input', draw);
+  try { all = (await api('/api/projects?kind=knowledge')).projects; draw(); } catch (e) { list.replaceChildren(h('div', { class: 'alert error' }, e.message)); }
 }
 
 export async function projectView(id) {

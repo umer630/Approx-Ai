@@ -5,6 +5,7 @@ import { requireUser } from '../security.js';
 import { getModel, canUseModel, MODES } from '../models.js';
 import { publicUser } from './auth.js';
 import { readWorkspacePrefs, mergeWorkspacePrefs, RETENTION_DAYS, enforceRetention } from '../notify.js';
+import { readPrefs, mergePrefs } from '../prefs.js';
 
 export function registerAccountRoutes(r) {
   // ---------- settings & profile ----------
@@ -16,7 +17,7 @@ export function registerAccountRoutes(r) {
       training_opt_in: !!s.training_opt_in, notifications_email: !!s.notifications_email, personalization: s.personalization, theme: s.theme,
       permissions_mode: s.permissions_mode || 'manual', notify_task_updates: s.notify_task_updates !== 0,
       chat_retention_days: s.chat_retention_days || 0, text_size: s.text_size || 'medium', default_workspace: s.default_workspace || 'home',
-      workspace_prefs: readWorkspacePrefs(s.workspace_prefs),
+      workspace_prefs: readWorkspacePrefs(s.workspace_prefs), prefs: readPrefs(s.prefs),
     } });
   });
 
@@ -47,6 +48,10 @@ export function registerAccountRoutes(r) {
       sets.push('workspace_prefs = ?'); args.push(mergeWorkspacePrefs(cur?.workspace_prefs, b.workspace_prefs));
     }
     if (b.permissions_mode !== undefined) { sets.push('permissions_mode = ?'); args.push(oneOf(b.permissions_mode, 'permissions_mode', ['manual', 'automatic'])); }
+    if (b.prefs !== undefined) {
+      const cur = await one('SELECT prefs FROM settings WHERE user_id = ?', u.id);
+      sets.push('prefs = ?'); args.push(mergePrefs(cur?.prefs, b.prefs));
+    }
     if (sets.length) await run(`UPDATE settings SET ${sets.join(', ')} WHERE user_id = ?`, ...args, u.id);
     if (b.training_opt_in === false) {
       // Withdrawing consent removes every chat from training eligibility immediately.
@@ -55,11 +60,18 @@ export function registerAccountRoutes(r) {
     if (b.chat_retention_days) await enforceRetention(u.id);   // applies immediately, not only on the next visit
     if (b.training_opt_in !== undefined) await audit(u.id, u.id, b.training_opt_in ? 'consent.training_granted' : 'consent.training_withdrawn', u.id, clientIp(req));
     if (b.display_name !== undefined) await run('UPDATE profiles SET display_name = ? WHERE user_id = ?', str(b.display_name, 'display_name', { max: 80, required: false }) || '', u.id);
+    if (b.full_name !== undefined) await run('UPDATE profiles SET full_name = ? WHERE user_id = ?', str(b.full_name, 'full_name', { max: 120, required: false }) || '', u.id);
+    if (b.avatar_file_id !== undefined) {
+      // The photo must be an image the person uploaded themselves (null removes it).
+      if (b.avatar_file_id !== null && !await one("SELECT id FROM files WHERE id = ? AND user_id = ? AND kind = 'image' AND scan_status = 'clean'", String(b.avatar_file_id), u.id)) throw bad('Profile photo must be one of your uploaded images');
+      await run('UPDATE profiles SET avatar_file_id = ? WHERE user_id = ?', b.avatar_file_id, u.id);
+    }
     if (b.language !== undefined) await run('UPDATE profiles SET language = ? WHERE user_id = ?', oneOf(b.language, 'language', ['auto', 'en', 'ur', 'roman-ur']), u.id);
     res.statusCode = 200;
     const s = await one('SELECT * FROM settings WHERE user_id = ?', u.id);
     sendJson(res, 200, { status: 'saved', settings: { ...s, user_id: undefined, memory_enabled: !!s.memory_enabled, training_opt_in: !!s.training_opt_in,
-      notifications_email: !!s.notifications_email, notify_task_updates: s.notify_task_updates !== 0, workspace_prefs: readWorkspacePrefs(s.workspace_prefs) } });
+      notifications_email: !!s.notifications_email, notify_task_updates: s.notify_task_updates !== 0, workspace_prefs: readWorkspacePrefs(s.workspace_prefs), prefs: readPrefs(s.prefs) },
+      user: await publicUser(u) });
   });
 
   // Data export (privacy / portability)

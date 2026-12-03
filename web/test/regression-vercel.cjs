@@ -208,21 +208,25 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const welcome = await p.locator('.welcome').innerText().catch(() => '');
     const h1 = await p.locator('.welcome h1').innerText().catch(() => '');
     ok('welcome: "Peace be upon you, <first name>" (owner instruction), one centred line under the Approx mark', h1 === 'Peace be upon you, Owner' && await p.locator('.welcome .welcome-mark').count() === 1, h1);
-    const chip0 = await p.locator('#model-chip').innerText().catch(() => '');
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
+    const chip0 = await p.locator('#model-chip .sub').innerText().catch(() => ''); await p.keyboard.press('Escape'); await p.waitForTimeout(150);
     const set0 = JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings)));
     await p.reload({ waitUntil: 'networkidle' }); await p.waitForTimeout(500);
     ok('greeting is the same on every open', await p.locator('.welcome h1').innerText().catch(() => '') === h1);
-    ok('reopening keeps the session, model selection and settings', await p.locator('#prompt').count() === 1 && await p.locator('#model-chip').innerText().catch(() => '') === chip0
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
+    const chip1 = await p.locator('#model-chip .sub').innerText().catch(() => ''); await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+    ok('reopening keeps the session, model selection and settings', await p.locator('#prompt').count() === 1 && chip1 === chip0 && !!chip0
       && JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings))) === set0);
     ok('welcome has no questionnaire / task categories', !/what do you want to build|what are you working on|choose a task|suggestion/i.test(welcome) && await p.locator('.suggestion').count() === 0);
     ok('can type immediately', await p.evaluate(() => { const t = document.getElementById('prompt'); t.focus(); return document.activeElement === t; }));
     ok('welcome uses the transparent Approx mark', (await p.locator('.welcome-mark').getAttribute('src')).includes('logo-mark'));
-    ok('header: menu · centred model selector · temporary-chat button', await p.locator('.topbar .drawer-toggle').count() === 1 && await p.locator('.topbar #model-chip').isVisible() && await p.locator('.topbar [aria-label="Temporary chat"]').count() === 1);
+    ok('header (reference screen 1): menu · incognito button; model selector lives in +', await p.locator('.topbar .drawer-toggle').count() === 1 && await p.locator('.topbar #model-chip').count() === 0 && await p.locator('.topbar [aria-label="Incognito chat"]').count() === 1);
     ok('app background is white (not black)', await p.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(255, 255, 255)');
     await p.screenshot({ path: path.join(S, 'v-01-home.png') });
 
     // Composer: [+] text [model] [mic?] [send]; desktop shows the persistent sidebar.
-    for (const lbl of ['Add files and tools', 'Select model and mode', 'Send', 'Voice input']) ok(`control present: ${lbl}`, await p.locator(`[aria-label="${lbl}"]`).count() >= 1 || lbl === 'Voice input');
+    for (const lbl of ['Add files and tools', 'Voice input']) ok(`control present: ${lbl}`, await p.locator(`[aria-label="${lbl}"]`).count() >= 1 || lbl === 'Voice input');
+    ok('control present: Send / Voice (reference: black round button)', await p.locator('.composer .round.send').count() === 1);
     ok('composer is one row: + · message · mic · send', await p.locator('.composer-row > .plus + textarea').count() === 1 && await p.locator('.composer-row > .send').count() === 1);
     ok('New chat in the sidebar', await p.locator('#drawer .drawer-new').count() === 1);
     ok('composer has no mode toggle inside (mode lives in the model menu)', await p.locator('.composer .mode-toggle').count() === 0);
@@ -231,8 +235,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('#prompt').fill('');
     ok('desktop: sidebar drawer visible', await p.locator('#drawer').isVisible());
     const menuItems = await p.locator('#drawer .drawer-link').evaluateAll((as) => as.map((a) => a.innerText.replace(/\d+$/, '').trim()));
-    const MENU = ['Projects', 'Approx Code', 'Artifacts', 'Research', 'Scheduled tasks', 'History', 'Search conversations', 'Approx Work', 'Education', 'Artifacts', 'Scheduled tasks', 'Sessions', 'Files', 'Connected tools', 'Settings', 'Help and support'];
-    ok(`menu = central navigation: ${MENU.join(', ')}`, MENU.every((n) => menuItems.includes(n)), menuItems.join(','));
+    const MENU = ['Projects', 'Code', 'Artifacts', 'Scheduled', 'Approx Work', 'Education', 'Research'];
+    ok(`sidebar (reference screen 3): ${MENU.join(', ')} · Recents · avatar · New chat`, MENU.every((n) => menuItems.includes(n)) && await p.locator('#drawer .drawer-avatar').count() === 1 && await p.locator('#drawer .drawer-foot .drawer-new').count() === 1 && await p.locator('#drawer [aria-label="Search"]').count() === 1, menuItems.join(','));
     const drawerText = await p.locator('#drawer').innerText();
     ok('menu: Recents section (no "Recent tasks"/"Other tasks")', /recents/i.test(drawerText) && !/recent tasks|other tasks/i.test(drawerText));
     ok('no bottom navigation bar anywhere', await p.locator('nav.bottom-nav').count() === 0);
@@ -249,7 +253,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('router: verified Nick 4.8 becomes the default (NICK_ACTIVE), Lala 3.5 hidden', adv.state === 'LALA_3_5_HIDDEN' && adv.router === 'NICK_ACTIVE' && adv.def === 'nick-4.8', JSON.stringify(adv));
     // Model selector: only models this account may use (+ Auto); mode is separate.
     const allowed = await p.evaluate(async () => (await (await fetch('/api/models')).json()).models.filter((m) => m.available && m.in_selector !== false).map((m) => m.name));
-    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(400);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(150); await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(400);
     const sheetText = await p.locator('.sheet').innerText();
     ok('model menu: Auto + every model this account may use', sheetText.includes('Auto') && allowed.every((n) => sheetText.includes(n)), allowed.join(','));
     ok('Nick 4.8 shows the version the GPU host serves (v1.0.0)', /Nick 4\.8[\s\S]*v1\.0\.0/.test(sheetText));
@@ -258,9 +262,10 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('.sheet .mode-toggle button[data-mode="high"]').click(); await p.waitForTimeout(300);
     await p.screenshot({ path: path.join(S, 'v-02-model-picker.png') });
     if (await p.locator('.sheet').count()) await p.keyboard.press('Escape');
-    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(300);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(150); await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(300);
     await p.locator('.sheet .option', { hasText: /^\s*Nick 4\.8/ }).click(); await p.waitForTimeout(300);
-    const chip = await p.locator('#model-chip').innerText();
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(150);
+    const chip = await p.locator('#model-chip .sub').innerText(); await p.keyboard.press('Escape'); await p.waitForTimeout(150);
     ok('selected model + mode stay visible in the composer chip', chip.includes('Nick 4.8') && chip.includes('High'), chip);
     // Dynamic registry: a model added by an administrator appears in the picker with no UI code change; removing it
     // removes it. Lala 3.5 shows its runtime state (no paired device here → Offline), never "Not trained".
@@ -270,7 +275,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       return r.status;
     }, [method, url, body]);
     ok('registry: admin adds "Nova 2.0"', await adminCall('POST', '/api/admin/model-registry', { id: 'nova-2.0', display_name: 'Nova 2.0', description: 'Registry test model', training_status: 'training' }) === 201);
-    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(150); await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
     const pick1 = await p.locator('.sheet').innerText();
     ok('registry: new model appears in the web picker with server labels', /Nova 2\.0/.test(pick1) && /Registry test model/.test(pick1) && /Training: Training/.test(pick1), pick1.slice(0, 400));
     // Here Nick 4.8 is live (router NICK_ACTIVE above), so Lala 3.5 is hidden and kept as the internal fallback; the
@@ -278,7 +283,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('picker: Nick 4.8 Active; Lala 3.5 hidden while Nick is live; no Gaga / vendor; training shown separately', /Nick 4\.8\s+Active/.test(pick1) && !/Lala 3\.5/.test(pick1) && !/Gaga|Gemini|Google/i.test(pick1) && /Training: Trained/.test(pick1), pick1.slice(0, 600));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     ok('registry: admin removes it', await adminCall('DELETE', '/api/admin/model-registry/nova-2.0') === 200);
-    await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(150); await p.locator('[aria-label="Select model and mode"]').click(); await p.waitForTimeout(500);
     ok('registry: removed model disappears from the picker', !/Nova 2\.0/.test(await p.locator('.sheet').innerText()));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 
@@ -325,7 +330,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('markdown: code block rendered', await last.locator('pre code').count() >= 1);
     ok('code block copy button', await last.locator('[data-copy-code]').count() >= 1);
     ok('message copy + regenerate buttons', await last.locator('[aria-label="Copy"]').count() >= 1 && await last.locator('[aria-label="Regenerate"]').count() >= 1);
-    ok('send button returns to normal after the reply', (await sendBtn.getAttribute('aria-label')) === 'Send');
+    ok('send button returns to normal after the reply (Voice when empty, Send with text)', ['Send', 'Voice'].includes(await sendBtn.getAttribute('aria-label')));
     ok('URL switched to chat route', /#\/c\/\w+/.test(p.url()));
     await p.waitForTimeout(600);
     ok('header shows the session title', (await p.locator('#chat-title').innerText()).length > 0 && (await p.locator('#chat-title').innerText()) !== 'New chat');
@@ -372,7 +377,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
 
     // History page: Recent / Background tasks / Archived / Trash + search (SPA, no reload).
     await p.evaluate(() => { window.__noReload = 'still-here'; });
-    t0 = Date.now(); await p.locator('#drawer a.drawer-more[href="#/history"]').click(); await p.waitForSelector('[aria-label="Search conversations"]'); const histMs = Date.now() - t0;
+    t0 = Date.now(); await p.locator('#drawer a.drawer-all[href="#/history"]').click(); await p.waitForSelector('[aria-label="Search conversations"]'); const histMs = Date.now() - t0;
     ok(`History opens fast (${histMs} ms)`, histMs < 1000);
     await p.waitForTimeout(500);
     ok('History lists real sessions', (await p.locator('#main .list-item').count()) >= 1);
@@ -383,44 +388,109 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('History search finds the renamed session', (await p.locator('#main').innerText()).includes('Renamed session'));
     await p.screenshot({ path: path.join(S, 'v-05-history.png') });
 
-    // Settings: page navigation without reload; every section opens and loads.
+    // Settings (reference screens 9–33): instant open; every section; real saves re-read from the server.
+    const srv = () => p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings);
     t0 = Date.now(); await p.goto(BASE + '/#/settings', { waitUntil: 'commit' }).catch(() => {}); await p.evaluate(() => { location.hash = '#/settings'; });
-    await p.waitForSelector('.settings-list'); const setMs = Date.now() - t0;
+    await p.waitForSelector('.st-home'); const setMs = Date.now() - t0;
     ok(`Settings opens fast (${setMs} ms)`, setMs < 1500);
     const set = await p.locator('#main').innerText();
-    for (const n of ['Profile', 'Billing', 'Usage', 'Capabilities', 'Approx Code', 'Connectors', 'Notifications', 'Security', 'Appearance', 'Account', 'Help & Support', 'Log out']) ok(`settings: ${n}`, set.includes(n));
+    for (const n of ['Profile', 'Billing', 'Usage', 'Notifications', 'Reflect', 'Time and focus', 'Privacy', 'Sharing', 'Capabilities', 'Approx Code', 'Connectors', 'Voice and dictation', 'Default tab', 'Haptic feedback', 'Color mode', 'Font style', 'Sign out'])
+      ok(`settings (screens 9–11): ${n}`, set.includes(n));
+    ok('settings: account card with email + plan pill, Upgrade card', set.includes('owner@example.com') && await p.locator('.st-account .plan-pill').count() === 1 && /Want more Approx\?/.test(set));
     ok('client settings have no Admin entry', !/admin/i.test(set));
-    ok('settings rows have icons', await p.locator('.settings-row .settings-icon svg').count() >= 11);
     await p.screenshot({ path: path.join(S, 'v-06-settings.png') });
-    for (const key of ['profile', 'billing', 'usage', 'capabilities', 'code', 'connectors', 'notifications', 'security', 'appearance', 'account', 'help', 'memory', 'models', 'privacy', 'personalization', 'api']) {
-      await p.evaluate((k) => { location.hash = `#/settings/${k}`; }, key); await p.waitForTimeout(700);
+    await p.locator('.topbar [aria-label="About Approx"]').click(); await p.waitForTimeout(600);
+    const info = await p.locator('.st-pop').innerText().catch(() => '');
+    ok('settings (i) menu (screen 33): version + help', /Version \d/.test(info) && /Help and support/.test(info) && /Licenses/.test(info), info);
+    await p.keyboard.press('Escape');
+    await p.locator('.theme-tile.dark').click(); await p.waitForTimeout(500);
+    ok('Color mode tiles (screen 11): Dark applies at once and saves', await p.evaluate(() => document.documentElement.dataset.theme) === 'dark' && (await srv()).theme === 'dark');
+    await p.locator('.theme-tile.light').click(); await p.waitForTimeout(400);
+    await p.locator('.st-row', { hasText: 'Default tab' }).click(); await p.waitForTimeout(150);
+    const tabMenu = (await p.locator('.st-pop').innerText()).split('\n').map((x) => x.trim()).filter(Boolean).join(',');
+    ok('Default tab menu (screen 31): Chat, Projects, Code, Artifacts', tabMenu === 'Chat,Projects,Code,Artifacts', tabMenu);
+    await p.locator('.st-pop-item', { hasText: 'Projects' }).click(); await p.waitForTimeout(400);
+    ok('Default tab → Projects saved', (await srv()).prefs.default_tab === 'projects' && /Default tab\s+Projects/.test(await p.locator('#main').innerText()));
+    await p.locator('.st-row', { hasText: 'Default tab' }).click(); await p.locator('.st-pop-item', { hasText: 'Chat' }).click(); await p.waitForTimeout(300);
+    await p.locator('.st-row', { hasText: 'Font style' }).click(); await p.locator('.st-pop-item', { hasText: 'System' }).click(); await p.waitForTimeout(400);
+    ok('Font style (screen 32) → System applied + saved', await p.evaluate(() => document.documentElement.dataset.fontStyle) === 'system' && (await srv()).prefs.font_style === 'system');
+    await p.locator('.st-row', { hasText: 'Font style' }).click(); await p.locator('.st-pop-item', { hasText: 'Default' }).click(); await p.waitForTimeout(300);
+    await p.locator('input[aria-label="Haptic feedback"]').click(); await p.waitForTimeout(400);
+    ok('Haptic feedback switch saves', (await srv()).prefs.haptic === false);
+    await p.locator('input[aria-label="Haptic feedback"]').click(); await p.waitForTimeout(300);
+    for (const key of ['profile', 'billing', 'usage', 'notifications', 'reflect', 'time', 'privacy', 'sharing', 'capabilities', 'code', 'connectors', 'connectors-add', 'connectors-browse', 'voice', 'security', 'models', 'data', 'help', 'about', 'account', 'memory', 'personalization', 'api', 'appearance']) {
+      await p.evaluate((k) => { location.hash = `#/settings/${k}`; }, key); await p.waitForTimeout(key === 'reflect' || key === 'time' ? 1500 : 700);
       const body = await p.locator('#main').innerText();
-      ok(`settings/${key} loads without error`, await p.locator('#main .alert.error').count() === 0 && (body.length > 40 || await p.locator('#main textarea, #main input, #main select').count() > 0), body.slice(0, 120));
-      if (['profile', 'usage', 'billing', 'capabilities', 'connectors'].includes(key)) await p.screenshot({ path: path.join(S, `v-06-${key}.png`) });
+      ok(`settings/${key}: loads, back arrow in header`, await p.locator('#main .alert.error').count() === 0 && await p.locator('.topbar .back-btn').count() === 1
+        && (body.length > 20 || await p.locator('#main textarea, #main input, #main select').count() > 0), body.slice(0, 120));
+      await p.screenshot({ path: path.join(S, `v-06-${key}.png`) });
     }
-    await p.evaluate(() => { location.hash = '#/settings/profile'; }); await p.waitForTimeout(700);
-    ok('Profile shows real account data + activity', (await p.locator('#main').innerText()).includes('owner@example.com') && (await p.locator('#main').innerText()).includes('Signed in'));
+    await p.evaluate(() => { location.hash = '#/settings/profile'; }); await p.waitForTimeout(600);
+    await p.locator('input[aria-label="Full name"]').fill('Owner Person'); await p.locator('input[aria-label="Nickname"]').fill('Owner');
+    await p.locator('textarea[aria-label="Instructions"]').fill('Be concise.'); await p.locator('.topbar [aria-label="Save profile"]').click(); await p.waitForTimeout(700);
+    const me2 = await p.evaluate(async () => (await (await fetch('/api/settings')).json()));
+    ok('Profile (screen 12): full name, nickname, instructions saved', me2.user.full_name === 'Owner Person' && me2.user.display_name === 'Owner' && me2.settings.personalization === 'Be concise.');
     await p.evaluate(() => { location.hash = '#/settings/usage'; }); await p.waitForTimeout(800);
-    ok('Usage shows rings, 14-day bars and per-model usage', await p.locator('.ring-card').count() === 2 && await p.locator('.bars i').count() === 14 && (await p.locator('#main').innerText()).includes('Nick 4.8'));
+    ok('Usage (screen 14): current session + plan limit bars + limit resets', await p.locator('.st-bar').count() === 2 && /Current session[\s\S]*% used/.test(await p.locator('#main').innerText()) && /No resets right now/.test(await p.locator('#main').innerText()));
     await p.evaluate(() => { location.hash = '#/settings/billing'; }); await p.waitForTimeout(500);
-    ok('Billing shows the real plan and names the missing payment backend (no fake payments)', /Free/.test(await p.locator('#main').innerText()) && (await p.locator('#main').innerText()).includes('no payment provider'));
-    await p.evaluate(() => { location.hash = '#/settings/capabilities'; }); await p.waitForTimeout(600);
+    await p.locator('.st-row', { hasText: 'Manage subscriptions' }).click(); await p.waitForTimeout(300);
+    ok('Billing (screen 13): real plan, honest subscription state (no payment provider)', /Free/.test(await p.locator('#main').innerText()) && /no payment provider/.test(await p.locator('.sheet').innerText()));
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { location.hash = '#/settings/notifications'; }); await p.waitForTimeout(600);
+    await p.locator('input[aria-label="Product updates"]').click(); await p.waitForTimeout(400);
+    ok('Notifications (screen 15): Product updates switch saves', (await srv()).prefs.notify_product === true);
+    await p.locator('input[aria-label="Email copies"]').click(); await p.waitForTimeout(400);
+    ok('Notifications → email copies toggle saved', (await srv()).notifications_email === false);
+    await p.locator('input[aria-label="Email copies"]').click(); await p.waitForTimeout(300);
+    ok('Notifications → inbox with mark-all-read / clear', await p.locator('button', { hasText: 'Mark all read' }).count() === 1 && await p.locator('button', { hasText: 'Clear all' }).count() === 1);
+    await p.evaluate(() => { location.hash = '#/settings/time'; }); await p.waitForTimeout(1200);
+    ok('Time and focus (screen 17): real 30-day activity', /Messages/.test(await p.locator('#main').innerText()) && await p.locator('.st-chart i').count() === 30);
+    await p.evaluate(() => { location.hash = '#/settings/privacy'; }); await p.waitForTimeout(600);
+    const tr0 = (await srv()).training_opt_in;
+    await p.locator('input[aria-label="Help improve our AI models"]').click(); await p.waitForTimeout(400);
+    ok('Privacy (screen 18): Help improve our AI models saves', (await srv()).training_opt_in === !tr0);
+    await p.locator('input[aria-label="Help improve our AI models"]').click(); await p.waitForTimeout(300);
+    await p.locator('.st-row', { hasText: 'Per-chat sharing' }).click(); await p.locator('.st-pop-item', { hasText: 'Never' }).click(); await p.waitForTimeout(400);
+    ok('Privacy → Per-chat sharing saved', (await srv()).prefs.per_chat_sharing === 'never');
+    await p.evaluate(() => { location.hash = '#/settings/sharing'; }); await p.waitForTimeout(500);
+    await p.locator('input[aria-label="Always share to a new session"]').click(); await p.waitForTimeout(400);
+    ok('Sharing (screen 19): Always share to a new session saves', (await srv()).prefs.share_new_session === true);
+    await p.evaluate(() => { location.hash = '#/settings/capabilities'; }); await p.waitForTimeout(700);
     const capText = await p.locator('#main').innerText();
-    ok('Capabilities: simple list of what you can do (no "[object …]", pipelines or providers)', ['Response modes', 'File attachments', 'Image understanding', 'Approx Code', 'Research', 'Background tasks', 'Connectors', 'Video generation'].every((x) => capText.includes(x))
+    ok('Capabilities (screen 20): switches with real status; no "[object …]" or providers', ['File attachments', 'Research', 'Image generation', 'Connector tools', 'Image understanding', 'Video generation'].every((x) => capText.includes(x))
       && !/\[object|pipeline|ollama|gemini|anthropic|google api/i.test(capText), capText.slice(0, 400));
-    ok('Capabilities: image understanding is NOT claimed without a passed real image test', /Image understanding\s+Not set up on this server\s+Not available/.test(capText), capText.slice(0, 600));
-    ok('Capabilities: image generation set up but untested → "Not verified yet"; video → Not available', /Image generation[\s\S]{0,80}Not verified yet/.test(capText) && /Video generation\s+No video service is connected\s+Not available/.test(capText), capText.slice(0, 900));
-    await p.evaluate(() => { location.hash = '#/settings/connectors'; }); await p.waitForTimeout(900);
+    ok('Capabilities: image understanding is NOT claimed without a passed real image test', /Image understanding[\s\S]{0,140}Not set up on this server/.test(capText), capText.slice(0, 600));
+    ok('Capabilities: image generation set up but untested → "Not verified yet"', /Image generation[\s\S]{0,120}Not verified yet/.test(capText), capText.slice(0, 900));
+    await p.locator('input[aria-label="Image generation"]').click(); await p.waitForTimeout(400);
+    ok('Capabilities → Image generation off is saved', (await srv()).prefs.cap_image === false);
+    await p.locator('input[aria-label="Image generation"]').click(); await p.waitForTimeout(300);
+    await p.evaluate(() => { location.hash = '#/settings/code'; }); await p.waitForTimeout(500);
+    await p.locator('input[aria-label="Wrap long lines"]').click(); await p.waitForTimeout(400);
+    ok('Approx Code settings (screen 21): Wrap long lines applies + saves', await p.evaluate(() => document.documentElement.dataset.codeWrap) === '1' && (await srv()).prefs.code_wrap === true);
+    await p.locator('input[aria-label="Wrap long lines"]').click(); await p.waitForTimeout(300);
+    await p.evaluate(() => { location.hash = '#/settings/connectors'; }); await p.waitForTimeout(800);
+    await p.locator('.topbar [aria-label="Add connector"]').click(); await p.waitForTimeout(150);
+    ok('Connectors + menu (screen 23): Browse connectors / Add custom connector', /Browse connectors[\s\S]*Add custom connector/.test(await p.locator('.st-pop').innerText()));
+    await p.locator('.st-pop-item', { hasText: 'Browse connectors' }).click(); await p.waitForTimeout(800);
     const conText = await p.locator('#main').innerText();
-    ok('Connectors: real directory (Drive, Gmail, Calendar, GitHub, Slack) + custom connector; no internal infrastructure, no secrets',
-      ['Google Drive', 'Gmail', 'Google Calendar', 'GitHub', 'Slack', 'Add custom connector'].every((x) => conText.includes(x)) && /Needs server setup/.test(conText)
+    ok('Browse connectors (screen 25): real directory, honest status, no internal infrastructure',
+      ['Google Drive', 'Gmail', 'Google Calendar', 'GitHub', 'Slack'].every((x) => conText.includes(x)) && /Needs server setup/.test(conText)
         && !/Ollama|Anthropic|Supabase|Lala|device agent|sb_secret|service_role|api[_ ]?key\s*[:=]/i.test(conText), conText.slice(0, 400));
+    await p.locator('.st-chip', { hasText: 'Development' }).click(); await p.waitForTimeout(400);
+    ok('Browse connectors: category filter', /GitHub/.test(await p.locator('#main').innerText()) && !/Gmail/.test(await p.locator('#main').innerText()));
+    await p.evaluate(() => { location.hash = '#/settings/connectors-add'; }); await p.waitForTimeout(400);
+    ok('Add custom connector (screen 24): Continue disabled until name + URL', await p.locator('.st-continue').isDisabled());
+    await p.locator('input[aria-label="Name"]').fill('Docs'); await p.locator('input[aria-label="MCP server URL"]').fill('https://mcp.example.com/mcp');
+    ok('Add custom connector: Continue enabled', !(await p.locator('.st-continue').isDisabled()));
+    await p.evaluate(() => { location.hash = '#/settings/voice'; }); await p.waitForTimeout(600);
+    ok('Voice and dictation (screens 26–30): 5 voices + dots', await p.locator('.vc-card').count() === 5 && await p.locator('.vc-dots i').count() === 5);
+    await p.locator('.st-row', { hasText: 'Speed' }).click(); await p.locator('.st-pop-item', { hasText: 'Fast' }).click(); await p.waitForTimeout(400);
+    ok('Voice → speed saved', (await srv()).prefs.voice_speed === 'fast');
     await p.evaluate(() => { location.hash = '#/settings/appearance'; }); await p.waitForTimeout(400);
     await p.locator('.option', { hasText: 'Dark' }).click(); await p.waitForTimeout(500);
     ok('Appearance → Dark applies and saves', await p.evaluate(() => document.documentElement.dataset.theme) === 'dark');
     await p.locator('.option', { hasText: 'Light' }).click(); await p.waitForTimeout(500);
-    // Settings v2: every control changes server state (re-read from /api/settings after each change).
-    const srv = () => p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings);
+    // Older settings pages that stay reachable: appearance details, workspaces.
     await p.evaluate(() => { location.hash = '#/settings/appearance'; }); await p.waitForTimeout(500);
     await p.locator('select[aria-label="Text size"]').selectOption('large'); await p.waitForTimeout(500);
     ok('Appearance → text size saved and applied', (await srv()).text_size === 'large' && await p.evaluate(() => document.documentElement.dataset.textSize) === 'large');
@@ -435,11 +505,6 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Workspaces → education quiz length + explanation style saved', wsPrefs.education.quiz_count === 10 && wsPrefs.education.explanation_style === 'exam', JSON.stringify(wsPrefs));
     await p.locator('input[aria-label="Default branch"]').fill('trunk'); await p.locator('button', { hasText: 'Save' }).first().click(); await p.waitForTimeout(400);
     ok('Workspaces → code default branch saved', (await srv()).workspace_prefs.code.default_branch === 'trunk');
-    await p.evaluate(() => { location.hash = '#/settings/notifications'; }); await p.waitForTimeout(600);
-    await p.locator('input[aria-label="Email me a copy"]').uncheck(); await p.waitForTimeout(400);
-    ok('Notifications → email copies toggle saved', (await srv()).notifications_email === false);
-    await p.locator('input[aria-label="Email me a copy"]').check(); await p.waitForTimeout(400);
-    ok('Notifications → inbox with mark-all-read / clear', await p.locator('button', { hasText: 'Mark all read' }).count() === 1 && await p.locator('button', { hasText: 'Clear all' }).count() === 1);
     await p.evaluate(() => { location.hash = '#/settings/data'; }); await p.waitForTimeout(500);
     ok('Data controls → retention, archive all, export, delete all', ['Keep conversations', 'Archive all conversations', 'Export my data', 'Delete all conversations'].every((x) => true) &&
       /Archive all conversations/.test(await p.locator('#main').innerText()) && /Delete all conversations/.test(await p.locator('#main').innerText()));
@@ -493,7 +558,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('input[aria-label="Days"]').fill('3'); await p.locator('button', { hasText: 'Create study plan' }).click(); await p.waitForTimeout(1200);
     ok('study plan → dated assignments with due-date pickers', await p.locator('input.due').count() === 3, String(await p.locator('input.due').count()));
     await p.waitForTimeout(2200); await p.evaluate(() => { location.hash = '#/w/education'; }); await p.waitForTimeout(900);   // any navigation refreshes the badge
-    ok('menu: Settings shows the unread notification count', /^\d+$/.test((await p.locator('a[data-route="#/settings"] .count').innerText().catch(() => '')).trim()));
+    ok('sidebar avatar (Settings) shows the unread notification count', /^\d+$/.test((await p.locator('#drawer .drawer-avatar .count').innerText().catch(() => '')).trim()));
     for (const [route, words] of [['#/w/code', ['Devices', 'Add device', 'Sessions', 'New session', 'Setup']], ['#/w/education', ['Education', 'New study session', 'Courses & subjects', 'Progress']], ['#/sessions', ['Sessions', 'Recent', 'Active', 'Archived']], ['#/artifacts', ['Only you', 'Edited']], ['#/files', ['Files']]]) {
       await p.evaluate((r) => { location.hash = r; }, route); await p.waitForTimeout(700);
       const t = await p.locator('#main').innerText();
@@ -502,7 +567,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     }
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(500);
     const setTxt = await p.locator('#main').innerText();
-    ok('Settings: Account / App / Appearance / Help, then Log out', ['ACCOUNT', 'APP', 'APPEARANCE', 'HELP', 'LOG OUT'].every((g) => setTxt.toUpperCase().includes(g)) && !/Reflect|Time and focus|Haptic/.test(setTxt), setTxt.slice(0, 300));
+    ok('Settings (reference screens 9–11): Account / App / Appearance, then Sign out', ['Account', 'App', 'Appearance', 'Sign out'].every((g) => setTxt.includes(g)) && /Reflect[\s\S]*Time and focus[\s\S]*Haptic feedback/.test(setTxt), setTxt.slice(0, 300));
     await p.evaluate(() => { location.hash = '#/settings/about'; }); await p.waitForTimeout(1500);
     const about = await p.locator('#main').innerText();
     ok('About & updates: installed version, latest release status, check button', /Installed version/.test(about) && /Latest release/.test(about) && /Check for updates/.test(about), about.slice(0, 300));
@@ -520,14 +585,16 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     // Scheduled: honest empty state, create a task (saved on the server), Run now creates a real session.
     await p.evaluate(() => { location.hash = '#/schedule'; }); await p.waitForTimeout(600);
     const sch0 = await p.locator('#main').innerText();
-    ok('Scheduled: empty state', p.url().endsWith('#/scheduled') && sch0.includes('No scheduled tasks yet') && sch0.includes('Scheduled tasks run automatically on their configured schedule.'), sch0.slice(0, 160));
+    ok('Scheduled (reference screen 8): empty state + New task', p.url().endsWith('#/scheduled') && sch0.includes('Scheduled tasks run automatically') && await p.locator('.pill-fab', { hasText: 'New task' }).count() === 1, sch0.slice(0, 160));
     await p.locator('button', { hasText: 'New task' }).click(); await p.waitForTimeout(300);
     for (const lbl of ['Task name', 'Instructions', 'Frequency', 'Starts', 'Time zone', 'Workspace', 'Enabled']) ok(`scheduled form: ${lbl}`, await p.locator(`.sheet [aria-label="${lbl}"]`).count() === 1);
     await p.locator('.sheet [aria-label="Task name"]').fill('Morning digest'); await p.locator('.sheet [aria-label="Instructions"]').fill('Summarise my open tasks');
     await p.locator('.sheet button', { hasText: 'Save' }).click(); await p.waitForTimeout(900);
     const schSrv = await p.evaluate(async () => (await (await fetch('/api/scheduled')).json()).tasks.map((x) => `${x.name}:${x.frequency}:${!!x.next_run_at}`));
     ok('scheduled task saved on the server with a next run', schSrv.includes('Morning digest:daily:true'), schSrv.join(','));
-    await p.locator('button', { hasText: 'Run now' }).first().click(); await p.waitForTimeout(2500);
+    ok('Scheduled row (screen 8): name · schedule · next run', /Morning digest[\s\S]*Daily[\s\S]*in \d+[mhd]/.test(await p.locator('.sched-list').innerText()), await p.locator('.sched-list').innerText());
+    await p.locator('.sched-row', { hasText: 'Morning digest' }).click(); await p.waitForTimeout(200);
+    await p.locator('.sheet button', { hasText: 'Run now' }).first().click(); await p.waitForTimeout(2500);
     ok('Run now → a real session page', /^#\/s\/ses_/.test(await p.evaluate(() => location.hash)), await p.evaluate(() => location.hash));
     // Artifacts: create, search, rename via API-backed list.
     await p.evaluate(() => { location.hash = '#/artifacts'; }); await p.waitForTimeout(600);
@@ -719,6 +786,18 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok(`send: own message visible in ${visibleMs} ms (before the 1.5 s chat creation finished)`, visibleMs < 600, String(visibleMs));
     ok(`send: answer text started after ${firstTextMs} ms`, firstTextMs < 6000, String(firstTextMs));
     await p.unroute('**/api/chats');
+    // Instant UI: a screen whose data is slow shows a loading skeleton at once instead of leaving the old screen up.
+    const chatHref = await p.evaluate(() => [...document.querySelectorAll('.recent-item')].map((a) => a.getAttribute('href')).find((x) => /^#\/c\//.test(x || '')));
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(500);
+    await p.route('**/api/chats/*', async (route) => { if (route.request().method() === 'GET') await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    const tNav = Date.now();
+    await p.evaluate((x) => { location.hash = x; }, chatHref);
+    await p.locator('.page-skeleton').waitFor({ timeout: 1000 });
+    const skMs = Date.now() - tNav;
+    ok(`instant UI: skeleton shown ${skMs} ms after a tap while data loads (1.5 s held)`, skMs < 400, String(skMs));
+    await p.locator('.page-skeleton').waitFor({ state: 'detached', timeout: 6000 });
+    ok('instant UI: the real screen replaces the skeleton once data arrives', await p.locator('.page-skeleton').count() === 0);
+    await p.unroute('**/api/chats/*');
     await p.goto(BASE + '/', { waitUntil: 'networkidle' }); await p.waitForTimeout(900);
     const lay = await p.evaluate(() => ({ w: innerWidth, nav: document.querySelector('nav.bottom-nav') ? 'present' : 'none',
       drawer: (() => { const d = document.getElementById('drawer'); return d ? `${getComputedStyle(d).position}/${getComputedStyle(d).transform}` : 'none'; })(), hash: location.hash }));
@@ -737,8 +816,11 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     let t1 = Date.now(); await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(260); const drawMs = Date.now() - t1;
     ok(`mobile: drawer opens (${drawMs} ms incl. animation)`, await mp.evaluate(() => document.querySelector('.shell').classList.contains('drawer-open')) && drawMs < 800);
     await mp.screenshot({ path: path.join(S, 'v-09-mobile-drawer.png') });
-    await mp.locator('.drawer-scrim').click({ position: { x: 370, y: 400 } }); await mp.waitForTimeout(300);
-    ok('mobile: drawer closes on tap outside', !(await mp.evaluate(() => document.querySelector('.shell').classList.contains('drawer-open'))));
+    ok('mobile: sidebar is full width (reference screen 3)', await mp.evaluate(() => Math.abs(document.getElementById('drawer').getBoundingClientRect().width - window.innerWidth) < 2));
+    await mp.evaluate(() => { const d = document.getElementById('drawer'); const t = (x) => new Touch({ identifier: 1, target: d, clientX: x, clientY: 400 });
+      d.dispatchEvent(new TouchEvent('touchstart', { touches: [t(320)], changedTouches: [t(320)], bubbles: true }));
+      d.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [t(120)], bubbles: true })); }); await mp.waitForTimeout(300);
+    ok('mobile: sidebar closes with a swipe left', !(await mp.evaluate(() => document.querySelector('.shell').classList.contains('drawer-open'))));
     await mp.locator('[aria-label="Voice input"]').tap(); await mp.waitForTimeout(400);
     ok('voice: speech result goes into the composer', (await mp.locator('#prompt').inputValue()).includes('MySQL database'));
     await mp.screenshot({ path: path.join(S, 'v-09-mobile.png') });
@@ -746,11 +828,57 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('mobile: menu → Approx Work (New session prominent)', await mp.locator('.ws-new').isVisible());
     ok('mobile: workspace page has no horizontal overflow', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await mp.screenshot({ path: path.join(S, 'v-09-mobile-work.png') });
-    await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(300); await mp.locator('#drawer a[data-route="#/settings"]').tap(); await mp.waitForTimeout(600);
-    ok('mobile: menu → Settings', await mp.locator('.settings-list').count() >= 1);
+    await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(300); await mp.locator("#drawer .drawer-avatar").tap(); await mp.waitForTimeout(600);
+    ok('mobile: sidebar avatar → Settings', await mp.locator('.st-home').count() === 1);
     await mp.screenshot({ path: path.join(S, 'v-10-mobile-settings.png') });
+    // ===== Reference screens 1–33: render each mapped Approx screen at the reference size (450×1000) for visual QA =====
+    const QA = path.join(S, 'qa'); fs.mkdirSync(QA, { recursive: true });
+    const qp = await (await b.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1.25, storageState: await ctx.storageState() })).newPage();
+    const nav = async (hash, wait = 700) => { await qp.evaluate((x) => { location.hash = x; }, hash); await qp.waitForTimeout(wait); await qp.evaluate(() => document.querySelector('.st-pop')?.remove()); };
+    const shot = (n) => qp.screenshot({ path: path.join(QA, `${String(n).padStart(2, '0')}.png`) });
+    await qp.goto(BASE + '/#/', { waitUntil: 'networkidle' }); await qp.waitForTimeout(900);
+    await shot(1);
+    await qp.locator('.topbar [aria-label="Incognito chat"]').tap(); await qp.waitForTimeout(300);
+    ok('Incognito (screen 2): label, ghost, explanation, Learn more, X, dashed composer', /Incognito chat/.test(await qp.locator('#main').innerText()) && /stay out of your history, memory, and search/.test(await qp.locator('#main').innerText())
+      && await qp.locator('.topbar [aria-label="Close incognito chat"]').count() === 1 && await qp.evaluate(() => getComputedStyle(document.querySelector('.composer')).borderStyle) === 'dashed');
+    await shot(2);
+    await qp.locator('.topbar [aria-label="Close incognito chat"]').tap(); await qp.waitForTimeout(200);
+    ok('Incognito closes back to the normal home', /Peace be upon you/.test(await qp.locator('#main').innerText()));
+    await qp.locator('[aria-label="Open menu"]').tap(); await qp.waitForTimeout(400);
+    ok('Sidebar (screen 3): brand + search, items, Recents with icons, avatar, New chat', await qp.locator('#drawer .drawer-brand').isVisible() && await qp.locator('#drawer .recent-item .recent-icon').count() >= 1 && await qp.locator('#drawer .drawer-foot .drawer-new').isVisible());
+    await shot(3);
+    await qp.locator('#drawer .drawer-link', { hasText: 'Projects' }).tap(); await qp.waitForTimeout(700);
+    ok('Projects (screen 4): search + New project', await qp.locator('input[aria-label="Search projects"]').count() === 1 && await qp.locator('.pill-fab', { hasText: 'New project' }).count() === 1);
+    await shot(4);
+    await nav('#/w/code'); await shot(5);
+    await nav('#/artifacts'); await shot(6); await shot(7);
+    await nav('#/scheduled'); await shot(8);
+    await nav('#/settings'); await shot(9);
+    await qp.evaluate(() => { const m = document.getElementById('main'); m.scrollTop = m.scrollHeight * 0.38; }); await qp.waitForTimeout(200); await shot(10);
+    await qp.evaluate(() => { const m = document.getElementById('main'); m.scrollTop = m.scrollHeight; }); await qp.waitForTimeout(200); await shot(11);
+    for (const [n, key] of [[12, 'profile'], [13, 'billing'], [14, 'usage'], [15, 'notifications'], [16, 'reflect'], [17, 'time'], [18, 'privacy'], [19, 'sharing'], [20, 'capabilities'], [21, 'code'], [22, 'connectors']]) {
+      await nav(`#/settings/${key}`, key === 'reflect' ? 250 : 900); await shot(n);
+    }
+    await qp.locator('.topbar [aria-label="Add connector"]').tap(); await qp.waitForTimeout(250); await shot(23);
+    await nav('#/settings/connectors-add'); await shot(24);
+    await nav('#/settings/connectors-browse', 900); await shot(25);
+    await nav('#/settings/voice', 700);
+    for (let i = 0; i < 5; i++) {
+      await qp.evaluate((k) => { const t = document.querySelector('.vc-track'); const c = t.children[k]; t.scrollLeft = c.offsetLeft - (t.clientWidth - c.offsetWidth) / 2; }, i); await qp.waitForTimeout(450);
+      await shot(26 + i);
+    }
+    ok('Voice carousel: scrolling selects and saves the centred voice', await qp.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.prefs.voice_style) === 'rounded');
+    await nav('#/settings'); await qp.evaluate(() => { const m = document.getElementById('main'); m.scrollTop = m.scrollHeight * 0.45; }); await qp.waitForTimeout(150);
+    await qp.locator('.st-row', { hasText: 'Default tab' }).tap(); await qp.waitForTimeout(200); await shot(31);
+    await qp.keyboard.press('Escape'); await qp.evaluate(() => document.querySelector('.st-pop')?.remove());
+    await qp.evaluate(() => { const m = document.getElementById('main'); m.scrollTop = m.scrollHeight; }); await qp.waitForTimeout(150);
+    await qp.locator('.st-row', { hasText: 'Font style' }).tap(); await qp.waitForTimeout(200); await shot(32);
+    await qp.evaluate(() => document.querySelector('.st-pop')?.remove());
+    await qp.locator('.topbar [aria-label="About Approx"]').tap(); await qp.waitForTimeout(500); await shot(33);
+    ok('visual QA: 33 reference-sized screenshots rendered', fs.readdirSync(QA).filter((f) => f.endsWith('.png')).length === 33);
+    await qp.close();
     // Log out and sign in again.
-    await mp.locator('.settings-row.signout').tap(); await mp.waitForTimeout(800);
+    await mp.locator('.st-row.danger', { hasText: 'Sign out' }).tap(); await mp.waitForTimeout(800);
     ok('logout returns to sign-in', mp.url().includes('#/login') && (await mp.locator('.auth-card').innerText()).includes('Welcome to Approx AI'));
     await mp.locator('input[type=email]').fill('owner@example.com'); await mp.locator('input[type=password]').first().fill('Adm1n!Recovered9');
     await mp.getByRole('button', { name: 'Sign in' }).first().tap(); await mp.waitForSelector('#prompt', { timeout: 8000 }).catch(() => {});

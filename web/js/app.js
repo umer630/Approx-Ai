@@ -23,13 +23,13 @@ const routes = [
   [/^#\/confirm-email/, () => tokenView('confirm')],
   [/^#\/google-mobile/, () => googleMobileView()],
   [/^#\/c\/([\w]+)$/, (m) => shell(() => chatView(m[1]))],
-  [/^#\/projects$/, () => shell(() => views.projectsView())],
-  [/^#\/projects\/([\w]+)$/, (m) => shell(() => views.projectView(m[1]))],
-  [/^#\/workspace$/, () => shell(() => views.workspaceView())],
-  [/^#\/workspace\/([\w]+)$/, (m) => shell(() => views.artifactView(m[1]))],
-  [/^#\/code$/, () => shell(() => views.codeProjectsView())],
-  [/^#\/code\/([\w]+)$/, (m) => shell(() => views.codeView(m[1]))],
-  [/^#\/research$/, () => shell(() => views.researchView())],
+  [/^#\/projects$/, () => shell(() => views.projectsView(), { composer: false })],
+  [/^#\/projects\/([\w]+)$/, (m) => shell(() => views.projectView(m[1]), { composer: false })],
+  [/^#\/workspace$/, () => shell(() => views.workspaceView(), { composer: false })],
+  [/^#\/workspace\/([\w]+)$/, (m) => shell(() => views.artifactView(m[1]), { composer: false })],
+  [/^#\/code$/, () => shell(() => views.codeProjectsView(), { composer: false })],
+  [/^#\/code\/([\w]+)$/, (m) => shell(() => views.codeView(m[1]), { composer: false })],
+  [/^#\/research$/, () => shell(() => views.researchView(), { composer: false })],
   [/^#\/fab500x$/, () => shell(() => fab.projectsPage(), { composer: false })],
   [/^#\/fab500x\/(prj_\w+)$/, (m) => { shellEl = null; return fab.ideView(app, m[1]); }],
   [/^#\/history(\?search)?$/, (m) => shell(() => pages.historyPage({ focusSearch: !!m[1] }), { composer: false })],
@@ -70,6 +70,7 @@ const takeCallback = () => { const c = authCallback; authCallback = null; return
 const callbackBody = (c) => (c.access_token ? { access_token: c.access_token } : { token_hash: c.token_hash, type: c.type || undefined });
 
 export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+let navSeq = 0, mainSeq = 0; // navigation and draw counters (instant-feedback skeleton)
 window.addEventListener('hashchange', render);
 
 async function render() {
@@ -78,13 +79,21 @@ async function render() {
   if (!state.user && !PUBLIC.test(hash)) {
     // One session check per page load: a returning user goes straight to the workspace (no login screen).
     try { const me = await api('/api/auth/me'); state.user = me.user; setCsrf(me.csrf_token); await bootstrap(); } catch { hideSplash(); return go('#/login'); }
-    if (!startApplied && (hash === '#/' || !location.hash) && START[state.settings?.default_workspace]) { startApplied = true; return go(START[state.settings.default_workspace]); }
+    const TAB = { projects: '#/projects', code: '#/w/code', artifacts: '#/artifacts' }[state.settings?.prefs?.default_tab];
+    const startTo = TAB || START[state.settings?.default_workspace];
+    if (!startApplied && (hash === '#/' || !location.hash) && startTo) { startApplied = true; return go(startTo); }
   }
   startApplied = true;
   if (notApproved() && !PUBLIC.test(hash)) { hideSplash(); return accountStatusView(); }
   for (const [re, fn] of routes) {
     const m = re.exec(hash);
-    if (m) { try { await fn(m); } finally { hideSplash(); } return; }
+    if (m) {
+      // Instant feedback: if the screen has not drawn within 60 ms (it is waiting on the network), show a skeleton
+      // right away instead of leaving the previous screen up. Never shown when the route draws in time.
+      const seq = ++navSeq, drawn = mainSeq;
+      const t = setTimeout(() => { if (seq === navSeq && drawn === mainSeq && mainEl?.isConnected) { mainEl.replaceChildren(pageSkeleton()); mainEl.setAttribute('aria-busy', 'true'); } }, 60);
+      try { await fn(m); } finally { clearTimeout(t); mainEl?.removeAttribute('aria-busy'); hideSplash(); } return;
+    }
   }
   go('#/');
 }
@@ -126,7 +135,20 @@ async function bootstrap() {
   state.model = 'auto';
   applyTheme(s.settings.theme);
   applyTextSize(s.settings.text_size);
+  applyPrefs(s.settings.prefs);
 }
+/** Interface preferences (Settings): font style, Approx Code display, haptic feedback. Applied at once, locally. */
+export function applyPrefs(p = {}) {
+  const d = document.documentElement.dataset;
+  d.fontStyle = p.font_style === 'system' ? 'system' : 'default';
+  d.codeSize = p.code_text_size || 'medium'; d.codeFont = p.code_font || 'system'; d.transcriptFont = p.transcript_font || 'default';
+  d.codeWrap = p.code_wrap ? '1' : '0'; d.diffSigns = p.diff_signs ? '1' : '0';
+}
+// Haptic feedback (Settings → App): a short vibration on every tap of a control, where the device supports it.
+document.addEventListener('pointerdown', (e) => {
+  if (state.settings?.prefs?.haptic === false || e.pointerType !== 'touch' || !navigator.vibrate) return;
+  if (e.target.closest('button, a, [role="switch"], [role="tab"], input[type="checkbox"]')) { try { navigator.vibrate(8); } catch { /* not allowed */ } }
+}, { passive: true });
 /** Settings → Appearance → Text size: small | medium | large (whole interface). */
 export function applyTextSize(t) { document.documentElement.dataset.textSize = ['small', 'large'].includes(t) ? t : 'medium'; }
 /** Settings → Appearance → Start screen: where Approx opens when no page is requested. */
@@ -414,42 +436,44 @@ function tokenView(kind) {
 // ---------------- shell: top bar + main + composer + three-button nav ----------------
 // ---------------- persistent app shell: drawer + header + main + composer + bottom nav ----------------
 // Built once per sign-in and kept: navigating only swaps the main area (no full re-render, no reload).
-let mainEl; let composerEl; let shellEl; let headModel = null; let headActions = null; let titleEl; let moreBtn; let drawerEl; let recentEl;
+let mainEl; let composerEl; let shellEl; let headModel = null; let headActions = null; let avatarEl = null; let navBtn = null; let titleEl; let moreBtn; let drawerEl; let recentEl;
 // Mobile-first primary navigation: Home · Work · Code · Education · Profile (Projects, Sessions, Files, History in the menu).
 const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-code' && m.available);
 // The menu is the central navigation (no bottom bar): every major area is one click away; Recents below.
 // Workspaces first (each its own page and its own sessions), then the rest, then settings.
+// Sidebar (reference screen 3): brand + search · Projects, Code, Artifacts, Scheduled (+ Approx Work, Education,
+// Research) · Recents · avatar (Settings) and New chat at the bottom.
 const DRAWER_LINKS = [
-  ['#/projects', 'folder', 'Projects'], ['#/w/code', 'code', 'Approx Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/research', 'search', 'Research'], ['#/scheduled', 'calendar', 'Scheduled tasks'], null,
-  ['#/history', 'history', 'History'], ['#/history?search', 'search', 'Search conversations'], ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'],
-  ['#/sessions', 'tasks', 'Sessions'], ['#/files', 'file', 'Files'], null,
-  ['#/settings/connectors', 'link', 'Connected tools'], ['#/settings', 'settings', 'Settings'], ['#/settings/help', 'help', 'Help and support']];
+  ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
+  ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
 
 function buildShell() {
-  const initials = (state.user.display_name || state.user.email).trim()[0].toUpperCase();
   titleEl = h('div', { class: 'head-title', id: 'chat-title' }, 'New chat');
   moreBtn = h('button', { class: 'icon-btn', 'aria-label': 'Session options', title: 'Session options', onclick: openChatMenu }, icon('more'));
   // Header (reference screens 1, 4, 6): menu on the left, the page title — or, in chat, the compact model selector —
   // centred, and the page's own actions on the right (set per page with setHeaderActions).
-  headModel = h('button', { class: 'select-chip head-model', id: 'model-chip', 'aria-label': 'Select model and mode', onclick: openModelPicker });
   headActions = h('div', { class: 'head-actions' });
   const top = h('header', { class: 'topbar' },
-    h('button', { class: 'icon-btn drawer-toggle', 'aria-label': 'Open menu', 'aria-controls': 'drawer', onclick: openDrawer }, icon('menu')),
-    h('div', { class: 'head-center' }, titleEl, headModel),
+    navBtn = h('button', { class: 'icon-btn drawer-toggle', 'aria-label': 'Open menu', 'aria-controls': 'drawer', onclick: openDrawer }, icon('menu')),
+    h('div', { class: 'head-center' }, titleEl),
     headActions);
   recentEl = h('div', { class: 'drawer-recent', id: 'drawer-recent' });
+  avatarEl = h('a', { class: 'drawer-avatar', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' }, avatarContent());
   drawerEl = h('aside', { class: 'drawer', id: 'drawer', 'aria-label': 'Approx navigation' },
-    h('div', { class: 'drawer-head' }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('b', { class: 'grow' }, 'Approx'),
+    h('div', { class: 'drawer-head' }, h('a', { class: 'drawer-brand', href: '#/', onclick: () => newChat() }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
+      h('a', { class: 'icon-btn', href: '#/history?search', 'aria-label': 'Search', title: 'Search conversations' }, icon('search')),
       h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
-    h('button', { class: 'btn primary block drawer-new', onclick: () => { closeDrawer(); newChat(); } }, icon('plus'), 'New chat'),
-    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => x ? h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2])) : h('hr', { class: 'drawer-sep' })),
+    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]))),
       // FAB 500X Code appears only for accounts holding the (server-checked) private grant.
       fabWorkspace() ? h('a', { href: '#/fab500x', 'data-route': '#/fab500x', class: 'drawer-fab' }, icon('shield'), h('span', {}, 'FAB 500X Code')) : null),
-    h('div', { class: 'drawer-label' }, 'Recents'), recentEl,
-    h('a', { class: 'drawer-more', href: '#/sessions' }, 'All sessions', icon('chevron')),
-    h('a', { class: 'drawer-more', href: '#/history' }, 'Chat history', icon('chevron')),
-    h('a', { class: 'drawer-user', href: '#/settings/profile' }, h('span', { class: 'avatar' }, initials),
-      h('span', { class: 'grow' }, h('b', {}, state.user.display_name || state.user.email.split('@')[0]), h('span', { class: 'small muted' }, `${state.user.plan} plan`))));
+    h('hr', { class: 'drawer-sep' }),
+    h('div', { class: 'drawer-label' }, h('span', {}, 'Recents'), h('a', { href: '#/history', class: 'drawer-all' }, 'All')), recentEl,
+    h('div', { class: 'drawer-foot' }, avatarEl,
+      h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); newChat(); } }, icon('plus'), 'New session')));
+  // Full-width sidebar on phones (reference screen 3): swipe left to close.
+  let sx = null; let sy = null;
+  drawerEl.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  drawerEl.addEventListener('touchend', (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; const dy = Math.abs(e.changedTouches[0].clientY - sy); if (dx < -60 && dy < 60) closeDrawer(); sx = null; }, { passive: true });
   const scrim = h('div', { class: 'drawer-scrim', onclick: closeDrawer });
   mainEl = h('main', { class: 'main', id: 'main' });
   composerEl = h('div', { class: 'composer-wrap' });
@@ -469,6 +493,7 @@ function shell(renderMain, { composer = true } = {}) {
   }
   shellEl.classList.toggle('is-chat', composer);
   headActions.replaceChildren();
+  setHeaderBack(null);
   setHeaderTitle(composer ? (state.chat?.title || 'New chat') : pageTitle(route));
   refreshUnread(false);   // menu badge stays current on desktop, where the menu is always visible
   mainEl.scrollTop = 0;
@@ -483,26 +508,44 @@ export function setHeaderTitle(t) {
   document.title = t && t !== 'New chat' ? `${t} · Approx AI` : 'Approx AI';
   if (moreBtn) moreBtn.classList.toggle('hidden', !state.chat?.id || !location.hash.startsWith('#/c/'));
 }
+/** Sub-pages (reference screens 12–30): a back arrow replaces the menu button; null restores the menu. */
+export function setHeaderBack(href) {
+  if (!navBtn) return;
+  navBtn.classList.toggle('back-btn', !!href);
+  navBtn.setAttribute('aria-label', href ? 'Back' : 'Open menu');
+  navBtn.replaceChildren(icon(href ? 'arrowleft' : 'menu'));
+  navBtn.onclick = href ? () => go(href) : openDrawer;
+}
+/** The person's avatar: their photo, or their initial on Approx green. */
+export function avatarContent() {
+  const u = state.user;
+  if (u?.avatar_file_id) return h('img', { src: `/api/files/${encodeURIComponent(u.avatar_file_id)}/download`, alt: '' });
+  return h('span', {}, ((u?.full_name || u?.display_name || u?.email || '?').trim()[0] || '?').toUpperCase());
+}
+export function refreshAvatar() { avatarEl?.replaceChildren(avatarContent()); }
 /** Right side of the header for the current page (cleared on every navigation). */
 export function setHeaderActions(...nodes) { headActions?.replaceChildren(...nodes.filter(Boolean)); }
 /** Chat header actions: an empty chat offers the temporary-chat switch; an open chat offers New chat + its menu. */
 function chatHeaderActions() {
   if (!headActions) return;
   if (state.chat?.id) {
-    setHeaderActions(state.chat.temporary ? h('span', { class: 'temp-badge', title: 'Not saved to history' }, icon('ghost'), 'Temporary') : null,
+    setHeaderActions(state.chat.temporary ? h('span', { class: 'temp-badge', title: 'Not saved to history' }, icon('ghost'), 'Incognito') : null,
       h('button', { class: 'icon-btn', 'aria-label': 'New chat', title: 'New chat (Ctrl+K)', onclick: newChat }, icon('edit')), moreBtn);
     moreBtn.classList.remove('hidden');
+  } else if (state.temporary) {
+    setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Close incognito chat', title: 'Close incognito chat', onclick: () => { state.temporary = false; chatHeaderActions(); renderMessages(); renderComposer(); } }, icon('close')));
   } else {
-    setHeaderActions(h('button', { class: 'icon-btn ghost-btn', 'aria-label': 'Temporary chat', 'aria-pressed': String(!!state.temporary),
-      title: state.temporary ? 'Temporary chat is on — not saved to history' : 'Temporary chat (not saved to history)',
-      onclick: () => { state.temporary = !state.temporary; chatHeaderActions(); renderMessages(); toast(state.temporary ? 'Temporary chat — not saved to history or memory' : 'Temporary chat off', 2200); } }, icon('ghost')));
+    setHeaderActions(h('button', { class: 'icon-btn ghost-btn', 'aria-label': 'Incognito chat', title: 'Incognito chat — not saved to history or memory',
+      onclick: () => { state.temporary = true; chatHeaderActions(); renderMessages(); renderComposer(); } }, icon('ghost')));
   }
+  shellEl?.classList.toggle('incognito', !!(state.temporary || state.chat?.temporary));
+  shellEl?.classList.toggle('has-chat', !!state.chat?.id);
 }
 
 /** Unread notifications next to "Notifications" in the menu (from the server). */
 let unreadAt = 0;
 export async function refreshUnread(force = true) {
-  const link = drawerEl?.querySelector('a[data-route="#/settings"]');
+  const link = avatarEl;
   if (!link || (!force && Date.now() - unreadAt < 2_000)) return;
   unreadAt = Date.now();
   try {
@@ -534,13 +577,19 @@ export function refreshRecent(force = false) {
   if (force) invalidate('/api/recents');
   const LINK = { chat: (x) => `#/c/${x.id}`, artifact: (x) => `#/workspace/${x.id}`, scheduled: () => '#/scheduled' };
   const TAG = { chat: 'Chat', co_approx: 'Approx Work', code: 'Code', education: 'Education', artifact: 'Artifact', scheduled: 'Scheduled' };
+  const ICONS = { chat: 'chat', co_approx: 'work', code: 'codebr', education: 'doc', artifact: 'layers', scheduled: 'clock' };
   const draw = (r) => recentEl.replaceChildren(...(r.recents.length ? r.recents.map((x) => h('a', { href: (LINK[x.type] || ((y) => `#/s/${y.id}`))(x),
-    class: `recent-item${state.chat?.id === x.id ? ' active' : ''}`, title: x.title }, x.title, h('span', { class: 'recent-tag' }, TAG[x.type] || '')))
+    class: `recent-item${state.chat?.id === x.id ? ' active' : ''}`, title: `${x.title} · ${TAG[x.type] || ''}` }, h('span', { class: 'recent-icon', 'aria-hidden': 'true' }, icon(ICONS[x.type] || 'chat')),
+    h('span', { class: 'recent-title' }, x.title), x.status === 'running' ? h('span', { class: 'recent-dot', 'aria-label': 'Running' }) : null))
     : [h('div', { class: 'small muted pad' }, 'Nothing yet.')]));
   if (!recentEl.childElementCount) recentEl.replaceChildren(...[1, 2, 3, 4].map(() => h('div', { class: 'skeleton line' })));
   cached('/api/recents', 15_000, draw).then(draw).catch(() => recentEl.replaceChildren(h('div', { class: 'small muted pad' }, 'Could not load recents.')));
 }
-export function setMain(...nodes) { mainEl.replaceChildren(...nodes); }
+export function setMain(...nodes) { mainSeq++; mainEl.replaceChildren(...nodes); }
+
+function pageSkeleton() {
+  return h('div', { class: 'page page-skeleton', role: 'status', 'aria-label': 'Loading' }, ...[0, 1, 2, 3, 4].map(() => h('div', { class: 'skeleton card-sk' })));
+}
 export function hideComposer() { composerEl.classList.add('hidden'); }
 
 export function modeLabel(mode = state.mode) {
@@ -553,7 +602,7 @@ export function modelLabel() {
 }
 function updateIndicator() {
   const el = document.getElementById('model-indicator'); if (el) el.textContent = modelLabel();
-  const c = document.getElementById('model-chip'); if (c) c.replaceChildren(h('span', { class: 'dot' }), h('b', {}, modelLabel()), h('span', { class: 'mode-tag' }, modeLabel()), icon('chevron'));
+  const c = document.querySelector('#model-chip .sub'); if (c) c.textContent = `${modelLabel()} · ${modeLabel()}`;
   // Keep every mode toggle on screen (composer + model sheet) showing the same selected mode.
   for (const b of document.querySelectorAll('.mode-toggle button[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
 }
@@ -691,13 +740,19 @@ function openChatMenu() {
 function renderMessages() {
   const list = h('div', { class: 'messages', id: 'messages' });
   if (!state.messages.length) {
-    // Welcome (reference screen 1): the Approx mark and one greeting line, centred; nothing else competes with the composer.
     const n = firstName({ displayName: state.user.display_name, email: state.user.email });
     list.classList.add('empty');
-    list.append(h('div', { class: 'welcome' }, h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
-      h('h1', { class: 'greet' }, `Peace be upon you${n ? `, ${n}` : ''}`),
-      state.temporary ? h('p', { class: 'temp-note' }, icon('ghost'), 'Temporary chat — not saved to history or memory') : null,
-      !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
+    if (state.temporary) {
+      // Incognito chat (reference screen 2): label under the header, ghost mark, what it means, Learn more.
+      list.append(h('div', { class: 'incognito-label' }, 'Incognito chat'), h('div', { class: 'welcome incognito' }, h('span', { class: 'incognito-mark', 'aria-hidden': 'true' }, icon('ghostfill')),
+        h('p', { class: 'incognito-text' }, 'Incognito chats stay out of your history, memory, and search, and aren’t used to train Approx.'),
+        h('a', { class: 'incognito-more', href: '#/settings/privacy' }, 'Learn more')));
+    } else {
+      // Welcome (reference screen 1): the Approx mark and one greeting line, centred.
+      list.append(h('div', { class: 'welcome' }, h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
+        h('h1', { class: 'greet' }, `Peace be upon you${n ? `, ${n}` : ''}`),
+        !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
+    }
   }
   for (const m of state.messages) list.append(messageEl(m));
   // A thread of a Work / Code / Education session: one tap back to its session (threads, tasks, files, tools).
@@ -785,6 +840,11 @@ function messageEl(m) {
   const figs = imageFigures(m);
   const actions = h('div', { class: 'actions' },
     h('button', { 'aria-label': 'Copy', title: 'Copy', onclick: () => { navigator.clipboard.writeText(m.content); toast('Copied'); } }, icon('copy')),
+    !isUser && 'speechSynthesis' in window ? h('button', { 'aria-label': 'Read aloud', title: 'Read aloud', onclick: (e) => {
+      const b = e.currentTarget;
+      if (b.getAttribute('aria-pressed') === 'true') { speechSynthesis.cancel(); b.setAttribute('aria-pressed', 'false'); return; }
+      b.setAttribute('aria-pressed', 'true'); speak(m.content, { onEnd: () => b.setAttribute('aria-pressed', 'false') });
+    } }, icon('play2')) : null,
     !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => regenerate((m.attachments || []).some((a) => a.generated) ? 'image' : null) }, icon('refresh')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
@@ -836,21 +896,34 @@ function renderComposer() {
   const send = h('button', { class: 'round send', 'aria-label': 'Send', disabled: true }, icon('send'));
   const chips = h('div', { class: 'att-chips', id: 'att-chips' });
   const toolChip = h('div', { class: 'tool-chips' });
+  // Empty composer: the black button is Voice (dictate one turn, send it, read the reply aloud); with text it sends.
+  const voiceOK = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && 'speechSynthesis' in window;
   const sync = () => {
     ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.4) + 'px';
-    send.disabled = !state.streaming && !ta.value.trim();
+    const empty = !ta.value.trim();
+    const voice = voiceOK && empty && !state.streaming;
+    send.classList.toggle('voice', voice);
+    if (!state.streaming) { send.replaceChildren(icon(voice ? 'waveform' : 'send')); send.setAttribute('aria-label', voice ? 'Voice' : 'Send'); }
+    send.disabled = !state.streaming && empty && !voiceOK;
   };
   ta.addEventListener('input', sync);
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!send.disabled) send.click(); } });
   send.addEventListener('click', () => {
     if (state.streaming) { state.streaming.abort(); return; }
-    const text = ta.value.trim(); if (!text) return;
+    const text = ta.value.trim();
+    if (!text) {   // Voice: dictate now; when dictation ends with words, send and read the answer aloud
+      if (!send.classList.contains('voice')) return;
+      state.voiceTurn = true; toast('Listening… tap the mic or pause to finish', 2000);
+      document.querySelector('.composer .mic')?.startDictation?.();
+      return;
+    }
     ta.value = ''; sync(); sendMessage(text, send);
   });
   const renderChips = () => chips.replaceChildren(...state.attachments.map((a) => h('span', { class: 'chip' }, icon(a.kind === 'image' ? 'image' : 'file'), `${a.filename} · ${fmtBytes(a.size)}`,
     h('button', { 'aria-label': `Remove ${a.filename}`, onclick: () => { state.attachments = state.attachments.filter((x) => x.id !== a.id); renderChips(); } }, '×'))));
   renderChips();
-  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want', null: 'Type a message' };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want', null: SR ? 'Type or hold to talk' : 'Type a message' };
   const TOOL = { research: ['globe', 'Research'], image: ['wand', 'Image'] };
   function setTool(t) {
     state.tool = t;
@@ -867,6 +940,21 @@ function renderComposer() {
   updateIndicator();
   sync();
 }
+/** Read text aloud with the device voice, using Settings → Voice and dictation (style, language, speed). */
+const VOICE_STYLE = { buttery: 1.0, airy: 1.18, mellow: 0.86, glassy: 1.08, rounded: 0.94 };
+export function speak(text, { onEnd } = {}) {
+  if (!('speechSynthesis' in window)) { toast('Reading aloud is not supported in this browser.'); return null; }
+  const p = state.settings?.prefs || {};
+  const plain = String(text).replace(/```[\s\S]*?```/g, ' code block. ').replace(/[#*_`>|]/g, ' ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 6000);
+  const u = new SpeechSynthesisUtterance(plain);
+  const lang = p.voice_language === 'ur' || (p.voice_language === 'auto' && /[\u0600-\u06FF]/.test(plain)) ? 'ur-PK' : 'en-US';
+  u.lang = lang; u.rate = { slow: 0.85, normal: 1, fast: 1.2 }[p.voice_speed || 'normal']; u.pitch = VOICE_STYLE[p.voice_style || 'buttery'] || 1;
+  const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith(lang.slice(0, 2))); if (v) u.voice = v;
+  u.onend = () => onEnd?.(); u.onerror = () => onEnd?.();
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+  return u;
+}
+
 /**
  * Voice input with the browser's own speech recognition (not rendered where the browser has none — no fake mic).
  * Stable dictation: continuous mode; if the browser ends a session the person did not stop (silence / time limit),
@@ -885,8 +973,9 @@ function micButton(ta, sync) {
   const tick = () => { const s = Math.floor((total + (paused ? 0 : Date.now() - startedAt)) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const setListening = (on) => { btn.classList.toggle('listening', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop listening' : 'Voice input'); bar.classList.toggle('hidden', !on); };
   const session = () => {
-    rec = new SR(); rec.interimResults = true; rec.continuous = true;
-    rec.lang = state.user?.language === 'ur' ? 'ur-PK' : (navigator.language || 'en-US');
+    rec = new SR(); rec.interimResults = true; rec.continuous = !state.voiceTurn;   // a voice turn ends at the first pause
+    const dl = state.settings?.prefs?.dictation_language;
+    rec.lang = dl && dl !== 'auto' ? dl : state.user?.language === 'ur' ? 'ur-PK' : (navigator.language || 'en-US');
     base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
     const began = Date.now();
     rec.onresult = (e) => { let t2 = ''; for (const r of e.results) t2 += r[0].transcript; ta.value = base + t2; sync(); };
@@ -897,27 +986,41 @@ function micButton(ta, sync) {
     rec.onend = () => {
       rec = null;
       // The browser ended it (pause in speech, time limit) but the person is still dictating: continue seamlessly.
-      if (wanted && !paused && Date.now() - began > 2000) { try { session(); return; } catch { /* fall through */ } }
-      if (!paused) { wanted = false; clearInterval(timer); setListening(false); ta.focus(); }
+      if (wanted && !paused && !state.voiceTurn && Date.now() - began > 2000) { try { session(); return; } catch { /* fall through */ } }
+      if (!paused) { wanted = false; clearInterval(timer); setListening(false); ta.focus(); voiceTurnDone(); }
     };
     rec.start();
   };
   function finish(keep) {
     wanted = false; paused = false; clearInterval(timer);
     if (rec) rec.stop();
-    if (!keep) { ta.value = before; sync(); }
+    if (!keep) { ta.value = before; sync(); state.voiceTurn = false; }
     setListening(false); ta.focus();
+    if (keep && !rec) voiceTurnDone();
+  }
+  // Voice (empty-composer button): the dictated words are sent and the reply is read aloud.
+  function voiceTurnDone() {
+    if (!state.voiceTurn) return;
+    state.voiceTurn = false;
+    if (ta.value.trim()) { state.speakNext = true; document.querySelector('.composer .send')?.click(); }
   }
   pauseBtn.addEventListener('click', () => {
     if (!paused) { paused = true; total += Date.now() - startedAt; pauseBtn.textContent = 'Resume'; if (rec) rec.stop(); }
     else { paused = false; startedAt = Date.now(); pauseBtn.textContent = 'Pause'; try { session(); } catch { finish(true); } }
     tick();
   });
-  btn.addEventListener('click', () => {
+  // Hold to talk (reference composer "Type or hold to talk"): pressing and holding records until release.
+  let holdTimer = null; let held = false;
+  btn.addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { if (wanted) return; held = true; btn.click(); }, 380); });
+  const release = () => { clearTimeout(holdTimer); if (held) { held = false; setTimeout(() => finish(true), 250); } };
+  btn.addEventListener('pointerup', release); btn.addEventListener('pointerleave', release);
+  btn.addEventListener('click', (e) => {
+    if (held && e.isTrusted) return;   // the press already started recording
     if (wanted || paused) return finish(true);
     before = ta.value; wanted = true; paused = false; total = 0; startedAt = Date.now(); pauseBtn.textContent = 'Pause';
     try { session(); setListening(true); timer = setInterval(tick, 500); tick(); } catch { wanted = false; setListening(false); }
   });
+  btn.startDictation = () => { if (!wanted) btn.click(); };
   return h('span', { class: 'mic-wrap' }, bar, btn);
 }
 
@@ -985,6 +1088,7 @@ async function sendMessage(text, sendBtn) {
         const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now(),
           activity: act.el.isConnected ? act.summary() : null };
         state.messages.push(msg); live.replaceWith(messageEl(msg));
+        if (state.speakNext) { state.speakNext = false; speak(msg.content); }
       },
       error: (e) => { throw new ApiError(500, { error: e }); },
     }, ctrl.signal);
@@ -1000,7 +1104,7 @@ async function sendMessage(text, sendBtn) {
     clearTimeout(idle);
     state.streaming = null;
     const b = document.querySelector('.round.send');
-    if (b) { b.replaceChildren(icon('send')); b.setAttribute('aria-label', 'Send'); b.disabled = !document.getElementById('prompt')?.value.trim(); }
+    if (b) { b.replaceChildren(icon('send')); b.setAttribute('aria-label', 'Send'); b.disabled = !document.getElementById('prompt')?.value.trim(); document.getElementById('prompt')?.dispatchEvent(new Event('input')); }
     const note = document.querySelector('.composer-note'); if (note) note.textContent = usageNote();
   }
 }
@@ -1057,8 +1161,10 @@ function openPlusMenu(renderChips, ta, setTool) {
       h('span', { class: 'grow' }, h('span', { class: 'title' }, label), sub ? h('span', { class: 'sub' }, sub) : null), icon('chevron'));
     const perm = state.settings?.permissions_mode === 'automatic' ? 'Automatic' : 'Manual';
     s.append(h('div', { class: 'list' },
-      setTool ? item('globe', 'Research the web', 'Search, open and read pages; answer with sources', () => setTool('research')) : null,
-      setTool ? item('wand', 'Create an image', 'Generate an image from a description', () => setTool('image')) : null,
+      h('button', { class: 'list-item', id: 'model-chip', 'aria-label': 'Select model and mode', onclick: () => { close(); openModelPicker(); } }, h('span', { class: 'li-icon' }, icon('spark')),
+        h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Model'), h('span', { class: 'sub' }, `${modelLabel()} · ${modeLabel()}`)), icon('chevron')),
+      setTool && state.settings?.prefs?.cap_research !== false ? item('globe', 'Research the web', 'Search, open and read pages; answer with sources', () => setTool('research')) : null,
+      setTool && state.settings?.prefs?.cap_image !== false ? item('wand', 'Create an image', 'Generate an image from a description', () => setTool('image')) : null,
       item('image', 'Photo', 'Choose images from your gallery', () => pickFiles('image/*', renderChips)),
       item('file', 'Files', 'Documents, code, data, PDFs', () => pickFiles(ACCEPT.file, renderChips)),
       item('camera', 'Camera', 'Take a photo', () => pickFiles('image/*', renderChips, { capture: 'environment' })),

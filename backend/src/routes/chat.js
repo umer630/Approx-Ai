@@ -12,6 +12,7 @@ import * as storage from '../storage.js';
 import { runResearch } from '../research.js';
 import { generateImage, imageBackend, wantsImage } from '../imagegen.js';
 import { runChatTools } from '../chattools.js';
+import { readPrefs } from '../prefs.js';
 
 async function ownChat(userId, id) {
   const c = await one('SELECT * FROM chats WHERE id = ? AND user_id = ?', id, userId);
@@ -209,6 +210,10 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   let routeSent = false;
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableEnded) abort.abort(); }); // client went away → stop upstream generation
+  // Settings → Capabilities switches are enforced here (not only hidden in the app).
+  const caps = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', user.id))?.prefs);
+  if (tool === 'research' && !caps.cap_research) throw new HttpError(403, 'capability_off', 'Research is turned off in Settings → Capabilities.');
+  if (tool === 'image' && !caps.cap_image) throw new HttpError(403, 'capability_off', 'Image generation is turned off in Settings → Capabilities.');
   // The question is saved right away, so History shows it at once (not only after the whole answer). If no answer
   // starts at all, it is rolled back (the client shows the error with Retry, and a retry must not duplicate it).
   // status 'pending': visible in History, not yet part of the model's conversation context (no duplicate prompt).
@@ -230,7 +235,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     routeInfo = r;
   };
   const onDelta = (d) => { sendRoute(); streamed += d; emit('delta', { text: d }); };
-  const kind = tool === 'research' ? 'research' : (tool === 'image' || (!tool && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
+  const kind = tool === 'research' ? 'research' : (tool === 'image' || (!tool && caps.cap_image && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
   try {
     let result;
     let asstAttachments = [];
@@ -246,7 +251,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
         research: { sources: r.sources, failed: r.failed } };
     } else {
       // Connector tools enabled for this chat run first (real calls with the person's own credentials).
-      const tools = await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
+      const tools = !caps.cap_connector_tools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,

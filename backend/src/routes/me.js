@@ -2,7 +2,7 @@
 // the signed-in person's own account activity. Every query is scoped to the caller (user_id = the session's user).
 import { one, all, run, now, tx, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, clientIp } from '../http.js';
-import { requireUser } from '../security.js';
+import { requireUser, rateLimit } from '../security.js';
 import { usageSummary } from '../quota.js';
 
 const FEEDBACK_CATEGORIES = ['bug', 'idea', 'model_quality', 'billing', 'other'];
@@ -89,6 +89,49 @@ export function registerMeRoutes(r) {
     const totals = await one('SELECT COUNT(*) requests FROM usage_events WHERE user_id = ?', u.id);
     sendJson(res, 200, { ...summary, by_model: byModel, tokens, daily: days, all_time_requests: totals.requests,
       token_note: 'Token counts are recorded by model backends that report them; requests are always counted.' });
+  });
+
+  // Time and focus (Settings): when the person works with Approx — last 30 days of their own messages.
+  r.get('/api/me/activity', async (req, res, ctx, p, url) => {
+    const u = requireUser(ctx);
+    const tz = Math.max(-840, Math.min(840, Number(url.searchParams.get('tz')) || 0));   // minutes east of UTC
+    const day = 86_400_000; const since = now() - 30 * day;
+    const rows = await all("SELECT created_at FROM messages WHERE user_id = ? AND role = 'user' AND created_at >= ?", u.id, since);
+    const local = rows.map((r) => r.created_at + tz * 60_000);
+    const byDay = {}; const byHour = Array(24).fill(0);
+    for (const t of local) { const d = new Date(t).toISOString().slice(0, 10); byDay[d] = (byDay[d] || 0) + 1; byHour[new Date(t).getUTCHours()]++; }
+    const days = Array.from({ length: 30 }, (_, i) => { const d = new Date(now() + tz * 60_000 - (29 - i) * day).toISOString().slice(0, 10); return { date: d, messages: byDay[d] || 0 }; });
+    let streak = 0; for (let i = days.length - 1; i >= 0 && days[i].messages > 0; i--) streak++;
+    const active = days.filter((d) => d.messages > 0).length;
+    const busiest = byHour.some((n) => n) ? byHour.indexOf(Math.max(...byHour)) : null;
+    sendJson(res, 200, { total: rows.length, active_days: active, streak, busiest_hour: busiest, per_active_day: active ? Math.round(rows.length / active) : 0, days, hours: byHour });
+  });
+
+  // Reflect (Settings): themes across the person's own conversations in a period, written by the model from
+  // the titles and opening questions of those chats. Cached 6 hours; ?refresh=1 recomputes.
+  r.get('/api/reflect', async (req, res, ctx, p, url) => {
+    const u = requireUser(ctx);
+    const range = ['week', 'month', 'year'].includes(url.searchParams.get('range')) ? url.searchParams.get('range') : 'month';
+    const { lastCheck, recordCheck } = await import('../capchecks.js');
+    const key = `reflect:${u.id}:${range}`;
+    const cached = await lastCheck(key);
+    if (cached?.ok && url.searchParams.get('refresh') !== '1' && Date.now() - cached.checked_at < 6 * 3600_000) return sendJson(res, 200, { ...cached.detail, cached: true });
+    const span = { week: 7, month: 30, year: 365 }[range] * 86_400_000;
+    const chats = await all(`SELECT c.title, (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.chat_id = c.id AND m.role = 'user' ORDER BY m.created_at LIMIT 1) first
+      FROM chats c WHERE c.user_id = ? AND c.deleted_at IS NULL AND c.temporary = 0 AND c.updated_at >= ? ORDER BY c.updated_at DESC LIMIT 60`, u.id, now() - span);
+    if (chats.length < 2) return sendJson(res, 200, { range, themes: [], chats_considered: chats.length, note: 'Not enough conversations in this period yet.' });
+    await rateLimit(`reflect:${u.id}`, 10, 3_600_000);
+    const list = chats.map((c, i) => `${i + 1}. ${c.title}${c.first && c.first !== c.title ? ` — ${c.first.replace(/\s+/g, ' ')}` : ''}`).join('\n');
+    const { complete } = await import('../engine.js');
+    let text = '';
+    const r2 = await complete({ user: u, chat: null, source: 'reflect', requestId: ctx.requestId, history: [], skipMemoryCapture: true, requestedModel: 'auto', requestedMode: 'low', onDelta: (d) => { text += d; },
+      text: `These are the person's own conversations from the past ${range}:\n${list}\n\nFind the 3 to 5 main themes or patterns. Reply with ONLY JSON: {"themes":[{"title":"short theme","summary":"one or two sentences, in second person"}]}. Use only what the list shows; do not invent.` });
+    const out = r2.text ?? text;
+    let themes = [];
+    try { themes = (JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] || '{}').themes || []).slice(0, 6).map((t) => ({ title: String(t.title || '').slice(0, 80), summary: String(t.summary || '').slice(0, 400) })).filter((t) => t.title); } catch { themes = []; }
+    const value = { range, themes, chats_considered: chats.length, generated_at: Date.now() };
+    if (themes.length) await recordCheck(key, true, value);
+    sendJson(res, 200, themes.length ? value : { ...value, note: 'Approx could not find clear themes this time. Try again.' });
   });
 
   // The person's own account activity (sign-ins, password/email changes…). No IP addresses or internal details.
