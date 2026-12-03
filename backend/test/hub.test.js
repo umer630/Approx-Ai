@@ -30,6 +30,7 @@ test('devices: pair with a one-time code, the real agent runs a Code command fro
   let agentOut = ''; agent.stdout.on('data', (d) => { agentOut += d; }); agent.stderr.on('data', (d) => { agentOut += d; });
   const dev = await until(async () => (await req('GET', '/api/devices', { token: u.token })).data.devices.find((d) => d.status === 'connected'), 'device connected');
   assert.equal(dev.name, 'Work laptop'); assert.equal(dev.online, true);
+  await until(() => fs.existsSync(path.join(dir, 'conf.json')), 'agent saved its config');   // written right after the claim response
   assert.equal(fs.statSync(path.join(dir, 'conf.json')).mode & 0o777, 0o600, 'token file readable only by the owner');
   assert.equal((await req('POST', '/api/device/claim', { body: { code: p.data.pairing_code } })).status, 401, 'a code works once');
   const pr = (await req('POST', '/api/workspaces/code/projects', { token: u.token, body: { name: 'dev-repo' } })).data.project;
