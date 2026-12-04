@@ -382,19 +382,29 @@ async function connectors() {
   } catch (e) { list.replaceChildren(errLine(e)); }
 }
 // Per-tool permission levels: Always allow / Needs approval / Blocked (enforced on the server for every chat).
+// Server setup for an administrator: which variables are missing (names only), the exact redirect URI and the steps.
+function setupBox(c) {
+  const st = c.setup;
+  return h('div', { class: 'cx-setup' }, h('h3', {}, `Set up on the server (${st.provider})`),
+    st.missing.length ? h('p', {}, h('b', {}, 'Missing: '), st.missing.join(', ')) : null,
+    h('p', { class: 'small' }, 'Redirect URI: ', h('code', {}, st.redirect_uri)),
+    h('p', { class: 'small' }, 'Permissions (scopes): ', h('code', {}, c.scopes_requested.join(' '))),
+    h('ol', { class: 'small' }, st.steps.map((x) => h('li', {}, x))),
+    h('a', { class: 'small', href: st.console, target: '_blank', rel: 'noopener' }, `Open ${st.provider} developer console`));
+}
 const LEVELS = [['always', 'Always allow'], ['ask', 'Needs approval'], ['blocked', 'Blocked']];
 function toolLevels(key, tools) {
   const box = h('div', { class: 'list tool-levels' }, h('p', { class: 'muted small' }, 'Loading tool permissions…'));
   api('/api/tool-permissions').then((r) => {
     const cur = new Map(r.levels.filter((x) => x.connector_key === key).map((x) => [x.tool, x.level]));
     box.replaceChildren(...tools.map((t) => {
-      const sel = h('select', { class: 'st-input tool-level', 'aria-label': `Permission for ${t.name}` }, LEVELS.map(([v, l]) => h('option', { value: v, selected: (cur.get(t.name) || 'always') === v || undefined }, l)));
+      const sel = h('select', { class: 'st-input tool-level', 'aria-label': `Permission for ${t.name}` }, LEVELS.map(([v, l]) => h('option', { value: v, selected: (cur.get(t.name) || t.default_level || 'always') === v || undefined }, l)));
       sel.addEventListener('change', async () => {
-        const prev = cur.get(t.name) || 'always';
+        const prev = cur.get(t.name) || t.default_level || 'always';
         try { await api('/api/tool-permissions', { method: 'PUT', body: { connector_key: key, tool: t.name, level: sel.value } }); cur.set(t.name, sel.value); toast(`${t.name}: ${LEVELS.find((x) => x[0] === sel.value)[1]}`); }
         catch (e) { sel.value = prev; toast(e.message); }
       });
-      return h('div', { class: 'list-item static' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, t.description || '')), sel);
+      return h('div', { class: 'list-item static' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, `${t.write ? 'Changes something on the service. ' : 'Read only. '}${t.description || ''}`)), sel);
     }));
   }).catch((e) => box.replaceChildren(errLine(e)));
   return [h('h3', { class: 'tool-levels-h' }, 'Tool permissions'), h('p', { class: 'muted small' }, 'Always allow: runs when needed. Needs approval: Approx asks you first, every time. Blocked: never used.'), box];
@@ -502,7 +512,8 @@ async function connectorDetail() {
     c.last_checked_at ? h('div', {}, h('span', { class: 'muted' }, 'Last checked: '), ago(c.last_checked_at)) : null,
     h('div', {}, h('span', { class: 'muted' }, 'Sign-in renewal: '), c.refreshable ? 'renews automatically' : c.token_expires_at ? `expires ${new Date(c.token_expires_at).toLocaleString()}` : 'does not expire'),
     c.last_error && c.status !== 'connected' ? h('div', { class: 'alert error' }, c.status === 'expired' ? `${c.name} no longer accepts the saved sign-in. Reconnect to keep using it.` : 'The last check failed. Try again later.') : null,
-  ] : [h('p', { class: 'muted' }, c.status === 'needs_setup' ? 'This connector cannot be connected yet: an administrator must add its sign-in app (OAuth client) to the Approx server. Nothing is shown as connected until that is done and you sign in.' : 'Not connected. Connecting opens the provider’s own sign-in and consent screen; Approx never sees your password.')]).filter(Boolean));
+  ] : [h('p', { class: 'muted' }, c.status === 'needs_setup' ? 'This connector cannot be connected yet: an administrator must add its sign-in app (OAuth client) to the Approx server. Nothing is shown as connected until that is done and you sign in.' : 'Not connected. Connecting opens the provider’s own sign-in and consent screen; Approx never sees your password.'),
+    c.status === 'needs_setup' && c.setup ? setupBox(c) : null]).filter(Boolean));
   drawHealth();
   const actions = h('div', { class: 'row wrap cx-actions' });
   const drawActions = () => actions.replaceChildren(...[

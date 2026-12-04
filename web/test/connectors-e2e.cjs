@@ -47,6 +47,11 @@ const S = process.env.S || os.tmpdir();
   await p.locator('.st-search').fill('git'); ok('search filters', (await p.locator('.cx-card').count()) === 2, String(await p.locator('.cx-card').count())); // GitHub + "Add custom"
   await p.locator('.st-search').fill('');
   await p.screenshot({ path: path.join(S, 'cx-1-directory.png') });
+  await p.goto(BASE + '/#/settings/connector?id=slack'); await p.waitForSelector('.cx-setup');
+  const setup = await p.locator('.cx-setup').innerText();
+  ok('needs setup → exact variables, redirect URI and steps (no values)', /SLACK_OAUTH_CLIENT_ID \/ SLACK_OAUTH_CLIENT_SECRET/.test(setup) && /\/api\/connectors\/oauth\/callback/.test(setup) && /search:read/.test(setup), setup);
+  ok('needs setup → no Connect button', !(await p.locator('.cx-actions button:text-is("Connect")').count()));
+  await p.goto(BASE + '/#/settings/connectors-browse'); await p.waitForSelector('.cx-card');
 
   // 2. Details → Connect through the provider's consent redirect.
   await card('GitHub').click(); await p.waitForSelector('.cx-detail .cx-head');

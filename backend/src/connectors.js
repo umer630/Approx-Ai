@@ -30,10 +30,22 @@ export const CONNECTORS = [
   { id: 'github', name: 'GitHub', description: 'Repositories, issues and pull requests', icon: 'code', category: 'Development', access: ['See your profile', 'Read and write your repositories, issues and pull requests (GitHub has no read-only repository scope)', 'Approx asks before any change when a tool is set to Needs approval'], env: 'GITHUB_OAUTH',
     authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', pkce: false,
     scopes: ['read:user', 'repo'], test: { url: 'https://api.github.com/user', label: (j) => j.login } },
-  { id: 'slack', name: 'Slack', description: 'Read channels and messages', icon: 'chat', category: 'Communication', access: ['List public channels', 'Read messages in public channels', 'See people in your workspace'], env: 'SLACK_OAUTH',
+  { id: 'slack', name: 'Slack', description: 'Read channels and messages', icon: 'chat', category: 'Communication', access: ['List public channels', 'Read messages in public channels', 'Search messages you can see', 'See people in your workspace', 'Cannot send messages'], env: 'SLACK_OAUTH',
     authorize: 'https://slack.com/oauth/v2/authorize', token: 'https://slack.com/api/oauth.v2.access', pkce: false, scopeParam: 'user_scope',
-    scopes: ['channels:read', 'channels:history', 'users:read'], test: { url: 'https://slack.com/api/auth.test', label: (j) => j.team } },
+    scopes: ['channels:read', 'channels:history', 'users:read', 'search:read'], test: { url: 'https://slack.com/api/auth.test', label: (j) => j.team } },
 ];
+// What an administrator does to make a connector available (shown in the app; names only, never values).
+export const SETUP = {
+  GOOGLE_OAUTH: { provider: 'Google Cloud', console: 'https://console.cloud.google.com/apis/credentials', env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
+    steps: ['Google Cloud Console → APIs & Services → enable the API for this connector (Drive, Gmail, Calendar or Meet REST API).',
+      'OAuth consent screen: add the scopes listed below; while the app is in Testing, add each person as a test user.',
+      'Credentials → Create OAuth client ID → Web application → add the redirect URI shown here exactly.',
+      'In Vercel → Project → Settings → Environment Variables, add the variables listed, then redeploy.'] },
+  GITHUB_OAUTH: { provider: 'GitHub', console: 'https://github.com/settings/developers', env: ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
+    steps: ['GitHub → Settings → Developer settings → OAuth Apps → New OAuth App.', 'Authorization callback URL: the redirect URI shown here.', 'Generate a client secret.', 'In Vercel, add the variables listed, then redeploy.'] },
+  SLACK_OAUTH: { provider: 'Slack', console: 'https://api.slack.com/apps', env: ['SLACK_OAUTH_CLIENT_ID', 'SLACK_OAUTH_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
+    steps: ['api.slack.com/apps → Create New App → From scratch.', 'OAuth & Permissions → Redirect URLs: add the redirect URI shown here.', 'User Token Scopes: add the scopes listed below.', 'Basic Information → copy Client ID and Client Secret; in Vercel, add the variables listed, then redeploy.'] },
+};
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
 export function oauthApp(def) {
@@ -141,42 +153,126 @@ async function getJsonAuth(url, token, extra = {}) {
   if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
   return r.json();
 }
+const repoPath = (r) => { const v = String(r || ''); if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v)) throw new HttpError(400, 'bad_repo', 'Give the repository as owner/name.'); return v; };
+const isoOr = (v, days = 0) => { const d = v ? new Date(v) : new Date(Date.now() + days * 86_400_000); return Number.isNaN(d.getTime()) ? new Date(Date.now() + days * 86_400_000).toISOString() : d.toISOString(); };
 const q1 = (s) => String(s || '').replace(/[\\']/g, ' ').slice(0, 200);
+const enc = encodeURIComponent;
+const textOf = (buf, max = 20_000) => String(buf).replace(/\u0000/g, '').slice(0, max);
+async function getTextAuth(url, token) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}`, 'user-agent': 'Approx-AI' } });
+  if (r.status === 401) throw new HttpError(401, 'connector_auth_expired', 'The connection has expired or was revoked. Reconnect the service in Settings → Connectors.');
+  if (r.status === 403) throw new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
+  if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
+  return textOf(await r.text());
+}
+const slackOk = (j) => { if (j.ok === false) throw new HttpError(502, 'connector_error', `Slack: ${j.error}`); return j; };
+const gmHeaders = (d) => Object.fromEntries((d.payload?.headers || []).map((x) => [x.name.toLowerCase(), x.value]));
+function gmBody(part) {   // plain text of a Gmail message (text/plain preferred)
+  if (!part) return '';
+  if (part.mimeType === 'text/plain' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8');
+  for (const p of part.parts || []) { const t = gmBody(p); if (t) return t; }
+  if (part.mimeType === 'text/html' && part.body?.data) return Buffer.from(part.body.data, 'base64url').toString('utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  return '';
+}
+// Read-only tools run under the person's tool level (default Always allow). Tools with write: true change something
+// at the provider: they default to Needs approval and never run when Blocked. Nothing here sends email or messages,
+// pushes, merges or deploys.
 export const BUILTIN_TOOLS = {
   github: [
     { name: 'list_my_repositories', description: 'List the repositories of the connected GitHub account (most recently updated first).', input_schema: { type: 'object', properties: {} },
       run: async (def, tok) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/user/repos?sort=updated&per_page=20`, tok)).map((x) => ({ name: x.full_name, private: x.private, description: x.description, url: x.html_url, updated_at: x.updated_at })) },
     { name: 'search_issues', description: 'Search GitHub issues and pull requests (GitHub search syntax).', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/search/issues?per_page=10&q=${encodeURIComponent(String(a.query || '').slice(0, 256))}`, tok)).items?.map((x) => ({ title: x.title, state: x.state, url: x.html_url, updated_at: x.updated_at })) || [] },
+      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/search/issues?per_page=10&q=${enc(String(a.query || '').slice(0, 256))}`, tok)).items?.map((x) => ({ title: x.title, state: x.state, url: x.html_url, repo: x.repository_url?.split('/repos/')[1], number: x.number, pull_request: !!x.pull_request })) || [] },
+    { name: 'read_issue', description: 'Read one issue or pull request with its comments. Arguments: repo (owner/name), number.', input_schema: { type: 'object', properties: { repo: { type: 'string' }, number: { type: 'integer' } }, required: ['repo', 'number'] },
+      run: async (def, tok, a) => {
+        const base = `${apiBase(def, 'https://api.github.com')}/repos/${repoPath(a.repo)}/issues/${Number(a.number) | 0}`;
+        const [i, cs] = await Promise.all([getJsonAuth(base, tok), getJsonAuth(`${base}/comments?per_page=20`, tok)]);
+        return { title: i.title, state: i.state, author: i.user?.login, body: textOf(i.body || '', 6000), url: i.html_url, pull_request: !!i.pull_request, comments: cs.map((c) => ({ author: c.user?.login, body: textOf(c.body || '', 1500), at: c.created_at })) };
+      } },
+    { name: 'list_pull_requests', description: 'List open pull requests of a repository. Arguments: repo (owner/name).', input_schema: { type: 'object', properties: { repo: { type: 'string' } }, required: ['repo'] },
+      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/repos/${repoPath(a.repo)}/pulls?state=open&per_page=20`, tok)).map((x) => ({ number: x.number, title: x.title, author: x.user?.login, head: x.head?.ref, base: x.base?.ref, url: x.html_url, draft: x.draft })) },
+    { name: 'read_file', description: 'Read a text file from a repository. Arguments: repo (owner/name), path, ref (optional branch).', input_schema: { type: 'object', properties: { repo: { type: 'string' }, path: { type: 'string' }, ref: { type: 'string' } }, required: ['repo', 'path'] },
+      run: async (def, tok, a) => {
+        const j = await getJsonAuth(`${apiBase(def, 'https://api.github.com')}/repos/${repoPath(a.repo)}/contents/${String(a.path || '').split('/').map(enc).join('/')}${a.ref ? `?ref=${enc(a.ref)}` : ''}`, tok);
+        if (Array.isArray(j)) return { directory: true, entries: j.map((f) => `${f.name}${f.type === 'dir' ? '/' : ''}`) };
+        if (j.size > 400_000) return { path: j.path, too_large: true, size: j.size };
+        return { path: j.path, size: j.size, content: textOf(Buffer.from(j.content || '', 'base64').toString('utf8')) };
+      } },
+    { name: 'create_branch', write: true, description: 'Create a new branch in a repository from its default branch (or from "from"). Arguments: repo (owner/name), branch, from (optional). Does not commit, push or merge.', input_schema: { type: 'object', properties: { repo: { type: 'string' }, branch: { type: 'string' }, from: { type: 'string' } }, required: ['repo', 'branch'] },
+      run: async (def, tok, a) => {
+        const base = apiBase(def, 'https://api.github.com'); const repo = repoPath(a.repo);
+        const branch = String(a.branch || ''); if (!/^[A-Za-z0-9._/-]{1,100}$/.test(branch) || branch.includes('..')) throw new HttpError(400, 'bad_branch', 'That is not a valid branch name.');
+        const from = a.from || (await getJsonAuth(`${base}/repos/${repo}`, tok)).default_branch;
+        const ref = await getJsonAuth(`${base}/repos/${repo}/git/ref/heads/${enc(from)}`, tok);
+        const r = await fetch(`${base}/repos/${repo}/git/refs`, { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${tok}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'Approx-AI' },
+          body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: ref.object.sha }) });
+        if (r.status === 422) return { created: false, reason: 'A branch with this name already exists.' };
+        if (!r.ok) throw new HttpError(502, 'connector_error', `GitHub answered HTTP ${r.status}`);
+        return { created: true, branch, from, url: `https://github.com/${repo}/tree/${branch}` };
+      } },
   ],
   'google-drive': [
     { name: 'search_files', description: 'Search the connected Google Drive by words in file names or contents.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/drive/v3/files?pageSize=10&fields=files(id,name,mimeType,modifiedTime,webViewLink)&q=${encodeURIComponent(`fullText contains '${q1(a.query)}' and trashed = false`)}`, tok)).files || [] },
+      run: async (def, tok, a) => (await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/drive/v3/files?pageSize=10&fields=files(id,name,mimeType,modifiedTime,webViewLink,owners(displayName),size)&q=${enc(`fullText contains '${q1(a.query)}' and trashed = false`)}`, tok)).files || [] },
+    { name: 'file_metadata', description: 'Details of one Drive file: name, type, size, owners, modified time, link. Argument: file_id.', input_schema: { type: 'object', properties: { file_id: { type: 'string' } }, required: ['file_id'] },
+      run: async (def, tok, a) => getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/drive/v3/files/${enc(a.file_id)}?fields=id,name,mimeType,size,modifiedTime,createdTime,owners(displayName,emailAddress),webViewLink`, tok) },
+    { name: 'read_file', description: 'Read the text of a Drive file (Google Docs, Sheets as CSV, Slides as text, and plain text, Markdown, CSV or JSON files). Argument: file_id.', input_schema: { type: 'object', properties: { file_id: { type: 'string' } }, required: ['file_id'] },
+      run: async (def, tok, a) => {
+        const base = `${apiBase(def, 'https://www.googleapis.com')}/drive/v3/files/${enc(a.file_id)}`;
+        const m = await getJsonAuth(`${base}?fields=id,name,mimeType,size`, tok);
+        const exportAs = { 'application/vnd.google-apps.document': 'text/plain', 'application/vnd.google-apps.spreadsheet': 'text/csv', 'application/vnd.google-apps.presentation': 'text/plain' }[m.mimeType];
+        if (exportAs) return { name: m.name, type: m.mimeType, text: await getTextAuth(`${base}/export?mimeType=${enc(exportAs)}`, tok) };
+        if (/^text\/|json|csv|markdown|xml/.test(m.mimeType) && Number(m.size || 0) <= 2_000_000) return { name: m.name, type: m.mimeType, text: await getTextAuth(`${base}?alt=media`, tok) };
+        return { name: m.name, type: m.mimeType, supported: false, note: 'Approx can read Google Docs, Sheets, Slides and text files from Drive; this file type is not read.' };
+      } },
   ],
   gmail: [
-    { name: 'search_email', description: 'Search the connected mailbox (Gmail search syntax); returns sender, subject, date and snippet.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    { name: 'search_email', description: 'Search the connected mailbox (Gmail search syntax); returns sender, subject, date, snippet and thread id.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
       run: async (def, tok, a) => {
         const base = apiBase(def, 'https://gmail.googleapis.com');
-        const ids = (await getJsonAuth(`${base}/gmail/v1/users/me/messages?maxResults=5&q=${encodeURIComponent(String(a.query || '').slice(0, 200))}`, tok)).messages || [];
+        const ids = (await getJsonAuth(`${base}/gmail/v1/users/me/messages?maxResults=8&q=${enc(String(a.query || '').slice(0, 200))}`, tok)).messages || [];
         return Promise.all(ids.map(async (m) => {
-          const d = await getJsonAuth(`${base}/gmail/v1/users/me/messages/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, tok);
-          const hd = Object.fromEntries((d.payload?.headers || []).map((x) => [x.name.toLowerCase(), x.value]));
-          return { from: hd.from, subject: hd.subject, date: hd.date, snippet: d.snippet };
+          const d = await getJsonAuth(`${base}/gmail/v1/users/me/messages/${enc(m.id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`, tok);
+          const hd = gmHeaders(d);
+          return { from: hd.from, subject: hd.subject, date: hd.date, snippet: d.snippet, thread_id: d.threadId };
         }));
+      } },
+    { name: 'read_conversation', description: 'Read an email conversation (thread): each message with sender, subject, date and text. Argument: thread_id (from search_email).', input_schema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'] },
+      run: async (def, tok, a) => {
+        const t = await getJsonAuth(`${apiBase(def, 'https://gmail.googleapis.com')}/gmail/v1/users/me/threads/${enc(a.thread_id)}?format=full`, tok);
+        return (t.messages || []).slice(0, 15).map((m) => { const hd = gmHeaders(m); return { from: hd.from, to: hd.to, subject: hd.subject, date: hd.date, text: textOf(gmBody(m.payload), 4000) }; });
       } },
   ],
   'google-calendar': [
     { name: 'upcoming_events', description: 'List the next events in the primary calendar.', input_schema: { type: 'object', properties: {} },
-      run: async (def, tok) => ((await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(new Date().toISOString())}`, tok)).items || [])
+      run: async (def, tok) => ((await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/calendar/v3/calendars/primary/events?maxResults=10&singleEvents=true&orderBy=startTime&timeMin=${enc(new Date().toISOString())}`, tok)).items || [])
+        .map((e) => ({ summary: e.summary, start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date, location: e.location, attendees: (e.attendees || []).length })) },
+    { name: 'events_between', description: 'List events in the primary calendar between two ISO dates. Arguments: from, to.', input_schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+      run: async (def, tok, a) => ((await getJsonAuth(`${apiBase(def, 'https://www.googleapis.com')}/calendar/v3/calendars/primary/events?maxResults=50&singleEvents=true&orderBy=startTime&timeMin=${enc(isoOr(a.from))}&timeMax=${enc(isoOr(a.to, 7))}`, tok)).items || [])
         .map((e) => ({ summary: e.summary, start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date, location: e.location })) },
+    { name: 'availability', description: 'Busy times in the primary calendar between two ISO dates (to find free time). Arguments: from, to.', input_schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+      run: async (def, tok, a) => {
+        const r = await fetch(`${apiBase(def, 'https://www.googleapis.com')}/calendar/v3/freeBusy`, { method: 'POST', signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json', 'user-agent': 'Approx-AI' },
+          body: JSON.stringify({ timeMin: isoOr(a.from), timeMax: isoOr(a.to, 7), items: [{ id: 'primary' }] }) });
+        if (r.status === 401) throw new HttpError(401, 'connector_auth_expired', 'The connection has expired or was revoked. Reconnect the service in Settings → Connectors.');
+        if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
+        const j = await r.json(); return { from: isoOr(a.from), to: isoOr(a.to, 7), busy: j.calendars?.primary?.busy || [] };
+      } },
+  ],
+  'google-meet': [
+    { name: 'recent_meetings', description: 'List recent Google Meet conferences of the connected account (start, end, space).', input_schema: { type: 'object', properties: {} },
+      run: async (def, tok) => ((await getJsonAuth(`${(process.env.MEET_API_URL || 'https://meet.googleapis.com/v2').replace(/\/$/, '')}/conferenceRecords?pageSize=10`, tok)).conferenceRecords || [])
+        .map((c) => ({ record: c.name, start: c.startTime, end: c.endTime || null, space: c.space })) },
   ],
   slack: [
     { name: 'list_channels', description: 'List public channels in the connected Slack workspace.', input_schema: { type: 'object', properties: {} },
-      run: async (def, tok) => {
-        const j = await getJsonAuth(`${apiBase(def, 'https://slack.com/api')}/conversations.list?limit=50&exclude_archived=true`, tok);
-        if (j.ok === false) throw new HttpError(502, 'connector_error', `Slack: ${j.error}`);
-        return (j.channels || []).map((c) => ({ name: c.name, members: c.num_members, topic: c.topic?.value }));
-      } },
+      run: async (def, tok) => (slackOk(await getJsonAuth(`${apiBase(def, 'https://slack.com/api')}/conversations.list?limit=100&exclude_archived=true`, tok)).channels || []).map((c) => ({ id: c.id, name: c.name, members: c.num_members, topic: c.topic?.value })) },
+    { name: 'read_channel', description: 'Read the latest messages of a public channel. Argument: channel (id from list_channels).', input_schema: { type: 'object', properties: { channel: { type: 'string' } }, required: ['channel'] },
+      run: async (def, tok, a) => (slackOk(await getJsonAuth(`${apiBase(def, 'https://slack.com/api')}/conversations.history?limit=30&channel=${enc(a.channel)}`, tok)).messages || [])
+        .map((m) => ({ user: m.user || m.username || m.bot_id, text: textOf(m.text || '', 1500), at: m.ts ? new Date(Number(m.ts) * 1000).toISOString() : null })) },
+    { name: 'search_messages', description: 'Search Slack messages you can see. Argument: query.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      run: async (def, tok, a) => (slackOk(await getJsonAuth(`${apiBase(def, 'https://slack.com/api')}/search.messages?count=10&query=${enc(String(a.query || '').slice(0, 200))}`, tok)).messages?.matches || [])
+        .map((m) => ({ channel: m.channel?.name, user: m.username, text: textOf(m.text || '', 1500), at: m.ts ? new Date(Number(m.ts) * 1000).toISOString() : null, link: m.permalink })) },
   ],
 };
 

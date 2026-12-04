@@ -1310,3 +1310,7 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .mt-tx-line { margin: 0 0 6px; font-size: 14px; }
 .mt-ask .row-gap { display: flex; gap: 8px; }
 .mt-ask .input { flex: 1; min-width: 0; }
+.cx-setup { margin-top: 10px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--surface-2); }
+.cx-setup h3 { margin: 0 0 6px; font-size: 15px; }
+.cx-setup code { word-break: break-all; }
+.cx-setup ol { padding-left: 18px; margin: 6px 0; }

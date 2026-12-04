@@ -10,7 +10,7 @@ import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js'
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
 import { BUILTIN_TOOLS } from '../connectors.js';
-import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
+import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -107,7 +107,8 @@ export function registerConnectorRoutes(r) {
           account_label: acc?.account_label || null, connected_at: acc?.created_at || null, scopes_granted: acc?.scopes || null,
           token_expires_at: acc?.expires_at ?? null, refreshable: acc ? !!acc.refreshable : null,
           last_checked_at: acc?.last_checked_at ?? null, last_ok_at: acc?.last_ok_at ?? null, last_error: acc?.last_error || null, chats: chats.get(c.id) || 0,
-          tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description })) };
+          tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description, write: !!t.write, default_level: t.write ? 'ask' : 'always' })),
+          setup: { ...SETUP[c.env], redirect_uri: redirectUriFor(c, config.publicUrl), missing: [!oauthApp(c) ? SETUP[c.env].env.slice(0, 2).join(' / ') : null, !ready ? 'APPROX_CONNECTOR_KEY' : null].filter(Boolean) } };
       }),
       custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
         .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),

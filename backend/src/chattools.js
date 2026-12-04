@@ -33,11 +33,11 @@ export async function chatTools(userId, chatId) {
     let token = null;
     try { token = await connectorAccessToken(userId, k); } catch { /* expired / refresh refused */ }   // refreshed when expired
     if (!token) { problems.push({ connector: def.name, error: 'Authorization required: reconnect this service in Settings → Connectors.' }); continue; }
-    for (const t of BUILTIN_TOOLS[k] || []) tools.push({ key: k, connector: def.name, name: t.name, description: t.description, input_schema: t.input_schema, run: (args) => t.run(def, token, args || {}) });
+    for (const t of BUILTIN_TOOLS[k] || []) tools.push({ key: k, connector: def.name, name: t.name, description: t.description, input_schema: t.input_schema, write: !!t.write, run: (args) => t.run(def, token, args || {}) });
   }
   // Per-tool permission levels the person set (Settings → Connectors → a connector → Tool permissions).
   const levels = new Map((await all('SELECT connector_key, tool, level FROM tool_permissions WHERE user_id = ?', userId).catch(() => [])).map((x) => [`${x.connector_key}/${x.tool}`, x.level]));
-  for (const t of tools) t.level = levels.get(`${t.key}/${t.name}`) || 'always';
+  for (const t of tools) t.level = levels.get(`${t.key}/${t.name}`) || (t.write ? 'ask' : 'always');   // writes need approval unless the person chose otherwise
   return { tools, problems };
 }
 export const APPROVAL_TTL = 60 * 60 * 1000;
