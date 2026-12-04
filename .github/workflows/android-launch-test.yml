@@ -1,0 +1,50 @@
+# Real Android launch test: builds the APK from this commit (production backend baked in), boots an Android
+# emulator (KVM), installs the APK, cold-starts it like a tap on the icon and fails on a crash, an ANR, a dead
+# process or an empty screen. Runs with network and without network. Evidence (logcat, ANR traces, screenshots,
+# UI dumps) is uploaded as an artifact.
+name: Android launch test
+on:
+  workflow_dispatch:
+  push:
+    branches: [ccr-b9e70091-57vl48]
+    paths: ['android/**', '.github/workflows/android-launch-test.yml']
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 33, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Android SDK build-tools
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-33" "build-tools;34.0.0" >/dev/null
+          echo "BT=$ANDROID_SDK_ROOT/build-tools/34.0.0" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_SDK_ROOT/platforms/android-33/android.jar" >> "$GITHUB_ENV"
+      - name: Build APK (debug-signed, production backend)
+        working-directory: android
+        run: |
+          export PATH="$BT:$PATH"
+          ANDROID_JAR="$ANDROID_JAR" APPROX_SERVER_URL=https://approx-ai.vercel.app bash build.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Launch on emulator (API ${{ matrix.api }})
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/launchtest/launch-test.sh android/build/ApproxAI-Online-debug.apk launch-out api${{ matrix.api }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-evidence-api${{ matrix.api }}
+          path: launch-out
