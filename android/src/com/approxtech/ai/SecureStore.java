@@ -22,6 +22,14 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class SecureStore {
     private static final String ALIAS = "approx_session_key";
     private final SharedPreferences prefs;
+    /**
+     * AndroidKeyStore calls (load, key generation, AES-GCM) are binder calls into the keystore daemon and can take
+     * hundreds of milliseconds to seconds on real devices, so they never run on the main thread: every token read and
+     * write goes through this one background thread, which also keeps them in order (a sign-out after a sign-in can
+     * never be overtaken by the sign-in's write).
+     */
+    private static final java.util.concurrent.ExecutorService IO = java.util.concurrent.Executors.newSingleThreadExecutor();
+    public interface TokenCallback { void done(String token); }
 
     public SecureStore(Context ctx) {
         prefs = ctx.getSharedPreferences("approx", Context.MODE_PRIVATE);
@@ -64,6 +72,20 @@ public final class SecureStore {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Save (or clear, with null) the session token off the main thread. */
+    public void setTokenAsync(final String token) {
+        IO.execute(new Runnable() { public void run() { setToken(token); } });
+    }
+
+    /** Read the session token off the main thread; the callback runs on the main thread. */
+    public void getTokenAsync(final TokenCallback cb) {
+        final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        IO.execute(new Runnable() { public void run() {
+            final String t = getToken();
+            main.post(new Runnable() { public void run() { cb.done(t); } });
+        } });
     }
 
     public String get(String k, String def) { return prefs.getString(k, def); }

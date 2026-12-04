@@ -72,7 +72,10 @@ public class MainActivity extends Activity {
     static final int REQ_PICK_FILE = 41;
 
     final Handler ui = new Handler(Looper.getMainLooper());
-    final ExecutorService pool = Executors.newFixedThreadPool(3);
+    // After onDestroy the pool is shut down; a late submit (a timer or callback that was already queued) is dropped
+    // instead of throwing RejectedExecutionException on the main thread, which used to kill the process.
+    final ExecutorService pool = new java.util.concurrent.ThreadPoolExecutor(3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<Runnable>(), new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
     private SecureStore store;
     Api api;
     private FrameLayout root;
@@ -132,22 +135,39 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
-        // Every tappable view gets the same subtle press-down/release feedback, including views added later.
+        // Every tappable view gets the same subtle press-down/release feedback, including views added later. The walk
+        // over the view tree is coalesced (at most one per 250 ms) instead of running on every layout pass: a streaming
+        // reply relayouts every frame, and a full-tree walk per frame starved the main thread on long chats.
         root.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
-            public void onGlobalLayout() { installPressFeedback(root); }
+            public void onGlobalLayout() {
+                if (pressFxQueued) return;
+                pressFxQueued = true;
+                ui.postDelayed(new Runnable() { public void run() { pressFxQueued = false; installPressFeedback(root); } }, 250);
+            }
         });
         // Production builds bake the backend URL (APPROX_SERVER_URL → default_server_url): fresh install → sign in.
         final String server = resolveServer();
         // Branded launch: Approx logo + "by Approx Technology" with a short fade/scale, then the session check
         // (saved session → chat, otherwise sign-in). Total ≈ 0.9 s; no artificial loading screen beyond that.
         showSplash();
-        root.postDelayed(new Runnable() { public void run() {
-            if (server.length() == 0) { showWelcome(); return; }
-            api = new Api(server, store.getToken());
-            if (api.getToken() == null) showLogin(); else loadSession();
-            handleAuthIntent(getIntent());   // returning from Google sign-in in the browser
-        } }, 900);
+        final long splashAt = android.os.SystemClock.uptimeMillis();
+        if (server.length() == 0) { root.postDelayed(new Runnable() { public void run() { showWelcome(); } }, 900); return; }
+        // The saved token is decrypted with the Android Keystore on a background thread (it is a binder call that can
+        // block for seconds on real devices — on the main thread that froze the launch). A saved session is checked
+        // with the server straight away, while the splash is still showing; with no session, sign-in follows the splash.
+        store.getTokenAsync(new SecureStore.TokenCallback() { public void done(String tok) {
+            if (isFinishing()) return;
+            api = new Api(server, tok);
+            if (tok != null) { loadSession(); handleAuthIntent(getIntent()); return; }
+            long wait = Math.max(0, 900 - (android.os.SystemClock.uptimeMillis() - splashAt));
+            root.postDelayed(new Runnable() { public void run() {
+                if (isFinishing() || user != null || authScreen != null) return;
+                showLogin();
+                handleAuthIntent(getIntent());   // returning from Google sign-in in the browser
+            } }, wait);
+        } });
     }
+    private boolean pressFxQueued = false;
 
     /** Launch screen: logo, product name and "by Approx Technology" on white, fading/scaling in. */
     void showSplash() {
@@ -183,14 +203,20 @@ public class MainActivity extends Activity {
      */
     String resolveServer() {
         String[] r = ServerConfig.resolve(bakedServer(), store.get("server", ""), store.get("server_for_build", ""));
-        if ("1".equals(r[1])) { store.put("server", ""); store.setToken(null); }
+        if ("1".equals(r[1])) { store.put("server", ""); store.setTokenAsync(null); }
         return r[0];
     }
     /** Persist a user-chosen server, remembering which baked URL it overrides. */
     void saveServer(String s) { store.put("server", s); store.put("server_for_build", bakedServer()); }
 
     @Override
-    protected void onDestroy() { if (recognizer != null) recognizer.destroy(); pool.shutdownNow(); super.onDestroy(); }
+    protected void onDestroy() {
+        // Stop every timer/callback of this activity (background checks, countdowns, polling) before the pool goes away.
+        ui.removeCallbacksAndMessages(null);
+        if (recognizer != null) recognizer.destroy();
+        pool.shutdownNow();
+        super.onDestroy();
+    }
 
     // ------------------------------------------------------------------ async helpers
     interface Job { Object run() throws Exception; }
@@ -207,9 +233,9 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     final Object r = job.run();
-                    ui.post(new Runnable() { public void run() { restore.run(); if (done != null) done.ok(r); } });
+                    ui.post(new Runnable() { public void run() { if (isDestroyed()) return; restore.run(); if (done != null) done.ok(r); } });
                 } catch (final Exception e) {
-                    ui.post(new Runnable() { public void run() { restore.run(); handleError(e); } });
+                    ui.post(new Runnable() { public void run() { if (isDestroyed()) return; restore.run(); handleError(e); } });
                 }
             }
         });
@@ -417,7 +443,7 @@ public class MainActivity extends Activity {
         final JSONObject body = obj("code", code, "verifier", verifier);
         bg(new Job() { public Object run() throws Exception { return api.post("/api/auth/handoff", body); } }, new Done() { public void ok(Object r) {
             String tok = ((JSONObject) r).optString("token");
-            store.setToken(tok); api.setToken(tok); loadSession();
+            store.setTokenAsync(tok); api.setToken(tok); loadSession();
         } });
     }
 
@@ -450,6 +476,14 @@ public class MainActivity extends Activity {
         FrameLayout band = new FrameLayout(this);
         band.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { Color.parseColor("#0B1F4A"), Color.parseColor("#0A3B4A"), Color.parseColor("#0B6A45") }));
         int[][] orbs = { { 0x5510B98A, 170, -40, -50 }, { 0x400AA6A6, 140, 230, 70 }, { 0x306FD34A, 110, 120, 110 } };
+        // The orbs drift out and back once (≈ 6–11 s), only while the band is on screen. They used to repeat forever
+        // and were never cancelled: each visit to an auth screen left three more animators running after the screen
+        // was gone, so the app redrew every frame without end (never idle, CPU and battery drain, views kept alive).
+        final java.util.List<android.animation.Animator> drift = new java.util.ArrayList<>();
+        band.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View v) { for (android.animation.Animator x : drift) if (!x.isStarted()) x.start(); }
+            public void onViewDetachedFromWindow(View v) { for (android.animation.Animator x : drift) x.cancel(); }
+        });
         for (int[] o : orbs) {
             View orb = new View(this);
             GradientDrawable g = new GradientDrawable(); g.setShape(GradientDrawable.OVAL);
@@ -459,7 +493,8 @@ public class MainActivity extends Activity {
             lp.leftMargin = dp(o[2]); lp.topMargin = dp(o[3]);
             band.addView(orb, lp);
             android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(orb, "translationX", 0f, dp(36));
-            a.setDuration(7000 + o[1] * 20L); a.setRepeatCount(android.animation.ValueAnimator.INFINITE); a.setRepeatMode(android.animation.ValueAnimator.REVERSE); a.start();
+            a.setDuration(3000 + o[1] * 15L); a.setRepeatCount(1); a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            drift.add(a);
         }
         LinearLayout brand = vbox(); brand.setGravity(Gravity.CENTER); brand.setPadding(dp(16), dp(36), dp(16), dp(30));
         brand.addView(logo(56));
@@ -518,7 +553,11 @@ public class MainActivity extends Activity {
     void showWelcome() {
         // Production builds always carry the backend URL (build.sh refuses to build without one), so people are never
         // asked for a server. If a build somehow has none, say so plainly instead of asking for a URL.
-        if (resolveServer().length() > 0) { api = new Api(resolveServer(), store.getToken()); showLogin(); return; }
+        if (resolveServer().length() > 0) {
+            final String srv = resolveServer();
+            store.getTokenAsync(new SecureStore.TokenCallback() { public void done(String tok) { api = new Api(srv, tok); showLogin(); } });
+            return;
+        }
         LinearLayout col = formPage("Approx AI", "This app build is not connected to a server.");
         authScreen = "welcome";
         add(col, text("Please install the official Approx AI app.", 14, MUTED, false), 16);
@@ -568,7 +607,7 @@ public class MainActivity extends Activity {
                 // Correct password but email not verified yet: go straight to the code screen for this address.
                 if (o.has("unverified")) { toast(o.optString("unverified")); showVerify(body.optString("email")); return; }
                 String tok = o.optString("token");
-                store.setToken(tok);
+                store.setTokenAsync(tok);
                 api.setToken(tok);
                 loadSession();
             } });
@@ -593,7 +632,7 @@ public class MainActivity extends Activity {
                         JSONObject o = (JSONObject) r;
                         if (o.has("mfa")) { askMfaCode(body, o.optString("mfa")); return; }
                         String tok = o.optString("token");
-                        store.setToken(tok); api.setToken(tok); loadSession();
+                        store.setTokenAsync(tok); api.setToken(tok); loadSession();
                     } });
                 } }).setNegativeButton("Cancel", null).show();
     }
@@ -655,7 +694,7 @@ public class MainActivity extends Activity {
                 pendingPassword = null;
                 toast("Email verified. You're signed in.");
                 String tok = ((JSONObject) r).optString("token");
-                if (tok.length() > 0) { store.setToken(tok); api.setToken(tok); loadSession(); }
+                if (tok.length() > 0) { store.setTokenAsync(tok); api.setToken(tok); loadSession(); }
                 else if (user != null) { try { user.put("email_verified", true); } catch (JSONException ignored) { } showChat(null); }
                 else showLogin();
             } });
@@ -697,48 +736,102 @@ public class MainActivity extends Activity {
         add(col, link("Back to sign in", new Runnable() { public void run() { showLogin(); } }), 6);
     }
 
+    /** Each session check has a number; a late answer from an abandoned check (the person pressed Try again) is ignored. */
+    private int sessionAttempt = 0;
+    private boolean sessionPending = false;
+
+    /**
+     * Restore the saved session: /me, then models + settings. Runs off the main thread and always ends on a real
+     * screen — the chat (or start workspace), sign-in (session ended), "You're offline", or a server-problem screen with
+     * Try again. Nothing here can leave the app on the splash screen or throw on the main thread.
+     */
     void loadSession() {
-        bg(new Job() { public Object run() throws Exception {
-            JSONObject me;
-            try { me = api.get("/api/auth/me"); }
-            catch (Api.ApiException e) {
-                // Restore failed before any screen was shown: never leave the user on the splash screen.
-                if (e.status == 401) return "expired";
-                if (e.status == 0) return "offline";
-                throw e;
-            }
-            JSONObject u = me.optJSONObject("user");
-            String st = u == null ? "approved" : u.optString("approval_status", "approved");
-            if (!"approved".equals(st)) return new Object[]{ "status", u.optString("status_message", "Your account is not active.") };
-            JSONObject m = api.get("/api/models");
-            JSONObject s = api.get("/api/settings");
-            return new JSONObject[]{me, m, s};
-        } }, new Done() { public void ok(Object r) {
-            if ("expired".equals(r)) { logoutLocal(); toast("Your session ended. Please sign in again."); return; }
-            if ("offline".equals(r)) { showOffline(); return; }
-            if (r instanceof Object[]) { store.setToken(null); api.setToken(null); showLogin(); toast((String) ((Object[]) r)[1]); return; }
+        final int attempt = ++sessionAttempt;
+        sessionPending = true;
+        // A slow server must not look like a frozen app: after 12 s say so (the request keeps going and still wins).
+        ui.postDelayed(new Runnable() { public void run() {
+            if (attempt == sessionAttempt && sessionPending && !isFinishing())
+                showStartupProblem("Still connecting…", "Approx AI is taking longer than usual to reach the server. Your session is kept.", false);
+        } }, 12_000);
+        pool.execute(new Runnable() { public void run() {
+            Object r;
+            try { r = fetchSession(); } catch (Exception e) { r = e; }
+            final Object res = r;
+            ui.post(new Runnable() { public void run() {
+                if (attempt != sessionAttempt || isFinishing()) return;
+                sessionPending = false;
+                applySession(res);
+            } });
+        } });
+    }
+
+    /** Background part of loadSession. Returns "expired" / "offline" / {"status", message} / {me, models, settings}. */
+    Object fetchSession() throws Exception {
+        JSONObject me;
+        try { me = api.get("/api/auth/me"); }
+        catch (Api.ApiException e) {
+            if (e.status == 401) return "expired";
+            if (e.status == 0) return "offline";
+            throw e;
+        }
+        JSONObject u = me.optJSONObject("user");
+        if (u == null) throw new Api.ApiException(502, "bad_response", "The server sent an unexpected answer.");
+        String st = u.optString("approval_status", "approved");
+        if (!"approved".equals(st)) return new Object[]{ "status", u.optString("status_message", "Your account is not active.") };
+        // Models and settings refine the first screen; if either is unavailable the app still opens with defaults.
+        JSONObject m = null, s = null;
+        try { m = api.get("/api/models"); } catch (Api.ApiException e) { if (e.status == 401) return "expired"; }
+        try { s = api.get("/api/settings"); } catch (Api.ApiException e) { if (e.status == 401) return "expired"; }
+        return new JSONObject[]{ me, m == null ? new JSONObject() : m, s == null ? new JSONObject() : s };
+    }
+
+    void applySession(Object r) {
+        if ("expired".equals(r)) { logoutLocal(); toast("Your session ended. Please sign in again."); return; }
+        if ("offline".equals(r)) { showOffline(); return; }
+        if (r instanceof Exception) {
+            String why = r instanceof Api.ApiException && ((Api.ApiException) r).status >= 500
+                    ? "The Approx AI server isn't responding right now (error " + ((Api.ApiException) r).status + "). Your session is kept."
+                    : "Approx AI couldn't load your account: " + ((Exception) r).getMessage();
+            android.util.Log.w("Approx", "session restore failed", (Exception) r);
+            showStartupProblem("Can't reach Approx AI", why, true);
+            return;
+        }
+        if (r instanceof Object[] && !(r instanceof JSONObject[])) { store.setTokenAsync(null); api.setToken(null); showLogin(); toast((String) ((Object[]) r)[1]); return; }
+        try {
             JSONObject[] a = (JSONObject[]) r;
             user = a[0].optJSONObject("user");
             rememberAccount(user);
-            models = a[1].optJSONArray("models");
+            JSONArray ms = a[1].optJSONArray("models");
+            models = ms == null ? new JSONArray() : ms;
             JSONObject st = a[2].optJSONObject("settings");
+            if (st == null) st = new JSONObject();
             mode = st.optString("default_mode", "medium");
             setTextScale(st.optString("text_size", "medium"));
             // Settings → Appearance → Start screen.
             String start = st.optString("default_workspace", "home");
             if ("work".equals(start) || "code".equals(start) || "education".equals(start)) workspaceHome(start); else showChat(null);
-        } });
+        } catch (RuntimeException e) {
+            // A bug while building the first screen must not close the app: show it and keep the session.
+            android.util.Log.e("Approx", "could not open the first screen", e);
+            showStartupProblem("Something went wrong", "Approx AI couldn't open your workspace. Please try again.", true);
+        }
     }
 
     /** Startup without a connection: keep the saved session and offer a retry (never stuck on the splash). */
     void showOffline() {
-        LinearLayout col = formPage("You're offline", "Approx AI couldn't reach the server. Your session is kept.");
+        showStartupProblem("You're offline", "Approx AI couldn't reach the server. Check your connection. Your session is kept.", false);
+    }
+
+    /** A startup problem screen: what happened, Try again, and (for server problems) Sign out. */
+    void showStartupProblem(String title, String why, boolean offerSignOut) {
+        LinearLayout col = formPage(title, why);
         authScreen = "welcome";   // Back exits instead of going to sign-in (the saved session is still valid)
         add(col, button("Try again", true, new Runnable() { public void run() { showSplash(); loadSession(); } }), 24);
+        if (offerSignOut) add(col, link("Sign out", new Runnable() { public void run() { logoutLocal(); } }), 10);
     }
 
     void logoutLocal() {
-        store.setToken(null);
+        store.setTokenAsync(null);
         if (api != null) api.setToken(null);
         user = null;
         chatId = null;
@@ -1372,7 +1465,7 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception ignored) { }
             } });
-            ui.postDelayed(tick[0], 60_000);
+            if (!isFinishing() && !isDestroyed()) ui.postDelayed(tick[0], 60_000);
         } };
         ui.postDelayed(tick[0], 15_000);
     }
