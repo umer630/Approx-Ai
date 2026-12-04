@@ -57,6 +57,8 @@ jobs:
           # An explicit socket, exported to the later steps, so the emulator's audio driver finds this server.
           pulseaudio -D --exit-idle-time=-1 --load="module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1"
           export PULSE_SERVER=unix:/tmp/pulse.sock; echo "PULSE_SERVER=unix:/tmp/pulse.sock" >> "$GITHUB_ENV"
+          # The emulator's QEMU audio layer reads its own variables for the PulseAudio server and capture source.
+          { echo "QEMU_AUDIO_DRV=pa"; echo "QEMU_PA_SERVER=/tmp/pulse.sock"; echo "QEMU_PA_SOURCE=vmic.monitor"; echo "QEMU_PA_SINK=vmic"; } >> "$GITHUB_ENV"
           for i in $(seq 1 10); do pactl info >/dev/null 2>&1 && break; sleep 1; done
           pactl load-module module-null-sink sink_name=vmic rate=48000 >/dev/null
           pactl set-default-sink vmic && pactl set-default-source vmic.monitor
