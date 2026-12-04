@@ -731,7 +731,7 @@ body { font-family: var(--font); }
 .composer .round.send.voice svg { width: 20px; height: 20px; }
 
 /* Settings (screens 9–33): grey page, white grouped cards, separators, green switches */
-#main:has(.st-page), #main:has(.proj-page), #main:has(.sched-page) { background: var(--surface-2); }
+#main:has(.st-page), #main:has(.proj-page), #main:has(.sched-page), #main:has(.doc-page) { background: var(--surface-2); }
 .st-page { max-width: 640px; padding: 8px 16px 48px; }
 .st-label { font-size: 15.5px; color: var(--muted); margin: 22px 4px 8px; }
 .st-group { background: var(--surface); border-radius: 18px; overflow: hidden; margin: 0 0 12px; }
@@ -1150,3 +1150,35 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
   .ag-approval { flex-wrap: wrap; }
   .seg { width: 100%; } .seg button { flex: 1; }
 }
+
+/* ---------- Approx Doc ---------- */
+.doc-page { max-width: 760px; margin: 0 auto; padding: 8px 16px 48px; display: flex; flex-direction: column; gap: 10px; }
+.doc-sections { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 6px; scrollbar-width: none; }
+.doc-sections::-webkit-scrollbar { display: none; }
+.doc-chip { flex: 0 0 auto; cursor: pointer; color: var(--text); font: inherit; font-size: 13px; padding: 7px 12px; text-decoration: none; }
+.doc-chip svg { width: 15px; height: 15px; }
+.doc-chip.active, .doc-sources .chip.active { background: var(--green-soft); border-color: var(--green); color: var(--green-2); }
+.doc-search { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
+.doc-search svg { width: 18px; height: 18px; color: var(--muted); flex: 0 0 auto; }
+.doc-search .input { border: 0; background: transparent; padding-left: 0; box-shadow: none; }
+.doc-row { text-decoration: none; color: inherit; }
+.doc-row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); flex: 0 0 auto; }
+.doc-snippet { font-style: italic; white-space: normal; }
+.doc-fav { color: var(--green-2); }
+.doc-body { display: flex; flex-direction: column; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; min-height: 40vh; }
+.doc-meta { line-height: 1.5; }
+.doc-title-in { font-size: 18px; font-weight: 600; }
+.doc-editor { min-height: 50vh; font-family: var(--mono); font-size: 14px; line-height: 1.55; resize: vertical; }
+.doc-md { overflow-wrap: anywhere; }
+.doc-file { display: flex; align-items: center; gap: 10px; padding: 12px; }
+.doc-filetext { white-space: pre-wrap; max-height: 60vh; overflow: auto; background: var(--code-bg); color: var(--code-text); border-radius: 10px; padding: 12px; font-size: 13px; margin: 0; }
+.doc-share-form { flex-wrap: wrap; gap: 8px; }
+.doc-share-form .input[type=email] { flex: 1 1 200px; }
+.doc-share-form select { flex: 0 0 auto; width: auto; }
+.doc-version { flex-wrap: wrap; gap: 8px; }
+.doc-save { gap: 8px; font-size: 14px; }
+.doc-save input { accent-color: var(--green); }
+.doc-answer { display: flex; flex-direction: column; gap: 12px; }
+.doc-sources { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.doc-sources .st-label { width: 100%; margin: 0; }
+.doc-sources .chip { text-decoration: none; color: var(--text); }

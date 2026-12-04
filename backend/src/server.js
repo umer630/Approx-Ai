@@ -32,6 +32,7 @@ import { registerConnectorRoutes } from './routes/connectors.js';
 import { registerAgentRoutes } from './routes/agents.js';
 import { registerMeetRoutes } from './routes/meet.js';
 import { registerVoiceRoutes } from './routes/voice.js';
+import { registerDocRoutes } from './routes/docs.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
 import { getActive, startRegistryWatcher } from './registry.js';
@@ -62,6 +63,7 @@ export function buildRouter() {
   registerAgentRoutes(r);
   registerMeetRoutes(r);
   registerFileRoutes(r);
+  registerDocRoutes(r);
   registerAccountRoutes(r);
   registerWorkspaceRoutes(r);
   registerDeveloperRoutes(r);

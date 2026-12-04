@@ -824,6 +824,33 @@ async function migrate(c) {
         consent_at INTEGER, error TEXT, checked_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
     { sql: 'CREATE INDEX IF NOT EXISTS idx_meetings_user ON meetings(user_id, created_at)' }]);
   }
+  if (!applied.has('2027-02-approx-doc')) {
+    // Approx Doc: documents (notes, uploaded files via `files`, saved AI answers, chat records, reports), nested folders,
+    // full version history, per-user favorites and per-user sharing. Additive only: no existing table changes.
+    await apply('2027-02-approx-doc', [
+      { sql: `CREATE TABLE IF NOT EXISTS doc_folders (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        parent_id TEXT REFERENCES doc_folders(id) ON DELETE CASCADE, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, name TEXT NOT NULL,
+        archived_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_doc_folders_user ON doc_folders(user_id, parent_id)' },
+      { sql: `CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        folder_id TEXT REFERENCES doc_folders(id) ON DELETE SET NULL, project_id TEXT REFERENCES projects(id) ON DELETE SET NULL, title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('note','file','ai_response','chat_record','report')),
+        category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('general','technical','business')),
+        content TEXT NOT NULL DEFAULT '', file_id TEXT REFERENCES files(id) ON DELETE SET NULL, source_type TEXT, source_id TEXT,
+        knowledge INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, archived_at INTEGER, last_opened_at INTEGER,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id, updated_at)' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_documents_folder ON documents(folder_id)' },
+      { sql: `CREATE TABLE IF NOT EXISTS document_versions (document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+        title TEXT NOT NULL, content TEXT NOT NULL, author_id TEXT, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, PRIMARY KEY (document_id, version))` },
+      { sql: `CREATE TABLE IF NOT EXISTS document_shares (id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        permission TEXT NOT NULL CHECK (permission IN ('view','edit')), created_at INTEGER NOT NULL, revoked_at INTEGER)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_document_shares_user ON document_shares(user_id, revoked_at)' },
+      { sql: `CREATE TABLE IF NOT EXISTS document_favorites (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, document_id))` },
+    ]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

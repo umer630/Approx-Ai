@@ -8,6 +8,7 @@ import * as fab from './fab500x.js';
 import * as wsp from './workspaces.js';
 import { openAddToSession, applyPendingChatConfig } from './session.js';
 import * as agents from './agents.js';
+import * as docs from './docs.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -49,6 +50,10 @@ const routes = [
   [/^#\/agents\/new$/, () => shell(() => agents.agentCreatePage(), { composer: false })],
   [/^#\/agents\/(agt_\w+)$/, (m) => shell(() => agents.agentPage(m[1]), { composer: false })],
   [/^#\/agents\/(agt_\w+)\/permissions$/, (m) => shell(() => agents.agentPermissionsPage(m[1]), { composer: false })],
+  [/^#\/docs(?:\?s=(\w+))?$/, (m) => shell(() => docs.docsHome(m[1] || 'all'), { composer: false })],
+  [/^#\/docs\/f\/(dfl_\w+)$/, (m) => shell(() => docs.docsHome('all', m[1]), { composer: false })],
+  [/^#\/docs\/(doc_\w+)(\?edit)?$/, (m) => shell(() => docs.docPage(m[1], { edit: !!m[2] }), { composer: false })],
+  [/^#\/docs-ai(?:\?(.*))?$/, (m) => shell(() => docs.docsAiPage(new URLSearchParams(m[1] || '')), { composer: false })],
   [/^#\/meetings$/, () => shell(() => agents.meetingsPage(), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)$/, (m) => shell(() => agents.meetingPage(m[1]), { composer: false })],
   [/^#\/settings\/agents$/, () => shell(() => agents.agentsPage({ fromSettings: true }), { composer: false })],
@@ -474,7 +479,7 @@ const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-cod
 // Sidebar (reference screen 3): brand + search · Projects, Code, Artifacts, Scheduled (+ Approx Work, Education,
 // Research) · Recents · avatar (Settings) and New chat at the bottom.
 const DRAWER_LINKS = [
-  ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
+  ['#/projects', 'projects', 'Projects'], ['#/docs', 'doc', 'Approx Doc'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
   ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
 
 function buildShell() {
@@ -531,7 +536,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Approx Work', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/docs': 'Approx Doc' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
@@ -743,6 +748,7 @@ function openChatMenu() {
         const r = await api(`/api/chats/${c.id}/branch`, { method: 'POST', body: {} });
         refreshRecent(true); toast(`Branch created (${r.copied_messages} messages)`); go(`#/c/${r.chat.id}`);
       }),
+      item('doc', 'Save chat to Approx Doc', () => docs.saveChatToDoc(c.id)),
       item('tasks', 'Background tasks', () => pages.openTasksSheet()),
       item('share', 'Share', async () => {
         const text = conversationMarkdown();
@@ -938,6 +944,7 @@ function messageEl(m) {
       b.setAttribute('aria-pressed', 'true'); speak(m.content, { onEnd: () => b.setAttribute('aria-pressed', 'false') });
     } }, icon('play2')) : null,
     !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => { const g = (m.attachments || []).find((a) => a.generated); regenerate(g ? (g.kind === 'image' ? 'image' : 'video') : null); } }, icon('refresh')) : null,
+    !isUser && m.id && state.chat?.id ? h('button', { 'aria-label': 'Save to Approx Doc', title: 'Save to Approx Doc', onclick: () => docs.saveMessageToDoc(m.id).catch((e) => toast(e.message)) }, icon('doc')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
     isUser ? h('button', { 'aria-label': 'Edit', title: 'Edit and resend', onclick: () => {
