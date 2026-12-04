@@ -57,6 +57,10 @@ diag() {   # what the server saw and what the app logged
   [ -n "$apid" ] && adb logcat -d --pid="$apid" 2>/dev/null | grep -vE " (V|D) " | tail -20 | sed "s/^/[$LABEL session] $1:   app: /"
   echo "[$LABEL session] $1: on screen: $(texts)"
 }
+# Close the soft keyboard (adjustResize hides the rest of the form behind it). Back is sent only while the keyboard is
+# showing, where the keyboard consumes it — never to the app.
+hide_ime() { sleep 1
+  if adb shell dumpsys input_method 2>/dev/null | tr -d '\r' | grep -qE "mInputShown=true|mIsInputViewShown=true|isInputViewShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi; }
 cold() { adb shell am force-stop $PKG; adb logcat -c; note "$1: launch $(start)"; }
 expect() {   # <case> <regex> <seconds> <what>
   local took; if took=$(wait_for "$2" "$3"); then note "$1: PASS — $4 after ${took}s"; else note "$1: FAIL — $4 not shown within $3s; on screen: $(texts)"; fail=1; diag "$1"; return 1; fi
@@ -69,9 +73,9 @@ mode ok
 # 1 — real sign-in through the UI
 cold sign-in
 if expect sign-in 'text="Sign in"' 40 "sign-in screen (UI idle, inspectable)"; then
-  tap class android.widget.EditText 0 && adb shell input text "$EMAIL"
+  tap class android.widget.EditText 0 && adb shell input text "$EMAIL"; hide_ime
   dump; note "sign-in: after email: $(fields)"
-  tap class android.widget.EditText 1 && adb shell input text "$PASS"
+  tap class android.widget.EditText 1 && adb shell input text "$PASS"; hide_ime
   dump; note "sign-in: after password: $(fields)"
   for i in 1 2 3 4; do dump; if xy=$(center text 'Sign in'); then note "sign-in: tapping Sign in at $xy"; adb shell input tap $xy; break; fi; adb shell input swipe 540 1400 540 500 300; done
   sleep 3; dump; note "sign-in: 3 s after tapping: $(texts)"
