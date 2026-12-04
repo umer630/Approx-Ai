@@ -229,21 +229,127 @@ function notifications() {
   load().catch((e) => inbox.replaceChildren(errLine(e)));
 }
 
-// ------------------------------------------------------------------ Reflect (screen 16)
-function reflect(range = 'month', refresh = false) {
+// ------------------------------------------------------------------ Reflect (screen 16 + reference "Reflect")
+// A written reflection on the person's own chats: period label, serif headline, paragraphs, "Based on your chats…".
+// Saved on the server (reopen, delete); a vertical dock reads it aloud (device voice), shows reading progress, opens the
+// menu, and switches captions (the paragraph being read is highlighted and followed).
+const RF_RANGES = [['week', 'Past week'], ['month', 'Past month'], ['year', 'Past year']];
+let rfStop = null;   // stops the current read-aloud when the page changes
+function rfPeriod(x) {
+  const end = new Date(x.period_end);
+  if (x.range === 'month') return end.toLocaleDateString(undefined, { month: 'long' });
+  if (x.range === 'year') return String(end.getFullYear());
+  const start = new Date(x.period_start);
+  return `${start.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+async function reflect(id = null) {
   sub('Reflect');
-  const RANGES = [['week', 'Past week'], ['month', 'Past month'], ['year', 'Past year']];
-  setHeaderActions(h('button', { class: 'st-range', onclick: (e) => popover(e.currentTarget, RANGES.map(([v, l]) => ({ label: l, checked: v === range, onclick: () => reflect(v) }))) },
-    RANGES.find((x) => x[0] === range)[1], icon('chevron')),
-  h('button', { class: 'icon-btn', 'aria-label': 'Refresh', onclick: () => reflect(range, true) }, icon('refresh')));
-  const body = h('div', { class: 'st-reflect-wait' }, reflectArt(), h('p', { class: 'st-reflect-title' }, 'Surfacing themes and patterns…'), h('p', { class: 'st-help' }, 'This should only take a minute or so.'));
-  setMain(page('st-reflect', body));
-  api(`/api/reflect?range=${range}${refresh ? '&refresh=1' : ''}`).then((r) => {
-    if (!r.themes.length) { body.replaceChildren(reflectArt(), h('p', { class: 'st-reflect-title' }, r.note || 'No themes yet.'), h('p', { class: 'st-help' }, `${r.chats_considered} conversation${r.chats_considered === 1 ? '' : 's'} in this period.`)); return; }
-    body.className = 'st-reflect-done';
-    body.replaceChildren(h('p', { class: 'st-help' }, `From ${r.chats_considered} conversations · ${RANGES.find((x) => x[0] === range)[1].toLowerCase()}`),
-      ...r.themes.map((t) => h('div', { class: 'st-group st-theme' }, h('b', {}, t.title), h('p', {}, t.summary))));
-  }).catch((e) => body.replaceChildren(errLine(e)));
+  rfStop?.();
+  const main = document.getElementById('main');
+  const body = h('div', { class: 'rf-body' });
+  const menuBtn = h('button', { class: 'icon-btn', 'aria-label': 'Reflect options', title: 'Options' }, icon('morev'));
+  setHeaderActions(menuBtn);
+  setMain(page('st-reflect rf-page', body));
+  let cur = null;
+  const menuItems = () => [
+    { static: true, label: 'Write a new reflection' },
+    ...RF_RANGES.map(([v, l]) => ({ label: l, ic: 'spark', onclick: () => create(v) })), '-',
+    { label: 'Saved reflections', ic: 'layers', onclick: savedSheet },
+    ...(cur ? [{ label: 'Copy text', ic: 'copy', onclick: async () => { try { await navigator.clipboard.writeText(`${rfPeriod(cur)}\n\n${cur.headline}\n\n${cur.paragraphs.join('\n\n')}`); toast('Copied'); } catch { toast('Could not copy'); } } },
+      { label: 'Delete this reflection', ic: 'trash', onclick: del }] : [])];
+  menuBtn.onclick = (e) => popover(e.currentTarget, menuItems());
+
+  function waiting(text, help) { stopReading(); body.replaceChildren(h('div', { class: 'st-reflect-wait' }, reflectArt(), h('p', { class: 'st-reflect-title' }, text), help ? h('p', { class: 'st-help' }, help) : null)); }
+  function emptyState(note) {
+    stopReading(); cur = null;
+    body.replaceChildren(h('div', { class: 'st-reflect-wait' }, reflectArt(), h('p', { class: 'st-reflect-title' }, note || 'No reflections yet'),
+      h('p', { class: 'st-help' }, 'Approx reads the titles and opening questions of your own chats in a period and writes a short reflection. Incognito chats are never used.'),
+      h('div', { class: 'rf-start' }, RF_RANGES.map(([v, l]) => h('button', { class: `btn ${v === 'month' ? 'primary' : ''}`, onclick: () => create(v) }, l)))));
+  }
+  async function create(range) {
+    waiting('Surfacing themes and patterns…', 'This should only take a minute or so.');
+    try {
+      const r = await api('/api/reflections', { method: 'POST', body: { range } });
+      if (!r.reflection) return emptyState(r.note);
+      show(r.reflection); toast('Reflection saved');
+    } catch (e) { body.replaceChildren(h('div', { class: 'st-reflect-wait' }, reflectArt(), h('p', { class: 'st-reflect-title' }, 'Could not write a reflection'), errLine(e),
+      h('button', { class: 'btn primary', onclick: () => create(range) }, 'Try again'))); }
+  }
+  async function open(rid) {
+    waiting('Opening…');
+    try { show((await api(`/api/reflections/${encodeURIComponent(rid)}`)).reflection); } catch (e) { body.replaceChildren(errLine(e)); }
+  }
+  async function del() {
+    if (!cur || !(await confirmDialog('Delete this reflection?', 'It is removed from your saved reflections. Your chats are not changed.', 'Delete', true))) return;
+    try { await api(`/api/reflections/${cur.id}`, { method: 'DELETE' }); toast('Deleted'); start(); } catch (e) { toast(e.message); }
+  }
+  function savedSheet() {
+    sheet('Saved reflections', async (s, close) => {
+      const list = h('div', { class: 'list' }, h('div', { class: 'skeleton line' }));
+      s.append(list);
+      try {
+        const r = await api('/api/reflections');
+        list.replaceChildren(...(r.reflections.length ? r.reflections.map((x) => h('button', { class: `list-item ${cur?.id === x.id ? 'active' : ''}`, onclick: () => { close(); open(x.id); } },
+          icon('sunrise'), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.headline), h('span', { class: 'sub' }, `${rfPeriod(x)} · ${x.chats_considered} chats · ${fmtTime(x.created_at)}`))))
+          : [h('p', { class: 'muted' }, 'No saved reflections yet.')]));
+      } catch (e) { list.replaceChildren(errLine(e)); }
+    });
+  }
+
+  // ---- reading aloud, captions and progress (the dock)
+  let reading = false; let captions = true; let paras = [];
+  const speakBtn = h('button', { class: 'rf-dock-btn', 'aria-label': 'Read aloud', title: 'Read aloud' }, icon('speaker'));
+  const track = h('div', { class: 'rf-track', role: 'progressbar', 'aria-label': 'Reading position', 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i'));
+  const moreBtn = h('button', { class: 'rf-dock-btn', 'aria-label': 'More options', title: 'More' }, icon('more'));
+  const ccBtn = h('button', { class: 'rf-dock-btn', 'aria-pressed': 'true', 'aria-label': 'Captions', title: 'Captions: highlight what is being read' }, icon('cc'));
+  const dock = h('div', { class: 'rf-dock' }, speakBtn, track, moreBtn, ccBtn);
+  moreBtn.onclick = (e) => popover(e.currentTarget, menuItems());
+  const mark = (i) => { for (const [k, p] of paras.entries()) p.classList.toggle('reading', captions && k === i); if (captions && paras[i]) paras[i].scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  function stopReading() { reading = false; try { speechSynthesis.cancel(); } catch { /* none */ } speakBtn.replaceChildren(icon('speaker')); speakBtn.setAttribute('aria-label', 'Read aloud'); speakBtn.classList.remove('on'); mark(-1); }
+  rfStop = stopReading;
+  function readFrom(i) {
+    if (!reading || i >= paras.length) { stopReading(); return; }
+    mark(i);
+    if (!speak(paras[i].textContent, { onEnd: () => { if (reading) readFrom(i + 1); } })) stopReading();
+  }
+  speakBtn.onclick = () => {
+    if (reading) return stopReading();
+    if (!('speechSynthesis' in window)) return toast('Reading aloud is not supported in this browser.');
+    reading = true; speakBtn.replaceChildren(icon('stop')); speakBtn.setAttribute('aria-label', 'Stop reading'); speakBtn.classList.add('on');
+    readFrom(0);
+  };
+  ccBtn.onclick = () => {
+    captions = !captions; ccBtn.setAttribute('aria-pressed', String(captions)); ccBtn.replaceChildren(icon(captions ? 'cc' : 'ccoff'));
+    const at = paras.findIndex((p) => p.classList.contains('reading')); mark(captions ? at : -1);
+    toast(captions ? 'Captions on' : 'Captions off', 1200);
+  };
+  const progress = () => { const max = main.scrollHeight - main.clientHeight; const v = max > 0 ? Math.round((main.scrollTop / max) * 100) : 100; track.firstChild.style.setProperty('--p', `${v}%`); track.setAttribute('aria-valuenow', String(v)); };
+  track.addEventListener('click', (e) => { const r = track.getBoundingClientRect(); main.scrollTo({ top: ((e.clientY - r.top) / r.height) * (main.scrollHeight - main.clientHeight), behavior: 'smooth' }); });
+  main.addEventListener('scroll', progress, { passive: true });
+  window.addEventListener('hashchange', stopReading, { once: true });
+
+  function show(x) {
+    stopReading(); cur = x;
+    paras = x.paragraphs.map((t) => h('p', { class: 'rf-p', dir: 'auto' }, t));
+    const span = RF_RANGES.find((r) => r[0] === x.range)?.[1].toLowerCase() || 'this period';
+    body.replaceChildren(h('article', { class: 'rf-article' },
+      h('div', { class: 'rf-period' }, rfPeriod(x)),
+      h('h1', { class: 'rf-headline', dir: 'auto' }, x.headline),
+      ...paras,
+      x.themes?.length ? h('div', { class: 'rf-themes' }, h('div', { class: 'rf-themes-label' }, 'Themes'), x.themes.map((t) => h('div', { class: 'rf-theme' }, h('b', {}, t.title), h('span', {}, t.summary)))) : null,
+      h('p', { class: 'rf-foot' }, `Based on your chats from the ${span} · ${x.chats_considered} conversations · written ${fmtTime(x.created_at)}`)), dock);
+    main.scrollTop = 0; progress();
+  }
+  async function start() {
+    if (id) return open(id);
+    waiting('Opening…');
+    try {
+      const r = await api('/api/reflections');
+      if (r.reflections.length) return open(r.reflections[0].id);
+      emptyState();
+    } catch (e) { body.replaceChildren(errLine(e)); }
+  }
+  start();
 }
 function reflectArt() {
   const s = h('span', { class: 'st-reflect-art', 'aria-hidden': 'true' });
@@ -320,7 +426,7 @@ async function capabilities() {
   const p = prefs();
   let st = {}; try { st = (await cached('/api/status', 30_000)).features?.status || {}; } catch { st = {}; }
   const STATUS = { available: ['Working · tested on this server', 'ok'], error: ['Not working right now', 'err'], not_available: ['Not set up on this server', 'off'], not_verified: ['Not verified yet', 'off'] };
-  const status = (k) => { const [t, c] = STATUS[st[k]?.status] || STATUS.not_verified; return h('span', { class: `st-status ${c}` }, t); };
+  const status = (k) => { const [t, c] = STATUS[st[k]?.status] || STATUS.not_verified; return h('span', { class: `st-status ${c}` }, st[k]?.provider_label ? `${t} · ${st[k].provider_label}` : t); };
   const capRow = (ic, title, desc, k, pref, opts = {}) => row({ ic, title: opts.beta ? [title, h('span', { class: 'st-badge' }, 'Beta')] : title, sub: [desc, k ? h('br') : null, k ? status(k) : null],
     right: toggle(pref ? p[pref] !== false : (k ? st[k]?.status === 'available' : true), pref ? (v) => savePrefs({ [pref]: v }) : async () => {}, title, !pref), cls: pref ? '' : 'locked' });
   body.replaceChildren(group(

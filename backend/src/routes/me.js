@@ -186,31 +186,81 @@ export function registerMeRoutes(r) {
     sendJson(res, 200, { total: rows.length, active_days: active, streak, busiest_hour: busiest, per_active_day: active ? Math.round(rows.length / active) : 0, days, hours: byHour });
   });
 
-  // Reflect (Settings): themes across the person's own conversations in a period, written by the model from
-  // the titles and opening questions of those chats. Cached 6 hours; ?refresh=1 recomputes.
-  r.get('/api/reflect', async (req, res, ctx, p, url) => {
-    const u = requireUser(ctx);
-    const range = ['week', 'month', 'year'].includes(url.searchParams.get('range')) ? url.searchParams.get('range') : 'month';
-    const { lastCheck, recordCheck } = await import('../capchecks.js');
-    const key = `reflect:${u.id}:${range}`;
-    const cached = await lastCheck(key);
-    if (cached?.ok && url.searchParams.get('refresh') !== '1' && Date.now() - cached.checked_at < 6 * 3600_000) return sendJson(res, 200, { ...cached.detail, cached: true });
-    const span = { week: 7, month: 30, year: 365 }[range] * 86_400_000;
-    const chats = await all(`SELECT c.title, (SELECT substr(m.content, 1, 140) FROM messages m WHERE m.chat_id = c.id AND m.role = 'user' ORDER BY m.created_at LIMIT 1) first
-      FROM chats c WHERE c.user_id = ? AND c.deleted_at IS NULL AND c.temporary = 0 AND c.updated_at >= ? ORDER BY c.updated_at DESC LIMIT 60`, u.id, now() - span);
-    if (chats.length < 2) return sendJson(res, 200, { range, themes: [], chats_considered: chats.length, note: 'Not enough conversations in this period yet.' });
+  // ---- Reflect (Settings): a short written reflection on the person's own conversations in a period ----
+  // Root cause of the old "no themes" failures: the model ran in Low mode (384 output tokens) with a bare prompt, so
+  // longer JSON answers were cut off and failed to parse. It now runs in High mode with an explicit JSON protocol, the
+  // output is checked, and every reflection is saved so it can be reopened (GET), read aloud in the app and deleted.
+  const SPAN = { week: 7, month: 30, year: 365 };
+  const refView = (x, full = true) => ({ id: x.id, range: x.range, period_start: x.period_start, period_end: x.period_end, headline: x.headline,
+    chats_considered: x.chats_considered, created_at: x.created_at, ...(full ? { paragraphs: JSON.parse(x.body), themes: JSON.parse(x.themes || '[]') } : {}) });
+  async function writeReflection(u, range, ctx) {
+    const end = now(); const start = end - SPAN[range] * 86_400_000;
+    const chats = await all(`SELECT c.title, (SELECT substr(m.content, 1, 160) FROM messages m WHERE m.chat_id = c.id AND m.role = 'user' ORDER BY m.created_at LIMIT 1) first
+      FROM chats c WHERE c.user_id = ? AND c.deleted_at IS NULL AND c.temporary = 0 AND c.updated_at >= ? ORDER BY c.updated_at DESC LIMIT 60`, u.id, start);
+    if (chats.length < 2) return { empty: true, chats_considered: chats.length };
     await rateLimit(`reflect:${u.id}`, 10, 3_600_000);
     const list = chats.map((c, i) => `${i + 1}. ${c.title}${c.first && c.first !== c.title ? ` — ${c.first.replace(/\s+/g, ' ')}` : ''}`).join('\n');
     const { complete } = await import('../engine.js');
-    let text = '';
-    const r2 = await complete({ user: u, chat: null, source: 'reflect', requestId: ctx.requestId, history: [], skipMemoryCapture: true, requestedModel: 'auto', requestedMode: 'low', onDelta: (d) => { text += d; },
-      text: `These are the person's own conversations from the past ${range}:\n${list}\n\nFind the 3 to 5 main themes or patterns. Reply with ONLY JSON: {"themes":[{"title":"short theme","summary":"one or two sentences, in second person"}]}. Use only what the list shows; do not invent.` });
-    const out = r2.text ?? text;
-    let themes = [];
-    try { themes = (JSON.parse(/\{[\s\S]*\}/.exec(out)?.[0] || '{}').themes || []).slice(0, 6).map((t) => ({ title: String(t.title || '').slice(0, 80), summary: String(t.summary || '').slice(0, 400) })).filter((t) => t.title); } catch { themes = []; }
-    const value = { range, themes, chats_considered: chats.length, generated_at: Date.now() };
-    if (themes.length) await recordCheck(key, true, value);
-    sendJson(res, 200, themes.length ? value : { ...value, note: 'Approx could not find clear themes this time. Try again.' });
+    const protocol = 'REFLECT_JSON_PROTOCOL. You write a short, warm, honest reflection for a person about their own recent conversations with Approx. ' +
+      'Respond with ONLY a JSON object, no code fences: {"headline": string (one sentence, at most 16 words), "paragraphs": [2 to 4 strings, each 2 to 4 sentences, ' +
+      'second person], "themes": [{"title": string (2 to 5 words), "summary": string (one sentence)}] (3 to 5 themes)}. Use ONLY what the list shows; never invent ' +
+      'events, feelings or facts. Write in the language most of the conversations use.';
+    let parsed = null; let text = '';
+    for (let attempt = 0; attempt < 2 && !parsed; attempt++) {
+      text = '';
+      const r2 = await complete({ user: u, chat: null, source: 'reflect', requestId: ctx.requestId, history: [], skipMemoryCapture: true, requestedModel: 'auto',
+        requestedMode: 'high', systemExtra: protocol, onDelta: (d) => { text += d; },
+        text: `My conversations from the past ${range}:\n${list}\n\nWrite the reflection as the JSON object described.` });
+      const out = String(r2.text ?? text).replace(/```(?:json)?/gi, '');
+      try {
+        const j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
+        const paragraphs = (Array.isArray(j.paragraphs) ? j.paragraphs : []).map((x) => String(x || '').trim().slice(0, 1200)).filter(Boolean).slice(0, 5);
+        const headline = String(j.headline || '').trim().slice(0, 200);
+        const themes = (Array.isArray(j.themes) ? j.themes : []).slice(0, 6).map((t) => ({ title: String(t?.title || '').slice(0, 80), summary: String(t?.summary || '').slice(0, 400) })).filter((t) => t.title);
+        if (headline && paragraphs.length) parsed = { headline, paragraphs, themes };
+      } catch { /* try once more, then report the failure */ }
+    }
+    if (!parsed) throw new HttpError(502, 'reflect_failed', 'Approx could not write a reflection right now. Try again in a minute.');
+    return { ...parsed, chats_considered: chats.length, period_start: start, period_end: end };
+  }
+  const rangeOf = (v) => (SPAN[v] ? v : 'month');
+
+  r.get('/api/reflections', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    const rows = await all('SELECT * FROM reflections WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', u.id);
+    sendJson(res, 200, { reflections: rows.map((x) => refView(x, false)) });
+  });
+  r.post('/api/reflections', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    const b = await readJson(req);
+    const range = rangeOf(b.range);
+    const w = await writeReflection(u, range, ctx);
+    if (w.empty) return sendJson(res, 200, { reflection: null, chats_considered: w.chats_considered, note: 'Not enough conversations in this period yet — Reflect needs at least two.' });
+    const id = newId('rfl_'); const at = now();
+    await run('INSERT INTO reflections (id,user_id,range,period_start,period_end,headline,body,themes,chats_considered,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      id, u.id, range, w.period_start, w.period_end, w.headline, JSON.stringify(w.paragraphs), JSON.stringify(w.themes), w.chats_considered, at);
+    sendJson(res, 201, { reflection: refView(await one('SELECT * FROM reflections WHERE id = ?', id)) });
+  });
+  r.get('/api/reflections/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const x = await one('SELECT * FROM reflections WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!x) throw notFound('Reflection not found');
+    sendJson(res, 200, { reflection: refView(x) });
+  });
+  r.delete('/api/reflections/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const x = await one('SELECT id FROM reflections WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!x) throw notFound('Reflection not found');
+    await run('DELETE FROM reflections WHERE id = ? AND user_id = ?', p.id, u.id);
+    sendJson(res, 200, { ok: true });
+  });
+  // Older clients: themes only (now written by the same checked generator; not saved).
+  r.get('/api/reflect', async (req, res, ctx, p, url) => {
+    const u = requireUser(ctx);
+    const range = rangeOf(url.searchParams.get('range'));
+    const w = await writeReflection(u, range, ctx);
+    if (w.empty) return sendJson(res, 200, { range, themes: [], chats_considered: w.chats_considered, note: 'Not enough conversations in this period yet.' });
+    sendJson(res, 200, { range, themes: w.themes, chats_considered: w.chats_considered, generated_at: Date.now() });
   });
 
   // The person's own account activity (sign-ins, password/email changes…). No IP addresses or internal details.

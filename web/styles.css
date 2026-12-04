@@ -1314,3 +1314,114 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .cx-setup h3 { margin: 0 0 6px; font-size: 15px; }
 .cx-setup code { word-break: break-all; }
 .cx-setup ol { padding-left: 18px; margin: 6px 0; }
+
+/* Media worker progress (real values reported by the worker) + full-size image preview */
+.vj-bar.determinate i { width: var(--p, 0%); animation: none; transition: width .4s ease; }
+.msg-image .img-open { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: inherit; width: 100%; }
+.msg-image .img-open img { display: block; }
+.img-preview { position: fixed; inset: 0; z-index: 1000; background: rgba(10, 20, 14, .88); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 56px 16px 16px; }
+.img-preview > img { max-width: 100%; max-height: calc(100vh - 88px); object-fit: contain; border-radius: 12px; background: #fff; }
+.img-preview-bar { position: absolute; top: 10px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
+.img-preview-bar .icon-btn { color: #fff; }
+.img-preview-bar .btn { background: #fff; color: var(--green-ink, #0f3d24); }
+
+/* ---------- Composer (reference screen 1): message on top; + · model · (space) · mic · send below ---------- */
+.composer > textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: transparent; padding: 8px 10px 6px; font: inherit; font-size: 16px; line-height: 1.45; color: var(--text); min-height: 44px; max-height: 40vh; }
+.composer > textarea::placeholder { color: var(--muted); }
+.composer-row { align-items: center; gap: 8px; padding-top: 2px; }
+.composer-gap { flex: 1 1 auto; min-width: 0; }
+.composer-model { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 60%; height: 36px; padding: 0 8px 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 14.5px; cursor: pointer; }
+.composer-model:hover { background: var(--surface-2); color: var(--text); }
+.composer-model .cm-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-model svg { width: 16px; height: 16px; flex: none; }
+.composer .round.send { background: var(--green); color: var(--on-green); }
+.composer .round.send:hover:not(:disabled) { background: var(--green-strong); }
+.composer .round.send:disabled { background: var(--surface-3); color: var(--muted); }
+
+/* ---------- Bottom tabs: a floating rounded bar; the selected tab sits on a grey pill ---------- */
+.tabbar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 2px 12px max(8px, env(safe-area-inset-bottom)); padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 28px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .08); flex: none; }
+.tabbar .tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; padding: 6px 2px; border-radius: 22px; color: var(--muted); font-size: 12px; font-weight: 500; text-decoration: none; transition: background .15s ease, color .15s ease; }
+.tabbar .tab svg { width: 22px; height: 22px; }
+.tabbar .tab:hover { color: var(--text); }
+.tabbar .tab.active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+.tabbar .tab:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+.shell.has-tabbar .composer-wrap { padding-bottom: 6px; }
+.shell.has-tabbar .composer-note { display: none; }
+/* The Code and Artifacts floating buttons stay above the tab bar. */
+.shell.has-tabbar .code-landing .float-bar, .shell.has-tabbar .art-page .float-bar, .shell.has-tabbar .float-bar.end { bottom: calc(86px + env(safe-area-inset-bottom)); }
+/* While typing on a phone (keyboard open) the tabs step aside so the message stays visible. */
+.shell.has-tabbar.typing .tabbar { display: none; }
+@media (min-width: 1024px) {
+  .tabbar { display: none !important; }
+  .shell.has-tabbar .composer-note { display: block; }
+  .shell.has-tabbar .code-landing .float-bar, .shell.has-tabbar .art-page .float-bar { bottom: 18px; }
+  .shell.has-tabbar .float-bar.end { bottom: 22px; }
+}
+.composer.recording > textarea { display: none; }
+/* Approx Code "Add context" sheet: Permission shows its value on the right, like the reference. */
+.as-value { color: var(--muted); font-size: 15px; flex: none; }
+.ctx-sheet .as-row { min-height: 54px; }
+
+/* ---------- Reflect (reference): period · serif headline · paragraphs · footnote, with a vertical reading dock ---------- */
+.rf-page { max-width: 680px; }
+.rf-article { padding: 8px 52px 120px 4px; }
+.rf-period { font-size: 15px; color: var(--muted); margin: 10px 0 10px; }
+.rf-headline { font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif; font-weight: 400; font-size: 34px; line-height: 1.18; letter-spacing: -.01em; margin: 0 0 22px; color: var(--text); }
+.rf-p { font-size: 17px; line-height: 1.6; margin: 0 0 18px; color: var(--text); border-radius: 10px; transition: background .2s ease, box-shadow .2s ease; }
+.rf-p.reading { background: var(--green-soft); box-shadow: 0 0 0 6px var(--green-soft); }
+.rf-themes { margin: 26px 0 8px; display: grid; gap: 10px; }
+.rf-themes-label { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.rf-theme { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.rf-theme b { font-weight: 600; font-size: 15px; }
+.rf-theme span { color: var(--muted); font-size: 14px; }
+.rf-foot { margin: 26px 0 0; font-size: 13px; color: var(--muted); }
+.rf-start { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 18px; }
+.rf-dock { position: fixed; right: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .08); z-index: 4; }
+.rf-dock-btn { width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; color: var(--text); display: grid; place-items: center; cursor: pointer; }
+.rf-dock-btn:hover { background: var(--surface-2); }
+.rf-dock-btn.on { background: var(--green); color: var(--on-green); }
+.rf-dock-btn svg { width: 20px; height: 20px; }
+.rf-track { width: 4px; height: 96px; border-radius: 4px; background: var(--surface-3); cursor: pointer; position: relative; margin: 4px 0; }
+.rf-track i { position: absolute; left: 0; right: 0; top: 0; height: var(--p, 0%); min-height: 10px; border-radius: 4px; background: var(--text); transition: height .1s linear; }
+.list-item.active { background: var(--green-soft); }
+@media (min-width: 1024px) { .rf-dock { right: max(16px, calc((100vw - 280px - 680px) / 2 - 40px)); } .rf-headline { font-size: 40px; } }
+@media (max-width: 380px) { .rf-headline { font-size: 29px; } .rf-article { padding-right: 48px; } }
+
+/* ---------- Approx Code welcome cat: sleeps (breathing, closed eyes, floating z's); wakes, stretches, yawns ---------- */
+.ax-cat { position: relative; display: block; width: 104px; height: 74px; margin: 0 auto; padding: 0; border: 0; background: transparent; color: var(--text); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ax-cat:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; border-radius: 12px; }
+.ax-cat-art svg { width: 104px; height: 74px; overflow: visible; display: block; }
+.ax-cat .cat-fill { fill: var(--surface); }
+.ax-cat .cat-nose { stroke: none; fill: var(--green); }
+.ax-cat g, .ax-cat ellipse, .ax-cat path { transform-box: fill-box; }
+.ax-cat .cat-body { transform-origin: 50% 100%; animation: cat-breathe 3.2s ease-in-out infinite; }
+.ax-cat .cat-head { transform-origin: 70% 90%; animation: cat-nod 3.2s ease-in-out infinite; }
+.ax-cat .cat-tail { transform-origin: 0% 50%; }
+.ax-cat .cat-paws { transform-origin: 100% 50%; }
+.ax-cat .cat-eyes-open, .ax-cat .cat-yawn { opacity: 0; }
+.ax-cat .cat-yawn { transform-origin: 50% 0%; }
+.ax-z { position: absolute; left: 20px; top: 4px; font: 600 15px/1 ui-rounded, system-ui, sans-serif; color: var(--green); opacity: 0; pointer-events: none; animation: cat-z 3.6s ease-in-out infinite; }
+.ax-z.z2 { animation-delay: 1.2s; font-size: 18px; }
+.ax-z.z3 { animation-delay: 2.4s; font-size: 22px; }
+@keyframes cat-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, 1.06); } }
+@keyframes cat-nod { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(.8px) rotate(-1.5deg); } }
+@keyframes cat-z { 0% { opacity: 0; transform: translate(0, 0) scale(.7); } 20% { opacity: .9; } 100% { opacity: 0; transform: translate(-14px, -30px) scale(1.15); } }
+/* Wake-up: eyes open, a long stretch forward with a yawn, a tail flick, then back to sleep (3.4 s). */
+.ax-cat.waking .cat-body { animation: cat-stretch-body 3.4s ease-in-out both; }
+.ax-cat.waking .cat-head { animation: cat-stretch-head 3.4s ease-in-out both; }
+.ax-cat.waking .cat-paws { animation: cat-stretch-paws 3.4s ease-in-out both; }
+.ax-cat.waking .cat-tail { animation: cat-tail-flick 3.4s ease-in-out both; }
+.ax-cat.waking .cat-eyes-open { animation: cat-eyes 3.4s steps(1, end) both; }
+.ax-cat.waking .cat-eyes-closed { animation: cat-eyes-hide 3.4s steps(1, end) both; }
+.ax-cat.waking .cat-yawn { animation: cat-yawn 3.4s ease-in-out both; }
+.ax-cat.waking .cat-mouth { animation: cat-eyes-hide 3.4s steps(1, end) both; }
+.ax-cat.waking .ax-z { animation: none; opacity: 0; }
+@keyframes cat-stretch-body { 0%, 12% { transform: none; } 35%, 62% { transform: translateX(3px) scale(1.1, .9); } 85%, 100% { transform: none; } }
+@keyframes cat-stretch-head { 0%, 12% { transform: none; } 30% { transform: translate(-4px, -7px) rotate(-6deg); } 45%, 58% { transform: translate(-6px, -5px) rotate(4deg); } 85%, 100% { transform: none; } }
+@keyframes cat-stretch-paws { 0%, 14% { transform: none; } 35%, 62% { transform: translateX(-10px) scaleX(1.25); } 85%, 100% { transform: none; } }
+@keyframes cat-tail-flick { 0%, 20% { transform: none; } 40% { transform: rotate(-22deg); } 55% { transform: rotate(8deg); } 70%, 100% { transform: none; } }
+@keyframes cat-eyes { 0% { opacity: 0; } 10% { opacity: 1; } 38% { opacity: 0; } 46% { opacity: 1; } 80% { opacity: 0; } }
+@keyframes cat-eyes-hide { 0% { opacity: 1; } 10% { opacity: 0; } 38% { opacity: 1; } 46% { opacity: 0; } 80% { opacity: 1; } }
+@keyframes cat-yawn { 0%, 28% { opacity: 0; transform: scale(.4); } 36%, 48% { opacity: 1; transform: scale(1); } 56%, 100% { opacity: 0; transform: scale(.4); } }
+@media (prefers-reduced-motion: reduce) { .ax-cat .cat-body, .ax-cat .cat-head, .ax-cat .ax-z { animation: none !important; } .ax-z { opacity: .7; } .ax-z.z1 { transform: translate(-4px, -8px); } .ax-z.z2 { transform: translate(-8px, -16px); } .ax-z.z3 { transform: translate(-12px, -26px); } }
+@media (min-width: 1024px) { .ax-cat, .ax-cat-art svg { width: 120px; height: 85px; } }

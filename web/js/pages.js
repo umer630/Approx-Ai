@@ -255,7 +255,7 @@ const PAGES = {
       return h('div', { class: 'list-item static' }, icon(ic), h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'sub' }, sub)), h('span', { class: `badge ${cls}` }, text));
     };
     const s = (k) => st[k]?.status || 'not_verified';
-    const why = (k, ok, otherwise) => (s(k) === 'available' ? ok : st[k]?.detail ? `${otherwise} (${st[k].detail})` : otherwise);
+    const why = (k, ok, otherwise) => `${s(k) === 'available' ? ok : st[k]?.detail ? `${otherwise} (${st[k].detail})` : otherwise}${st[k]?.provider_label ? ` · ${st[k].provider_label}` : ''}`;
     b.append(h('div', { class: 'list' },
       row('spark', 'Response modes', 'Low, Medium and High change how much effort each answer gets', 'available'),
       row('file', 'File attachments', 'Text, code, data, PDF, Word, PowerPoint and Excel — up to 10 MB', 'available'),

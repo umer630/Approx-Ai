@@ -237,12 +237,12 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
 
     // Composer: [+] text [model] [mic?] [send]; desktop shows the persistent sidebar.
     for (const lbl of ['Add files and tools', 'Voice input']) ok(`control present: ${lbl}`, await p.locator(`[aria-label="${lbl}"]`).count() >= 1 || lbl === 'Voice input');
-    ok('control present: Send / Voice (reference: black round button)', await p.locator('.composer .round.send').count() === 1);
-    ok('composer is one row: + · message · mic · send', await p.locator('.composer-row > .plus + textarea').count() === 1 && await p.locator('.composer-row > .send').count() === 1);
+    ok('control present: Send / Voice (reference: green round button)', await p.locator('.composer .round.send').count() === 1);
+    ok('composer: message on top, then + · model · mic · send', await p.locator('.composer > textarea + .composer-row').count() === 1 && await p.locator('.composer-row > .plus + .composer-model').count() === 1 && await p.locator('.composer-row > .send').count() === 1);
     ok('New chat in the sidebar', await p.locator('#drawer .drawer-new').count() === 1);
     ok('composer has no mode toggle inside (mode lives in the model menu)', await p.locator('.composer .mode-toggle').count() === 0);
     await p.locator('#prompt').fill('x'); await p.waitForTimeout(300);
-    ok('send button is Approx black when there is text (reference: black round button)', await p.locator('.round.send').evaluate((b) => { const probe = document.createElement('i'); probe.style.color = 'var(--text)'; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; }));
+    ok('send button is Approx green when there is text (reference: accent round button)', await p.locator('.round.send').evaluate((b) => { const probe = document.createElement('i'); probe.style.color = 'var(--green)'; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove(); return getComputedStyle(b).backgroundColor === want; }));
     await p.locator('#prompt').fill('');
     ok('desktop: sidebar drawer visible', await p.locator('#drawer').isVisible());
     const menuItems = await p.locator('#drawer .drawer-link').evaluateAll((as) => as.map((a) => a.innerText.replace(/\d+$/, '').trim()));

@@ -91,6 +91,27 @@ export function openAddToSession(ctx) {
   });
 }
 
+/**
+ * Approx Code's + menu (reference: "Add context"): Camera · Photos · Files, and Permission with its current value.
+ * Used only in chats that belong to an Approx Code session; Basic Chat keeps the full "Add to session" sheet above.
+ */
+export function openCodeContext(ctx) {
+  const { renderChips, pickFiles, ACCEPT } = ctx;
+  sheet('Add context', (s, close) => {
+    s.classList.add('as-sheet', 'ctx-sheet');
+    const tile = (ic, label, fn) => h('button', { class: 'as-tile', type: 'button', onclick: fn }, h('span', { class: 'as-tile-ic' }, icon(ic)), h('span', {}, label));
+    const value = h('span', { class: 'as-value' }, PERM[state.settings?.permissions_mode || 'manual']);
+    const permRow = h('button', { class: 'as-row', type: 'button', 'aria-label': 'Permission', onclick: () => permissionSheet(permRow) },
+      h('span', { class: 'as-text' }, h('span', { class: 'as-title' }, 'Permission')), value, h('span', { class: 'as-chev' }, icon('chevr')));
+    permRow.setSub = (t) => { value.textContent = t; };
+    s.append(h('div', { class: 'as-tiles' },
+      tile('camera', 'Camera', () => { close(); takePhoto(renderChips, pickFiles); }),
+      tile('image', 'Photos', () => { close(); pickFiles('image/*', renderChips); }),
+      tile('upload', 'Files', () => { close(); pickFiles(ACCEPT.file, renderChips); })),
+    group(permRow));
+  });
+}
+
 // ---------------- Memory: the real account setting and its real restrictions ----------------
 function memoryRow() {
   const st = state.settings || {};

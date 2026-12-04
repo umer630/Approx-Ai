@@ -6,7 +6,8 @@ import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
 import * as wsp from './workspaces.js';
-import { openAddToSession, applyPendingChatConfig } from './session.js';
+import { openAddToSession, openCodeContext, applyPendingChatConfig } from './session.js';
+import { sleepingCat } from './cat.js';
 import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
@@ -94,6 +95,7 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { childList: true, subtree: true });
 let navSeq = 0, mainSeq = 0; // navigation and draw counters (instant-feedback skeleton)
 window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => syncTabbar());   // also when a new chat gets its #/c/ address
 
 async function render() {
   const hash = location.hash || '#/';
@@ -483,6 +485,28 @@ const DRAWER_LINKS = [
   ['#/projects', 'projects', 'Projects'], ['#/docs', 'doc', 'Approx Doc'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
   ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
 
+const TABS = [['#/', 'chat', 'Chat'], ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts']];
+let tabbarEl = null;
+/** Which bottom tab a route belongs to (null: the tab bar is hidden there). */
+function tabFor(route) {
+  if (route === '#/' || route === '') return '#/';
+  if (route === '#/projects' || route === '#/code' || route.startsWith('#/w/code') || route === '#/artifacts') return route === '#/code' ? '#/w/code' : route.replace(/^(#\/w\/code).*/, '$1');
+  return null;
+}
+function syncTabbar() {
+  if (!tabbarEl) return;
+  const raw = location.hash || '#/';
+  // In an open conversation the composer needs the room; the tabs return on the new-chat screen.
+  const t = tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
+  tabbarEl.classList.toggle('hidden', !t);
+  shellEl?.classList.toggle('has-tabbar', !!t);
+  for (const a of tabbarEl.querySelectorAll('[data-tab]')) {
+    const on = a.dataset.tab === t;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+}
+
 function buildShell() {
   titleEl = h('div', { class: 'head-title', id: 'chat-title' }, 'New chat');
   moreBtn = h('button', { class: 'icon-btn', 'aria-label': 'Session options', title: 'Session options', onclick: openChatMenu }, icon('more'));
@@ -513,7 +537,11 @@ function buildShell() {
   const scrim = h('div', { class: 'drawer-scrim', onclick: closeDrawer });
   mainEl = h('main', { class: 'main', id: 'main' });
   composerEl = h('div', { class: 'composer-wrap' });
-  shellEl = h('div', { class: 'shell' }, drawerEl, scrim, h('div', { class: 'workspace' }, top, mainEl, composerEl));
+  // Bottom tabs (reference screen 1, phones and tablets): Chat · Projects · Code · Artifacts; the selected tab sits on a
+  // grey pill. Shown only on these four destinations; on desktop the sidebar carries the same links.
+  tabbarEl = h('nav', { class: 'tabbar', 'aria-label': 'Main' }, TABS.map(([href, ic, label]) =>
+    h('a', { href, class: 'tab', 'data-tab': href, onclick: href === '#/' ? () => { if (location.hash.startsWith('#/c/')) newChat(); } : undefined }, icon(ic), h('span', {}, label))));
+  shellEl = h('div', { class: 'shell' }, drawerEl, scrim, h('div', { class: 'workspace' }, top, mainEl, composerEl, tabbarEl));
   app.replaceChildren(shellEl);
   refreshRecent();
   refreshUnread();
@@ -528,6 +556,7 @@ function shell(renderMain, { composer = true } = {}) {
     a.classList.toggle('active', r === '#/' ? route === '#/' : route.startsWith(r));
   }
   shellEl.classList.toggle('is-chat', composer);
+  syncTabbar();
   headActions.replaceChildren();
   setHeaderBack(null);
   setHeaderTitle(composer ? (state.chat?.title || 'New chat') : pageTitle(route));
@@ -639,6 +668,7 @@ export function modelLabel() {
 function updateIndicator() {
   const el = document.getElementById('model-indicator'); if (el) el.textContent = modelLabel();
   const c = document.querySelector('#model-chip .sub'); if (c) c.textContent = `${modelLabel()} · ${modeLabel()}`;
+  const cm = document.querySelector('#composer-model .cm-label'); if (cm) cm.textContent = `${modelLabel()} ${modeLabel()}`;
   // Keep every mode toggle on screen (composer + model sheet) showing the same selected mode.
   for (const b of document.querySelectorAll('.mode-toggle button[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
 }
@@ -711,7 +741,7 @@ async function chatView(id) {
     leaveTemporary(id);
     try {
       const r = await api(`/api/chats/${id}`);
-      state.chat = r.chat; state.messages = r.messages; state.mode = r.chat.mode; state.projectId = r.chat.project_id;
+      state.chat = r.chat; state.messages = r.messages; state.mode = r.chat.mode; state.projectId = r.chat.project_id; await loadChatSessionKind(r.chat);
     } catch (e) { toast(e.message); return go('#/'); }
   } else if (!state.chat || state.chat.id) { state.chat = null; state.messages = []; }
   setHeaderTitle(state.chat?.title || 'New chat');
@@ -805,7 +835,8 @@ function renderMessages() {
         h('a', { class: 'incognito-more', href: '#/settings/privacy' }, 'Learn more')));
     } else {
       // Welcome (reference screen 1): the Approx mark and one greeting line, centred.
-      list.append(h('div', { class: 'welcome' }, h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
+      // In an Approx Code thread the companion is the sleeping cat; everywhere else the Approx mark.
+      list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
         h('h1', { class: 'greet' }, `Peace be upon you${n ? `, ${n}` : ''}`),
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }
@@ -892,12 +923,26 @@ function imageFigures(m) {
   if (!imgs.length) return null;
   return h('div', { class: `msg-images ${m.role}` }, imgs.map((a) => {
     const src = `/api/files/${encodeURIComponent(a.id)}/download`;
-    return h('figure', { class: 'msg-image' }, h('img', { src, alt: a.generated ? `Generated image: ${m.content.slice(0, 120)}` : a.filename, loading: 'lazy', decoding: 'async' }),
+    const alt = a.generated ? `Generated image: ${String(m.content || '').slice(0, 120)}` : a.filename;
+    return h('figure', { class: 'msg-image' }, h('button', { class: 'img-open', type: 'button', 'aria-label': 'Open full-size preview', onclick: () => imagePreview(src, alt, a.filename) },
+      h('img', { src, alt, loading: 'lazy', decoding: 'async' })),
       a.generated ? h('figcaption', {}, h('a', { class: 'btn small', href: src, download: a.filename }, icon('download'), 'Download'),
         navigator.share ? h('button', { class: 'btn small', type: 'button', onclick: async () => {
           try { const b = await (await fetch(src, { credentials: 'same-origin' })).blob(); await navigator.share({ files: [new File([b], a.filename, { type: b.type })] }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing is not available here — use Download.'); }
         } }, icon('share'), 'Share') : null) : null);
   }));
+}
+
+/** Full-size preview of an image, with Download; Escape, the close button or a tap outside closes it. */
+function imagePreview(src, alt, filename) {
+  const close = () => { box.remove(); document.removeEventListener('keydown', key); prev?.focus?.(); };
+  const key = (e) => { if (e.key === 'Escape') close(); };
+  const prev = document.activeElement;
+  const shut = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close preview', onclick: close }, icon('close'));
+  const box = h('div', { class: 'img-preview', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Image preview', onclick: (e) => { if (e.target === box) close(); } },
+    h('div', { class: 'img-preview-bar' }, h('a', { class: 'btn small', href: src, download: filename }, icon('download'), 'Download'), shut),
+    h('img', { src, alt }));
+  document.body.append(box); document.addEventListener('keydown', key); shut.focus();
 }
 
 /** Downloads a chunked (Range-served) file in pieces and saves it — the server answers at most one chunk per request. */
@@ -927,37 +972,52 @@ function videoPlayer(a, m) {
 }
 /** A running video job: follows the real provider job (each poll also advances it on the server) until it is stored. */
 function videoJobCard(a, m) {
-  const card = h('figure', { class: 'msg-video job', 'data-job': a.job_id });
+  const isImg = a.kind === 'image_job';
+  const what = isImg ? 'image' : 'video';
+  const card = h('figure', { class: `msg-video job ${isImg ? 'image-job' : ''}`, 'data-job': a.job_id });
   const started = a.started_at || m.created_at || Date.now();
   if (a.status === 'failed') {
     card.classList.add('failed');
-    card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-ic' }, icon('warn')), h('div', { class: 'grow' }, h('div', { class: 'vj-title' }, 'Video generation failed'), h('div', { class: 'small muted' }, a.error || 'The video service did not return a video.'))),
-      h('button', { class: 'btn small', type: 'button', onclick: () => { const p = document.getElementById('prompt'); if (!p) return; state.tool = 'video'; renderComposerTool?.('video'); p.value = m.content && m.role === 'user' ? m.content : (state.messages.filter((x) => x.role === 'user').pop()?.content || ''); p.dispatchEvent(new Event('input')); p.focus(); } }, icon('refresh'), 'Try again'));
+    card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-ic' }, icon('warn')), h('div', { class: 'grow' }, h('div', { class: 'vj-title' }, isImg ? 'Image generation failed' : 'Video generation failed'), h('div', { class: 'small muted' }, a.error || `The ${what} service did not return a ${what}.`))),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { const p = document.getElementById('prompt'); if (!p) return; state.tool = what; renderComposerTool?.(what); p.value = m.content && m.role === 'user' ? m.content : (state.messages.filter((x) => x.role === 'user').pop()?.content || ''); p.dispatchEvent(new Event('input')); p.focus(); } }, icon('refresh'), 'Try again'));
     return card;
   }
   const label = h('div', { class: 'small muted' }, 'Starting…');
-  card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-spin', 'aria-hidden': 'true' }), h('div', { class: 'grow' }, h('div', { class: 'vj-title' }, 'Generating video'), label)),
-    h('div', { class: 'vj-bar', role: 'progressbar', 'aria-label': 'Video generation in progress' }, h('i')));
+  const fill = h('i');
+  const bar = h('div', { class: 'vj-bar', role: 'progressbar', 'aria-label': `${isImg ? 'Image' : 'Video'} generation in progress` }, fill);
+  const title = h('div', { class: 'vj-title' }, isImg ? 'Generating image' : 'Generating video');
+  card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-spin', 'aria-hidden': 'true' }), h('div', { class: 'grow' }, title, label)), bar);
   const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  const tick = setInterval(() => { if (!card.isConnected) { clearInterval(tick); return; } label.textContent = `${fmt(Date.now() - started)} elapsed · usually 1–3 minutes`; }, 1000);
+  // Only the progress the worker really reports is shown; provider jobs report none, so the bar stays indeterminate.
+  let info = { provider: a.provider || null, progress: null, stage: null };
+  const STAGE = { queued: 'Waiting for the media worker', claimed: 'Picked up by the media worker', loading: 'Loading the model', generating: 'Generating', encoding: 'Encoding', uploading: 'Uploading the result' };
+  const paintInfo = () => {
+    const el = fmt(Date.now() - started);
+    if (info.provider === 'worker') {
+      label.textContent = `${STAGE[info.stage] || 'Working'}${info.progress != null ? ` · ${info.progress}%` : ''} · ${el} elapsed`;
+      if (info.progress != null) { bar.classList.add('determinate'); bar.setAttribute('aria-valuenow', String(info.progress)); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); fill.style.setProperty('--p', `${info.progress}%`); }
+    } else label.textContent = `${el} elapsed · usually 1–3 minutes`;
+  };
+  const tick = setInterval(() => { if (!card.isConnected) { clearInterval(tick); return; } paintInfo(); }, 1000);
   let errors = 0;
   const poll = async () => {
     if (!card.isConnected) { clearInterval(tick); return; }
     try {
       const { job } = await api(`/api/video-jobs/${encodeURIComponent(a.job_id)}`);
-      errors = 0;
+      errors = 0; info = { provider: job.provider, progress: job.progress, stage: job.stage }; paintInfo();
+      if (job.status === 'completed' && job.file && isImg) { clearInterval(tick); const f = { ...job.file, kind: 'image', generated: true }; Object.assign(a, f); card.replaceWith(imageFigures({ ...m, attachments: [f] })); return; }
       if (job.status === 'completed' && job.file) { clearInterval(tick); const f = { ...job.file, kind: 'video', generated: true }; Object.assign(a, f, { kind: 'video' }); card.replaceWith(videoPlayer(f, m)); return; }
       if (job.status === 'failed') { clearInterval(tick); Object.assign(a, { status: 'failed', error: job.error }); card.replaceWith(videoJobCard(a, m)); return; }
-    } catch (e) { if (++errors >= 6) { clearInterval(tick); label.textContent = `Could not check the video: ${e.message}`; return; } }
-    setTimeout(poll, 5000);
+    } catch (e) { if (++errors >= 6) { clearInterval(tick); label.textContent = `Could not check the ${what}: ${e.message}`; return; } }
+    setTimeout(poll, isImg ? 3000 : 5000);
   };
   setTimeout(poll, 1500);
   return card;
 }
 function videoFigures(m) {
-  const vids = (m.attachments || []).filter((a) => (a.kind === 'video' && a.id) || a.kind === 'video_job');
+  const vids = (m.attachments || []).filter((a) => (a.kind === 'video' && a.id) || a.kind === 'video_job' || a.kind === 'image_job');
   if (!vids.length) return null;
-  return h('div', { class: `msg-videos ${m.role}` }, vids.map((a) => (a.kind === 'video_job' ? videoJobCard(a, m) : videoPlayer(a, m))));
+  return h('div', { class: `msg-videos ${m.role}` }, vids.map((a) => (a.kind === 'video_job' || a.kind === 'image_job' ? videoJobCard(a, m) : videoPlayer(a, m))));
 }
 let renderComposerTool = null;
 
@@ -967,7 +1027,7 @@ function messageEl(m) {
   if (isUser) { bubble.textContent = m.content; if (/[؀-ۿ]/.test(m.content)) bubble.setAttribute('dir', 'rtl'); }
   else bubble.innerHTML = markdown(m.content);
   bubble.addEventListener('click', (e) => { const b = e.target.closest('[data-copy-code]'); if (b) { navigator.clipboard.writeText(b.closest('pre').querySelector('code').textContent); toast('Code copied'); } });
-  const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id) && !(a.kind === 'video' && a.id) && a.kind !== 'video_job');
+  const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id) && !(a.kind === 'video' && a.id) && a.kind !== 'video_job' && a.kind !== 'image_job');
   const atts = nonImg.length ? h('div', { class: 'att-chips' }, nonImg.map((a) => h('span', { class: 'chip' }, icon('file'), a.filename))) : null;
   const figs = [imageFigures(m), videoFigures(m)].filter(Boolean);
   const actions = h('div', { class: 'actions' },
@@ -977,7 +1037,7 @@ function messageEl(m) {
       if (b.getAttribute('aria-pressed') === 'true') { speechSynthesis.cancel(); b.setAttribute('aria-pressed', 'false'); return; }
       b.setAttribute('aria-pressed', 'true'); speak(m.content, { onEnd: () => b.setAttribute('aria-pressed', 'false') });
     } }, icon('play2')) : null,
-    !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => { const g = (m.attachments || []).find((a) => a.generated); regenerate(g ? (g.kind === 'image' ? 'image' : 'video') : null); } }, icon('refresh')) : null,
+    !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => { const g = (m.attachments || []).find((a) => a.generated); regenerate(g ? (g.kind === 'image' || g.kind === 'image_job' ? 'image' : 'video') : null); } }, icon('refresh')) : null,
     !isUser && m.id && state.chat?.id ? h('button', { 'aria-label': 'Save to Approx Doc', title: 'Save to Approx Doc', onclick: () => docs.saveMessageToDoc(m.id).catch((e) => toast(e.message)) }, icon('doc')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
@@ -1028,8 +1088,8 @@ async function saveToWorkspace(m) {
 }
 
 function renderComposer() {
-  // Composer (reference screen 1): one rounded row — + · message · mic · send. The active tool (Research / Image) sits
-  // above the text as a removable chip; tools are chosen from +. The model selector lives in the header.
+  // Composer (reference screen 1): the message on top, then one row — + · model · (space) · mic · send. The active tool
+  // (Research / Image / Video) sits above the text as a removable chip; tools are chosen from +.
   const ta = h('textarea', { id: 'prompt', rows: '1', placeholder: 'Type a message', 'aria-label': 'Message', dir: 'auto', maxlength: '100000', enterkeyhint: 'send' });
   const send = h('button', { class: 'round send', 'aria-label': 'Send', disabled: true }, icon('send'));
   const chips = h('div', { class: 'att-chips', id: 'att-chips' });
@@ -1045,6 +1105,13 @@ function renderComposer() {
     send.disabled = !state.streaming && empty && !voiceOK;
   };
   ta.addEventListener('input', sync);
+  // Phones: while typing, the bottom tabs step aside for the keyboard. They return only once focus has left the
+  // composer and the tap has finished, so tapping + / model / mic / send never moves the button under the finger.
+  ta.addEventListener('focus', () => { if (window.matchMedia('(pointer: coarse)').matches) shellEl?.classList.add('typing'); });
+  if (!composerEl.dataset.typingWired) {
+    composerEl.dataset.typingWired = '1';
+    composerEl.addEventListener('focusout', () => setTimeout(() => { if (!composerEl.contains(document.activeElement)) shellEl?.classList.remove('typing'); }, 300));
+  }
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!send.disabled) send.click(); } });
   send.addEventListener('click', () => {
     if (state.streaming) { state.streaming.abort(); return; }
@@ -1073,8 +1140,11 @@ function renderComposer() {
   renderComposerTool = setTool;
   const plus = h('button', { class: 'round plus', 'aria-label': 'Add files and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
   const mic = micButton(ta, sync);
-  composerEl.replaceChildren(h('div', { class: 'composer' }, chips, toolChip,
-    h('div', { class: 'composer-row' }, plus, ta, mic, send)),
+  // Model selector inside the composer (reference screen 1): the current model and mode; opens the model sheet.
+  const modelPill = h('button', { class: 'composer-model', id: 'composer-model', type: 'button', 'aria-label': 'Choose model and effort', onclick: () => openModelPicker() },
+    h('span', { class: 'cm-label' }), icon('chevron'));
+  composerEl.replaceChildren(h('div', { class: 'composer' }, chips, toolChip, ta,
+    h('div', { class: 'composer-row' }, plus, modelPill, h('span', { class: 'composer-gap' }), mic, send)),
   h('div', { class: 'composer-note' }, usageNote()));
   updateIndicator();
   sync();
@@ -1438,7 +1508,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
   if (creating) {
     try {
       const r = await creating;
-      state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`);
+      state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`); syncTabbar();
       setHeaderTitle(r.chat.title); chatHeaderActions();
       await applyPendingChatConfig(r.chat.id);
     } catch (e) {
@@ -1465,6 +1535,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
       tool: (d) => { touch(); showAct(); act.tool(d); scrollDown(); },
       image: (d) => { touch(); imgFig = imageFigures({ role: 'assistant', content: text, attachments: [d.file] }); live.querySelector('.bubble').after(imgFig); body.replaceChildren(); scrollDown(true); },
       video: (d) => { touch(); const vf = videoFigures({ role: 'assistant', content: text, attachments: [d.job] }); if (vf) live.querySelector('.bubble').after(vf); scrollDown(true); },
+      image_job: (d) => { touch(); const vf = videoFigures({ role: 'assistant', content: text, attachments: [d.job] }); if (vf) live.querySelector('.bubble').after(vf); scrollDown(true); },
       delta: (d) => { touch(); acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
       done: (d) => {
         finished = true;
@@ -1555,9 +1626,19 @@ function pickFiles(accept, renderChips, { capture, after } = {}) {
   document.body.append(inp); inp.click();
 }
 
-function openPlusMenu(renderChips, ta, setTool) {
-  openAddToSession({ renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary: () => addFromLibrary(renderChips) });
+async function openPlusMenu(renderChips, ta, setTool) {
+  if (state.chat?.session_id) await loadChatSessionKind(state.chat);
+  // Approx Code threads get the compact "Add context" sheet; every other chat keeps "Add to session".
+  if (isCodeChat()) openCodeContext({ renderChips, pickFiles, ACCEPT });
+  else openAddToSession({ renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary: () => addFromLibrary(renderChips) });
   void ta;
+}
+/** True when the open chat is a thread of an Approx Code session (the session kind is looked up when the chat opens). */
+function isCodeChat() { return !!state.chat?.session_id && state.chatSessionKind?.id === state.chat.session_id && state.chatSessionKind.kind === 'code'; }
+async function loadChatSessionKind(chat) {
+  if (!chat?.session_id || state.chatSessionKind?.id === chat.session_id) return;
+  try { const r = await cached(`/api/work-sessions/${encodeURIComponent(chat.session_id)}`, 60_000); state.chatSessionKind = { id: chat.session_id, kind: r.session?.kind || null }; }
+  catch { /* unknown: the full menu stays */ }
 }
 /** Re-use files already in the person's library (no re-upload). */
 async function addFromLibrary(renderChips) {
