@@ -4,6 +4,7 @@ import { api, upload } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
 import { markdown } from './md.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
+import { slideEditor } from './slidesui.js';
 import { evaluateSheet, parseRef, refName, colName, sheetToCsv, csvToSheet, FUNCTIONS, MAX_ROWS, MAX_COLS } from './formula.js';
 
 export const SECTIONS = [
@@ -17,8 +18,8 @@ const errBox = (e, retry) => h('div', { class: 'alert error' }, h('span', {}, e.
 const skel = () => h('div', { class: 'st-group' }, [0, 1, 2].map(() => h('div', { class: 'st-row' }, h('div', { class: 'skeleton line' }))));
 const enc = encodeURIComponent;
 
-async function download(id, fallbackName) {
-  const r = await fetch(`/api/docs/${enc(id)}/download`, { credentials: 'same-origin' });
+async function download(id, fallbackName, format) {
+  const r = await fetch(`/api/docs/${enc(id)}/download${format ? `?format=${format}` : ''}`, { credentials: 'same-origin' });
   if (!r.ok) throw new Error('Download failed. Please try again.');
   const cd = r.headers.get('content-disposition') || '';
   const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
@@ -51,8 +52,9 @@ async function newNote(folderId) {
   sheet('Create', (s, close) => {
     const make = async (format) => {
       close();
-      const title = await promptDialog(format === 'sheet' ? 'New sheet' : 'New document', 'Title'); if (!title) return;
-      try { const r = await api('/api/docs', { method: 'POST', body: { title, format, folder_id: folderId || null } }); go(`#/docs/${r.doc.id}${format === 'sheet' ? '' : '?edit'}`); }
+      const title = await promptDialog(format === 'sheet' ? 'New sheet' : format === 'slides' ? 'New presentation' : 'New document', 'Title'); if (!title) return;
+      const content = format === 'slides' ? { theme: 'light', slides: [{ layout: 'title', title, body: '' }] } : undefined;
+      try { const r = await api('/api/docs', { method: 'POST', body: { title, format, content, folder_id: folderId || null } }); go(`#/docs/${r.doc.id}${format === 'markdown' ? '?edit' : ''}`); }
       catch (e) { toast(e.message); }
     };
     const importCsv = () => {
@@ -72,13 +74,14 @@ async function newNote(folderId) {
     s.append(h('div', { class: 'list' },
       h('button', { class: 'list-item', onclick: () => make('markdown') }, icon('doc'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Document'), h('span', { class: 'sub' }, 'Text with headings, lists and tables'))),
       h('button', { class: 'list-item', onclick: () => make('sheet') }, icon('data'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Sheet'), h('span', { class: 'sub' }, 'A spreadsheet with formulas: SUM, IF, VLOOKUP and more'))),
+      h('button', { class: 'list-item', onclick: () => make('slides') }, icon('slides'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Presentation'), h('span', { class: 'sub' }, 'Slides with layouts, images and themes — export to PowerPoint or PDF'))),
       h('button', { class: 'list-item', onclick: importCsv }, icon('upload'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Import CSV as sheet'), h('span', { class: 'sub' }, 'Comma- or tab-separated values')))));
   });
 }
 
 function docRow(d, { selectable, selected, onSelect } = {}) {
-  const sub = [d.format === 'sheet' ? 'Sheet' : KIND[d.kind] || d.kind, d.filename && d.file_size != null ? fmtBytes(d.file_size) : null, d.project_name, d.access !== 'owner' ? (d.access === 'edit' ? 'Shared · can edit' : 'Shared · view only') : null, fmtTime(d.updated_at)].filter(Boolean).join(' · ');
-  const body = [icon(d.format === 'sheet' ? 'data' : d.kind === 'file' ? 'file' : d.kind === 'chat_record' ? 'chat' : d.kind === 'report' ? 'chart' : 'doc'),
+  const sub = [d.format === 'sheet' ? 'Sheet' : d.format === 'slides' ? 'Presentation' : KIND[d.kind] || d.kind, d.filename && d.file_size != null ? fmtBytes(d.file_size) : null, d.project_name, d.access !== 'owner' ? (d.access === 'edit' ? 'Shared · can edit' : 'Shared · view only') : null, fmtTime(d.updated_at)].filter(Boolean).join(' · ');
+  const body = [icon(d.format === 'sheet' ? 'data' : d.format === 'slides' ? 'slides' : d.kind === 'file' ? 'file' : d.kind === 'chat_record' ? 'chat' : d.kind === 'report' ? 'chart' : 'doc'),
     h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, d.title, d.favorite ? h('span', { class: 'doc-fav', title: 'Favorite' }, ' ★') : null),
       h('span', { class: 'st-sub' }, sub), d.snippet ? h('span', { class: 'st-sub doc-snippet' }, d.snippet) : null)];
   if (selectable) {
@@ -174,7 +177,8 @@ export async function docPage(id, { edit = false } = {}) {
   if (d.folder_id && d.owner) setHeaderBack(`#/docs/f/${d.folder_id}`);
   const canEdit = d.access === 'owner' || d.access === 'edit';
   const isSheet = d.format === 'sheet';
-  let sheetEd = null;
+  const isSlides = d.format === 'slides';
+  let sheetEd = null; let slideEd = null;
   let editing = edit && canEdit && d.kind !== 'file';
   let dirty = false;
   const titleIn = h('input', { class: 'input doc-title-in', value: d.title, 'aria-label': 'Title', maxlength: '200' });
@@ -206,6 +210,11 @@ export async function docPage(id, { edit = false } = {}) {
       body.replaceChildren(h('div', { class: 'doc-meta muted small' }, ['Sheet', d.owner_email ? `Shared by ${d.owner_email} · ${d.access === 'edit' ? 'you can edit' : 'view only'}` : null, d.archived ? 'Archived' : null].filter(Boolean).join(' · ')), sheetEd.el);
       return;
     }
+    if (isSlides) {
+      slideEd ||= slideEditor(d, canEdit, (nd) => { d = { ...d, ...nd }; });
+      body.replaceChildren(h('div', { class: 'doc-meta muted small' }, ['Presentation', d.owner_email ? `Shared by ${d.owner_email} · ${d.access === 'edit' ? 'you can edit' : 'view only'}` : null, d.archived ? 'Archived' : null].filter(Boolean).join(' · ')), slideEd.el);
+      return;
+    }
     if (editing) { body.replaceChildren(titleIn, area, h('div', { class: 'row' }, status, h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => { if (dirty && !confirm('Discard unsaved changes?')) return; dirty = false; area.value = d.content; titleIn.value = d.title; editing = false; renderBody(); } }, 'Done'), h('button', { class: 'btn primary', onclick: save }, icon('save'), 'Save'))); setTimeout(() => area.focus(), 30); return; }
     const kids = [];
     if (d.file) {
@@ -227,7 +236,9 @@ export async function docPage(id, { edit = false } = {}) {
       item('skills', d.favorite ? 'Remove from favorites' : 'Add to favorites', async () => { const r = await api(`/api/docs/${d.id}/favorite`, { method: 'POST', body: { favorite: !d.favorite } }); d.favorite = r.favorite; toast(r.favorite ? 'Added to favorites' : 'Removed from favorites'); }),
       item('spark', 'Ask the assistant about this document', () => go(`#/docs-ai?doc=${d.id}`)),
       item('history', 'Version history', () => versionsSheet(d, () => docPage(d.id))),
-      item('download', isSheet ? 'Download CSV' : 'Download', () => download(d.id, d.file?.filename || `${d.title}.${isSheet ? 'csv' : 'md'}`)),
+      isSlides ? item('download', 'Download PowerPoint (.pptx)', async () => { if (slideEd?.dirty()) toast('Unsaved changes are not in the download — save first'); await download(d.id, `${d.title}.pptx`, 'pptx'); }) : null,
+      isSlides ? item('file', 'Download PDF', async () => { if (slideEd?.dirty()) toast('Unsaved changes are not in the download — save first'); await download(d.id, `${d.title}.pdf`, 'pdf'); }) : null,
+      isSlides ? null : item('download', isSheet ? 'Download CSV' : 'Download', () => download(d.id, d.file?.filename || `${d.title}.${isSheet ? 'csv' : 'md'}`)),
       d.owner ? item('share', 'Share', () => shareSheet(d)) : null,
       d.owner ? item('folder', 'Move to folder', () => moveSheet(d, (fid) => patch({ folder_id: fid }, 'Moved'))) : null,
       d.owner ? item('projects', 'Link to project', () => projectSheet(d, (pid) => patch({ project_id: pid }, pid ? 'Linked to project' : 'Unlinked'))) : null,
@@ -242,12 +253,12 @@ export async function docPage(id, { edit = false } = {}) {
   });
 
   setHeaderActions(
-    canEdit && d.kind !== 'file' && !isSheet ? h('button', { class: 'icon-btn', 'aria-label': 'Edit', title: 'Edit', onclick: () => { editing = true; renderBody(); } }, icon('edit')) : null,
+    canEdit && d.kind !== 'file' && !isSheet && !isSlides ? h('button', { class: 'icon-btn', 'aria-label': 'Edit', title: 'Edit', onclick: () => { editing = true; renderBody(); } }, icon('edit')) : null,
     d.owner ? h('button', { class: 'icon-btn', 'aria-label': 'Share', title: 'Share', onclick: () => shareSheet(d) }, icon('share')) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'More', title: 'More', onclick: more }, icon('more')));
   renderBody();
   setMain(page(body));
-  const leave = () => { if (location.hash !== here) { window.removeEventListener('hashchange', leave); if (dirty || sheetEd?.dirty()) toast('Unsaved changes were not saved'); } };
+  const leave = () => { if (location.hash !== here) { window.removeEventListener('hashchange', leave); if (dirty || sheetEd?.dirty() || slideEd?.dirty()) toast('Unsaved changes were not saved'); } };
   window.addEventListener('hashchange', leave);
 }
 
@@ -344,7 +355,7 @@ async function versionsSheet(d, reload) {
     s.append(h('div', { class: 'list' }, r.versions.map((v) => h('div', { class: 'list-item doc-version' }, icon('history'),
       h('span', { class: 'grow' }, h('strong', {}, `Version ${v.version}${v.version === r.current ? ' (current)' : ''}`), h('span', { class: 'muted small' }, ` · ${fmtTime(v.created_at)} · ${v.author || 'unknown'}${v.note ? ' · ' + v.note : ''}`)),
       h('button', { class: 'btn small', onclick: async () => {
-        try { const x = (await api(`/api/docs/${d.id}/versions/${v.version}`)).version; sheet(`Version ${v.version}`, (s2) => s2.append(h('h3', {}, x.title), d.format === 'sheet' ? h('pre', { class: 'doc-filetext' }, sheetToCsv(x.content) || '(empty)') : h('div', { class: 'md doc-md', html: markdown(x.content || '*(empty)*') }))); } catch (e) { toast(e.message); }
+        try { const x = (await api(`/api/docs/${d.id}/versions/${v.version}`)).version; sheet(`Version ${v.version}`, (s2) => s2.append(h('h3', {}, x.title), d.format === 'sheet' ? h('pre', { class: 'doc-filetext' }, sheetToCsv(x.content) || '(empty)') : d.format === 'slides' ? h('pre', { class: 'doc-filetext' }, deckText(x.content)) : h('div', { class: 'md doc-md', html: markdown(x.content || '*(empty)*') }))); } catch (e) { toast(e.message); }
       } }, 'View'),
       v.version !== r.current && (d.access === 'owner' || d.access === 'edit') ? h('button', { class: 'btn small primary', onclick: async () => {
         if (!(await confirmDialog(`Restore version ${v.version}?`, 'This adds a new version with that content. Nothing in the history is removed.', 'Restore'))) return;
@@ -454,4 +465,8 @@ export async function saveMessageToDoc(messageId) {
 export async function saveChatToDoc(chatId) {
   const r = await api('/api/docs/from-chat', { method: 'POST', body: { chat_id: chatId } });
   toast('Chat saved to Approx Doc'); return r.doc;
+}
+
+function deckText(content) {
+  try { return JSON.parse(content).slides.map((s, i) => `Slide ${i + 1}: ${s.title || '(untitled)'}${s.body ? `\n${s.body}` : ''}${s.body2 ? `\n${s.body2}` : ''}${s.image ? '\n[Image]' : ''}`).join('\n\n') || '(empty)'; } catch { return '(empty)'; }
 }

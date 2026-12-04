@@ -185,7 +185,63 @@ const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' :
   const csvOut = await pa.evaluate(async (id) => (await (await fetch(`/api/docs/${id}/download`)).text()).replace(/^\uFEFF/, ''), sheetId);
   ok('sheet: CSV download has computed values', csvOut === 'Item,Cost,,\nRent,1200,,\nFood,200,,\nTotal,1400,ok,#DIV/0!', JSON.stringify(csvOut));
 
-  // 11. Desktop layout + no console errors.
+  // 11. Slides: create, edit text, layouts, image, theme, reorder, save, reload, present, export PPTX + PDF.
+  await pa.setViewportSize({ width: 1280, height: 860 });
+  await pa.goto(BASE + '/#/docs'); await pa.waitForSelector('.doc-sections');
+  await pa.locator('[aria-label="New document"]').click();
+  await pa.locator('.sheet .list-item', { hasText: 'Presentation' }).first().click();
+  await pa.locator('.sheet input').fill('Launch plan'); await pa.locator('.sheet button', { hasText: 'Save' }).click();
+  await pa.waitForSelector('.slide-doc .slide-main .slide-stage');
+  ok('slides: new presentation opens with a title slide', (await pa.locator('.slide-main .slide-text[data-field="title"]').textContent()) === 'Launch plan');
+  await pa.locator('.slide-fields textarea[data-field="body"]').fill('Approx product team');
+  await pa.locator('.slide-tools button', { hasText: 'New slide' }).click();
+  await pa.locator('.slide-fields input[data-field="title"]').fill('Goals');
+  await pa.locator('.slide-fields textarea[data-field="body"]').fill('- Ship slides\n- Connectors directory\n- Plugins');
+  ok('slides: bullets drawn in the preview', (await pa.locator('.slide-main .slide-line').allTextContents()).join('|').includes('•|Ship slides'));
+  await pa.locator('.slide-tools button', { hasText: 'New slide' }).click();
+  await pa.locator('.slide-fields select').selectOption('image');
+  await pa.locator('.slide-fields input[data-field="title"]').fill('Our logo');
+  const zlib = require('zlib');
+  const chunk = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length, 0); b.write(t, 4, 'latin1'); d.copy(b, 8); b.writeUInt32BE(zlib.crc32(Buffer.concat([Buffer.from(t, 'latin1'), d])) >>> 0, 8 + d.length); return b; };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(60, 0); ih.writeUInt32BE(40, 4); ih[8] = 8; ih[9] = 2;
+  const rows = Buffer.concat(Array.from({ length: 40 }, () => Buffer.concat([Buffer.from([0]), Buffer.alloc(180, 0x40)])));
+  const pngFile = path.join(S, 'logo.png');
+  fs.writeFileSync(pngFile, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]));
+  await pa.locator('.slide-fields input[type=file]').setInputFiles(pngFile);
+  await pa.waitForSelector('.slide-main img.slide-img');
+  const imgBox = await pa.locator('.slide-main img.slide-img').boundingBox();
+  ok('slides: image added and keeps its proportions', imgBox && Math.abs(imgBox.width / imgBox.height - 1.5) < 0.02, JSON.stringify(imgBox));
+  await pa.locator('.slide-theme', { hasText: 'Dark' }).click();
+  await pa.locator('[aria-label="Move slide earlier"]').click();
+  ok('slides: reordered (image slide is now second)', (await pa.locator('.slide-thumb').nth(1).getAttribute('aria-label')).includes('Our logo'));
+  ok('slides: 3 thumbnails', (await pa.locator('.slide-thumb').count()) === 3);
+  await shot(pa, '7-slides-editor');
+  await pa.locator('.slide-tools button', { hasText: 'Save' }).click(); await pa.waitForSelector('.toast:has-text("Saved")');
+  await pa.reload(); await pa.waitForSelector('.slide-doc .slide-thumb');
+  const labels = await pa.locator('.slide-thumb').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  ok('slides: saved and reopened with the same order', JSON.stringify(labels) === JSON.stringify(['Slide 1: Launch plan', 'Slide 2: Our logo', 'Slide 3: Goals']), JSON.stringify(labels));
+  ok('slides: theme saved', (await pa.locator('.slide-theme.on').textContent()).includes('Dark'));
+  await pa.locator('.slide-tools button', { hasText: 'Present' }).click(); await pa.waitForSelector('.slide-present');
+  await pa.keyboard.press('ArrowRight'); await pa.keyboard.press('ArrowRight');
+  ok('slides: presenter moves between slides', (await pa.locator('.slide-present-count').textContent()) === '3 / 3');
+  await shot(pa, '8-slides-present');
+  await pa.keyboard.press('Escape'); ok('slides: presenter closes', (await pa.locator('.slide-present').count()) === 0);
+  const deckId = /doc_\w+/.exec(pa.url())[0];
+  const fetchB64 = (q) => pa.evaluate(async ([id, q]) => { const r = await fetch(`/api/docs/${id}/download${q}`); const b = new Uint8Array(await r.arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); return { type: r.headers.get('content-type'), b64: btoa(s) }; }, [deckId, q]);
+  const pp = await fetchB64(''); const pd = await fetchB64('?format=pdf');
+  fs.writeFileSync(path.join(S, 'launch.pptx'), Buffer.from(pp.b64, 'base64')); fs.writeFileSync(path.join(S, 'launch.pdf'), Buffer.from(pd.b64, 'base64'));
+  const { execFileSync } = require('child_process');
+  let pyOut = '';
+  try { pyOut = execFileSync('python3', ['-c', 'import sys\nfrom pptx import Presentation\np=Presentation(sys.argv[1])\nprint(len(p.slides), "|".join(sh.text_frame.text.replace("\\n","/") for s in p.slides for sh in s.shapes if sh.has_text_frame and sh.text_frame.text))', path.join(S, 'launch.pptx')]).toString().trim(); } catch (e) { pyOut = 'error ' + e.message; }
+  ok('slides: PPTX download opens in python-pptx with the edited content', /presentationml/.test(pp.type) && pyOut === '3 Launch plan|Approx product team|Our logo|Goals|Ship slides/Connectors directory/Plugins', pyOut);
+  let pdfInfo = '';
+  try { pdfInfo = execFileSync('pdfinfo', [path.join(S, 'launch.pdf')]).toString(); } catch (e) { pdfInfo = 'error ' + e.message; }
+  ok('slides: PDF download has 3 pages of 960×540', pd.type === 'application/pdf' && /Pages:\s+3/.test(pdfInfo) && /960 x 540/.test(pdfInfo), pdfInfo);
+  await pa.setViewportSize({ width: 412, height: 860 }); await pa.reload(); await pa.waitForSelector('.slide-doc .slide-thumb'); await pa.waitForSelector('#splash', { state: 'detached' }); await pa.waitForTimeout(300);
+  ok('slides: phone layout has no horizontal overflow', await pa.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+  await shot(pa, '9-slides-phone');
+
+  // 12. Desktop layout + no console errors.
   await pa.setViewportSize({ width: 1280, height: 820 }); await pa.goto(BASE + '/#/docs'); await pa.waitForSelector('.doc-row');
   ok('desktop: no horizontal overflow', await pa.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await shot(pa, '5-desktop');

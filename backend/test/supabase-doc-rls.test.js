@@ -8,7 +8,8 @@ import { PGlite } from '@electric-sql/pglite';
 
 const CORE = fs.readFileSync(new URL('../../supabase/migrations/20261127000000_approx_core.sql', import.meta.url), 'utf8');
 const DOC = fs.readFileSync(new URL('../../supabase/migrations/20261204000000_approx_doc.sql', import.meta.url), 'utf8')
-  + fs.readFileSync(new URL('../../supabase/migrations/20261204010000_approx_doc_format.sql', import.meta.url), 'utf8');
+  + fs.readFileSync(new URL('../../supabase/migrations/20261204010000_approx_doc_format.sql', import.meta.url), 'utf8')
+  + fs.readFileSync(new URL('../../supabase/migrations/20261205000000_approx_doc_slides.sql', import.meta.url), 'utf8');
 const db = new PGlite();
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222', C = '33333333-3333-4333-8333-333333333333';
 const t = 1795300000000;
@@ -36,7 +37,9 @@ test('doc migration applies on top of core, twice, keeping data; RLS on every ne
   await db.exec(DOC);
   assert.equal((await rows('select count(*)::int n from public.documents'))[0].n, 1, 'second run kept the data');
   assert.equal((await rows("select format from public.documents where id = 'doc_a'"))[0].format, 'markdown', 'existing rows default to markdown');
-  assert.ok(await fails(() => db.query("update public.documents set format = 'slides' where id = 'doc_a'")), 'format is checked');
+  assert.ok(await fails(() => db.query("update public.documents set format = 'deck' where id = 'doc_a'")), 'format is checked');
+  assert.equal((await db.query("update public.documents set format = 'slides' where id = 'doc_a'")).affectedRows, 1, 'slides allowed');
+  await db.query("update public.documents set format = 'markdown' where id = 'doc_a'");
   const noRls = await rows(`select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity`);
   assert.deepEqual(noRls, []);
 });
