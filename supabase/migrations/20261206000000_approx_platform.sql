@@ -136,7 +136,7 @@ create table if not exists public.meetings (
   status text not null default 'linked' check (status in ('linked','assisting','paused','ended','summarized','failed')),
   participants jsonb not null default '[]', transcript_status text not null default 'unknown', transcript_entries integer not null default 0,
   summary text, decisions jsonb not null default '[]', action_items jsonb not null default '[]',
-  artifact_id text, chat_id text, consent_at bigint, error text, checked_at bigint not null default 0,
+  artifact_id text, chat_id text, consent_at bigint, error text, checked_at bigint not null default 0, conference_start bigint, conference_end bigint,
   created_at bigint not null, updated_at bigint not null
 );
 create index if not exists meetings_user on public.meetings (user_id, created_at);

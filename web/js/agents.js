@@ -425,6 +425,7 @@ export async function meetingPage(id) {
     label('Status'),
     group(
       infoRow('Agent', m.agent ? `${m.agent.name} (${STATUS[m.agent.status] || m.agent.status})` : 'None'),
+      m.conference_start ? infoRow('Date', `${new Date(m.conference_start).toLocaleString()}${m.duration_ms ? ` · ${Math.round(m.duration_ms / 60000)} min` : ' · still running'}`) : null,
       infoRow('Participants', m.participants.length ? m.participants.map((p) => p.display_name).join(', ') : 'None reported yet'),
       infoRow('Transcript', `${TRANSCRIPT[m.transcript_status] || m.transcript_status}${m.transcript_entries ? ` · ${m.transcript_entries} entries` : ''}`),
       infoRow('Live notes', 'Not supported — Google provides the transcript after the meeting, not live'),
@@ -435,6 +436,8 @@ export async function meetingPage(id) {
       label('Action items'), h('div', { class: 'card' }, m.action_items.length ? h('ul', { class: 'mt-items' }, m.action_items.map((x) => h('li', {}, h('b', {}, x.task), x.owner ? ` — ${x.owner}` : '', x.due ? h('span', { class: 'muted small' }, ` (due ${x.due})`) : null))) : h('p', { class: 'muted small' }, 'None recorded')),
       h('div', { class: 'row-gap ag-actions' }, m.artifact_id ? h('a', { class: 'btn', href: `#/workspace/${m.artifact_id}` }, icon('doc'), 'Report in Work') : null,
         m.chat_id ? h('a', { class: 'btn primary', href: `#/c/${m.chat_id}` }, icon('chat'), m.agent ? `Continue with ${m.agent.name}` : 'Continue in chat') : null)] : null,
+    label('Transcript'), transcriptBox(id),
+    label('Ask about this meeting'), askBox(id),
     h('button', { class: 'btn danger block', onclick: async () => {
       if (!await confirmDialog('Remove this meeting?', 'The meeting link and its status are removed from Approx. Saved reports in Work are kept.', 'Remove', true)) return;
       try { await api(`/api/meetings/${id}`, { method: 'DELETE' }); go('#/meetings'); } catch (e) { toast(e.message); }
@@ -444,6 +447,35 @@ export async function meetingPage(id) {
     const t = setTimeout(async () => { if (location.hash !== here) return; try { await api(`/api/meetings/${id}/sync`, { method: 'POST' }); } catch { /* shown on the page next time */ } if (location.hash === here) meetingPage(id); }, 30_000);
     window.addEventListener('hashchange', () => clearTimeout(t), { once: true });
   }
+}
+// The transcript as Google Meet returned it (speaker + text), loaded on demand, with retry and honest empty states.
+function transcriptBox(id) {
+  const box = h('div', { class: 'card mt-tx' });
+  const load = async () => {
+    box.replaceChildren(h('p', { class: 'muted small' }, 'Loading the transcript from Google Meet…'));
+    try {
+      const r = await api(`/api/meetings/${id}/transcript`);
+      if (!r.available) { box.replaceChildren(h('p', { class: 'muted small' }, r.reason), h('button', { class: 'btn small', onclick: load }, 'Check again')); return; }
+      box.replaceChildren(h('p', { class: 'small muted' }, `${r.entries.length} entries · speakers: ${r.speakers.join(', ')}`),
+        h('div', { class: 'mt-tx-list' }, r.entries.map((e) => h('p', { class: 'mt-tx-line' }, h('b', {}, `${e.speaker}: `), e.text))));
+    } catch (e) { box.replaceChildren(h('div', { class: 'alert error' }, e.message), h('button', { class: 'btn small', onclick: load }, 'Retry')); }
+  };
+  box.append(h('button', { class: 'btn', onclick: load }, icon('doc'), 'Show transcript'));
+  return box;
+}
+function askBox(id) {
+  const q = h('input', { class: 'input', placeholder: 'For example: what did we decide about the launch date?', maxlength: 1000, 'aria-label': 'Question about this meeting' });
+  const out = h('div', {});
+  const ask = async (btn) => {
+    if (!q.value.trim()) return;
+    btn.disabled = true; out.replaceChildren(h('p', { class: 'muted small' }, 'Reading the transcript…'));
+    try { const r = await api(`/api/meetings/${id}/ask`, { method: 'POST', body: { question: q.value } }); out.replaceChildren(h('div', { class: 'card' }, h('p', {}, r.answer), h('p', { class: 'small muted' }, `Answered from ${r.entries_used} transcript entries.`))); }
+    catch (e) { out.replaceChildren(h('div', { class: 'alert error' }, e.message)); }
+    btn.disabled = false;
+  };
+  const b = h('button', { class: 'btn primary', onclick: (e) => ask(e.currentTarget) }, 'Ask');
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') ask(b); });
+  return h('div', { class: 'mt-ask' }, h('div', { class: 'row-gap' }, q, b), out);
 }
 const infoRow = (t, v) => h('div', { class: 'st-row' }, h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, t), h('span', { class: 'st-sub' }, v)));
 

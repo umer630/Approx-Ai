@@ -14,12 +14,22 @@ import { activity, normalizeUsage, providerLabel } from '../activity.js';
 
 const J = (x, d) => { try { return JSON.parse(x); } catch { return d; } };
 const LIVE_AUDIO_REASON = 'Not supported: Google offers no supported API that lets a third-party agent hear meeting audio (the Meet Media API is being shut down on 15 January 2027).';
+const TRANSCRIPT_REASON = {
+  no_conference: 'This meeting has not taken place yet, or the connected Google account cannot see it (only the organizer\'s or a participant\'s account can).',
+  not_recorded: 'No transcript: transcription was not turned on in Google Meet during this meeting. Approx cannot create one.',
+  in_progress: 'Transcription is still running. Google makes the transcript available after the meeting ends.',
+  processing: 'Google is still preparing the transcript. Try again in a few minutes.',
+  empty: 'Google Meet returned a transcript with no entries.',
+  unknown: 'No transcript has been retrieved yet. Use "Check Google Meet" to look again.',
+};
 const LIVE_SPEAK_REASON = 'Not supported: no supported Google API lets an agent speak in a Google Meet meeting.';
 
 function meetingView(m, agent) {
   return { id: m.id, title: m.title, meet_url: m.meet_url, meeting_code: m.meeting_code, status: m.status, space_name: m.space_name || null,
     conference_record: m.conference_record || null, transcript_name: m.transcript_name || null, transcript_status: m.transcript_status, transcript_entries: m.transcript_entries,
     participants: J(m.participants, []), summary: m.summary || null, decisions: J(m.decisions, []), action_items: J(m.action_items, []),
+    conference_start: m.conference_start || null, conference_end: m.conference_end || null,
+    duration_ms: m.conference_start && m.conference_end ? m.conference_end - m.conference_start : null,
     artifact_id: m.artifact_id || null, chat_id: m.chat_id || null, consent_at: m.consent_at || null, error: m.error || null,
     agent: agent ? { id: agent.id, name: agent.name, icon: agent.icon, type: agent.type, status: agent.status } : null,
     controls: { start: ['linked', 'ended', 'failed'].includes(m.status), pause: m.status === 'assisting', resume: m.status === 'paused', stop: ['assisting', 'paused'].includes(m.status),
@@ -40,6 +50,7 @@ async function syncMeeting(u, m) {
     const rec = await latestConference(u.id, m.meeting_code);
     if (rec) {
       fields.conference_record = rec.name;
+      fields.conference_start = rec.startTime ? Date.parse(rec.startTime) : null; fields.conference_end = rec.endTime ? Date.parse(rec.endTime) : null;
       fields.participants = JSON.stringify(await participants(u.id, rec.name).catch(() => []));
       const ts = await transcripts(u.id, rec.name).catch(() => []);
       const done = ts.find((t) => t.state === 'FILE_GENERATED') || ts.find((t) => t.state === 'ENDED');
@@ -245,6 +256,41 @@ export function registerMeetRoutes(r) {
     if (agent) await logAction(agent.id, u.id, 'meeting.summarized', { meeting: m.id, artifact: aid, entries: entries.length });
     const m2 = await one('SELECT * FROM meetings WHERE id = ?', m.id);
     sendJson(res, 200, { meeting: meetingView(m2, agent), token_usage: usage, task_id: m.id });
+  });
+  // The transcript itself, with speakers resolved from the meeting's participants. Only what Google Meet returned.
+  r.get('/api/meetings/:id/transcript', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    await rateLimit(`meet-tx:${u.id}`, 120, 3600_000);
+    let m = await ownMeeting(u.id, p.id);
+    if (m.transcript_status !== 'available' || !m.transcript_name) m = await syncMeeting(u, m);
+    if (m.transcript_status !== 'available' || !m.transcript_name) {
+      return sendJson(res, 200, { available: false, transcript_status: m.transcript_status, entries: [], reason: TRANSCRIPT_REASON[m.transcript_status] || TRANSCRIPT_REASON.unknown });
+    }
+    const people = Object.fromEntries(J(m.participants, []).map((x) => [x.name, x.display_name]));
+    const entries = (await transcriptEntries(u.id, m.transcript_name, 2000)).map((e) => ({ speaker: people[e.participant] || 'Participant', text: e.text, start: e.startTime || null, end: e.endTime || null, language: e.languageCode || null }));
+    sendJson(res, 200, { available: true, transcript_status: 'available', entries, speakers: [...new Set(entries.map((e) => e.speaker))] });
+  });
+  // Questions about one meeting, answered only from its retrieved transcript.
+  r.post('/api/meetings/:id/ask', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); requireVerified(u);
+    await rateLimit(`meet-ask:${u.id}`, 60, 3600_000);
+    const b = await readJson(req);
+    const question = str(b.question, 'question', { min: 2, max: 1000 }).trim();
+    let m = await ownMeeting(u.id, p.id);
+    if (m.transcript_status !== 'available' || !m.transcript_name) m = await syncMeeting(u, m);
+    if (m.transcript_status !== 'available' || !m.transcript_name) throw new HttpError(409, 'transcript_unavailable', TRANSCRIPT_REASON[m.transcript_status] || TRANSCRIPT_REASON.unknown);
+    const people = Object.fromEntries(J(m.participants, []).map((x) => [x.name, x.display_name]));
+    const lines = (await transcriptEntries(u.id, m.transcript_name, 2000)).map((e) => `${people[e.participant] || 'Participant'}: ${e.text}`);
+    if (!lines.length) throw new HttpError(409, 'transcript_unavailable', 'The transcript has no entries.');
+    const act = activity({ userId: u.id, taskId: newId('mqa_') });
+    const st = await act.start('analyzing', 'Answering from the meeting transcript', { meeting: m.title });
+    const t0 = Date.now();
+    const out = await complete({ user: u, chat: null, requestedModel: await preferredModel(u.id), requestedMode: 'medium', source: 'meeting', requestId: newId('req_'), history: [], skipMemoryCapture: true,
+      text: `QUESTION: ${question}`,
+      systemExtra: `Answer the question about the meeting "${m.title}" using ONLY this transcript retrieved from Google Meet. Name the speaker when it matters. If the transcript does not answer it, say so plainly — do not guess.\n\nTRANSCRIPT:\n${lines.join('\n').slice(-60_000)}` });
+    const usage = normalizeUsage(out.usage, { provider: providerLabel(out.route?.model), model: out.route?.model?.name, durationMs: Date.now() - t0 });
+    await act.end(st, 'completed', {}, { usage });
+    sendJson(res, 200, { answer: out.text, entries_used: lines.length, token_usage: usage });
   });
   r.get('/api/meetings/:id/artifacts', async (req, res, ctx, p) => {
     const u = requireUser(ctx);

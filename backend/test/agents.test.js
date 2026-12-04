@@ -307,3 +307,42 @@ test('meet: an agent without the meetings permission cannot be attached; summary
   assert.match(m.error, /Connect your Google account/);
   assert.equal((await req('POST', `/api/meetings/${m.id}/summarize`, { token: u.token })).status, 404, 'not connected → clear error');
 });
+
+test('meet: transcript with speakers, date and duration; questions answered only from the transcript; missing transcript explained', async () => {
+  const u = await realUser();
+  // Forged / missing OAuth state is refused and connects nothing.
+  const forged = await fetch(`${BASE}/api/connectors/oauth/callback?code=c1&state=forged-state`, { redirect: 'manual' });
+  assert.match(forged.headers.get('location') || '', /error/); assert.ok(!(await db.one("SELECT id FROM connector_accounts WHERE user_id = ? AND connector_id = 'google-meet'", u.id)));
+  await connectMeet(u);
+  let m = (await req('POST', '/api/meetings', { token: u.token, body: { url: 'https://meet.google.com/abc-defg-hij', title: 'Planning' } })).data.meeting;
+  m = (await req('POST', `/api/meetings/${m.id}/sync`, { token: u.token })).data.meeting;
+  assert.equal(m.conference_start, Date.parse('2026-12-01T10:00:00Z')); assert.equal(m.duration_ms, 3600_000, 'duration from the conference record');
+  const tx = (await req('GET', `/api/meetings/${m.id}/transcript`, { token: u.token })).data;
+  assert.equal(tx.available, true); assert.equal(tx.entries.length, 2);
+  assert.deepEqual(tx.entries.map((e) => e.speaker), ['Sara', tx.entries[1].speaker]); assert.match(tx.entries[1].text, /release notes/);
+  const ask = await req('POST', `/api/meetings/${m.id}/ask`, { token: u.token, body: { question: 'Who writes the release notes?' } });
+  assert.equal(ask.status, 200, JSON.stringify(ask.data)); assert.equal(ask.data.entries_used, 2); assert.ok(ask.data.answer.length > 0);
+  // Not yours → 404; no session → 401.
+  const o = await realUser();
+  assert.equal((await req('GET', `/api/meetings/${m.id}/transcript`, { token: o.token })).status, 404);
+  assert.equal((await req('POST', `/api/meetings/${m.id}/ask`, { token: o.token, body: { question: 'x?' } })).status, 404);
+  assert.equal((await req('GET', `/api/meetings/${m.id}/transcript`)).status, 401);
+  // A meeting that has not happened: no transcript, an honest reason, nothing invented.
+  const m2 = (await req('POST', '/api/meetings', { token: u.token, body: { url: 'https://meet.google.com/xyz-abcd-efg', title: 'Later' } }));
+  assert.equal(m2.status, 201);
+  {
+    const t2 = (await req('GET', `/api/meetings/${m2.data.meeting.id}/transcript`, { token: u.token })).data;
+    assert.equal(t2.available, false); assert.deepEqual(t2.entries, []); assert.match(t2.reason, /not taken place|cannot see/);
+    const a2 = await req('POST', `/api/meetings/${m2.data.meeting.id}/ask`, { token: u.token, body: { question: 'What was decided?' } });
+    assert.equal(a2.status, 409); assert.equal(a2.data.error.code, 'transcript_unavailable');
+  }
+  // Empty list for a new account.
+  assert.deepEqual((await req('GET', '/api/meetings', { token: o.token })).data.meetings, []);
+});
+
+test('health reports which integrations have server credentials — booleans only, no secrets', async () => {
+  const r = await req('GET', '/api/health');
+  assert.equal(typeof r.data.integrations.google, 'boolean'); assert.equal(r.data.integrations.google, true);
+  assert.equal(typeof r.data.integrations.connector_encryption, 'boolean');
+  assert.ok(!/gsecret|gid\.apps|test-key/.test(JSON.stringify(r.data)), 'no client ids, secrets or keys');
+});

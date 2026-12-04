@@ -839,6 +839,10 @@ async function migrate(c) {
       { sql: 'CREATE INDEX IF NOT EXISTS idx_chat_tasks_chat ON chat_tasks(chat_id, created_at)' },
     ]);
   }
+  if (!applied.has('2027-03-meeting-times')) {
+    // Conference start/end from the Meet API, for the meeting's date and duration. Additive, nullable.
+    await apply('2027-03-meeting-times', [{ sql: 'ALTER TABLE meetings ADD COLUMN conference_start INTEGER' }, { sql: 'ALTER TABLE meetings ADD COLUMN conference_end INTEGER' }]);
+  }
   if (!applied.has('2027-03-plugins')) {
     // Plugins: installed packages (validated manifest, skills, commands, script inspection report) and the link from
     // a skill to the plugin that provides it. Additive; existing skills keep plugin_id NULL.

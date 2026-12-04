@@ -44,6 +44,12 @@ function trainableModels() { return catalog.models.filter((m) => m.training_conf
 export function registerPlatformRoutes(r) {
   // ================= health / status =================
   // Public liveness: no secrets, no model details.
+  // Which connector integrations have their server credentials (true/false only — never names or values of secrets).
+  const integrationsReady = async () => {
+    const { CONNECTORS, oauthApp, encryptionReady } = await import('../connectors.js');
+    const by = (env) => CONNECTORS.filter((c) => c.env === env).some((c) => !!oauthApp(c));
+    return { connector_encryption: encryptionReady(), google: by('GOOGLE_OAUTH'), github: by('GITHUB_OAUTH'), slack: by('SLACK_OAUTH') };
+  };
   const health = async (req, res) => {
     let db = 'ok';
     let dbError;
@@ -56,7 +62,7 @@ export function registerPlatformRoutes(r) {
     const fallback = db === 'ok' ? await (await import('./modelrouter.js')).fallbackProbe().catch(() => ({ configured: false, ok: false })) : undefined;
     sendJson(res, db === 'ok' ? 200 : 503, { status: db === 'ok' ? 'ok' : 'degraded', service: 'approx-ai-api', version: VERSIONS.backend, database: db, ...(fallback ? { fallback } : {}),
       ...(dbError ? { database_error: dbError } : {}), ...(foreignKeys ? { foreign_keys: foreignKeys } : {}),
-      build_id: config.buildId, public_url: config.publicUrl || null, auth_provider: 'supabase', auth_configured: supabaseConfigured(), auth_callback_url: config.supabase.callbackUrl, mail_transport: config.mail.transport, mail_configured: mailConfigured(), runtime: config.serverless ? 'serverless' : 'server', registry_source: config.registry.source, file_storage: config.files.storage, time: new Date().toISOString() });
+      build_id: config.buildId, public_url: config.publicUrl || null, auth_provider: 'supabase', auth_configured: supabaseConfigured(), integrations: await integrationsReady(), auth_callback_url: config.supabase.callbackUrl, mail_transport: config.mail.transport, mail_configured: mailConfigured(), runtime: config.serverless ? 'serverless' : 'server', registry_source: config.registry.source, file_storage: config.files.storage, time: new Date().toISOString() });
   };
   r.get('/api/health', health);
   r.get('/api/v1/health', health);

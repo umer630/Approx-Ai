@@ -1305,3 +1305,8 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .ct-approve { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--surface-2); }
 .ct-approve p { margin: 0 0 8px; font-size: 14px; }
 .ct-actions { margin-top: 8px; }
+/* Meeting transcript + questions */
+.mt-tx-list { max-height: 360px; overflow: auto; }
+.mt-tx-line { margin: 0 0 6px; font-size: 14px; }
+.mt-ask .row-gap { display: flex; gap: 8px; }
+.mt-ask .input { flex: 1; min-width: 0; }
