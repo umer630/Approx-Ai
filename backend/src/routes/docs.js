@@ -87,7 +87,7 @@ function storedContent(format, content) {
   try { return JSON.stringify(normalizeSheet(content ?? '')); } catch (e) { throw bad(e.message, 'invalid_sheet'); }
 }
 
-async function createDoc(u, b, extra = {}) {
+export async function createDoc(u, b, extra = {}) {
   const title = s(b.title, 'title', 200, { required: true });
   const kind = extra.kind || (KINDS.includes(b.kind) ? b.kind : 'note');
   const category = b.category === undefined ? 'general' : CATEGORIES.includes(b.category) ? b.category : (() => { throw bad('category must be general, technical or business'); })();

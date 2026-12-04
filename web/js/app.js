@@ -9,6 +9,7 @@ import * as wsp from './workspaces.js';
 import { openAddToSession, applyPendingChatConfig } from './session.js';
 import * as agents from './agents.js';
 import * as docs from './docs.js';
+import * as chattasks from './chattasks.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -718,6 +719,23 @@ async function chatView(id) {
   for (const a of document.querySelectorAll('.recent-item')) a.classList.toggle('active', a.getAttribute('href') === `#/c/${state.chat?.id}`);
   renderMessages();
   renderComposer();
+  if (state.chat?.id) mountTasks(state.chat.id);
+}
+// Tasks assigned in this chat: live cards under the messages; when one finishes its result is already a message.
+function mountTasks(chatId) {
+  const list = document.getElementById('messages'); if (!list) return;
+  chattasks.mountChatTasks(chatId, list, () => refreshAfterTask(chatId));
+}
+async function refreshAfterTask(chatId) {
+  if (state.chat?.id !== chatId) return;
+  try { const r = await api(`/api/chats/${chatId}`); state.messages = r.messages; renderMessages(); mountTasks(chatId); } catch { /* keep what is shown */ }
+}
+function startTask(c) {
+  chattasks.assignTaskSheet(c, (task) => {
+    const list = document.getElementById('messages'); if (!list) return;
+    list.classList.remove('empty'); list.querySelector('.welcome')?.remove();
+    list.append(chattasks.taskCard(task, { onFinished: () => refreshAfterTask(c.id) })); scrollDown(true);
+  });
 }
 
 // ---- conversation menu (⋯): rename, share, export, archive, delete ----
@@ -743,6 +761,7 @@ function openChatMenu() {
         });
       }),
       item('bot', 'Agents', () => go('#/agents')),
+      item('tasks', 'Assign a task', () => startTask(c)),
       item('link', 'Connectors for this chat', () => chatConnectorsSheet(c)),
       item('branch', 'Copy branch', async () => {
         const r = await api(`/api/chats/${c.id}/branch`, { method: 'POST', body: {} });

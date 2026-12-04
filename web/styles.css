@@ -1283,3 +1283,25 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .pl-script .st-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-all; }
 .pl-src { max-height: 320px; overflow: auto; font-size: 12px; background: var(--surface-2); padding: 10px; border-radius: 10px; white-space: pre; }
 .pl-detail .cx-head h2 { margin: 0; }
+/* Tasks in Chat */
+.ct-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ct-kinds .chip { cursor: pointer; font: inherit; font-size: 13px; color: var(--text); }
+.ct-kinds .chip.on { background: var(--green-soft); border-color: var(--green); color: var(--green-2); }
+.ct-repo { display: grid; gap: 6px; margin: 10px 0; }
+.ct-card { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 12px 14px; margin: 10px 0; max-width: 760px; }
+.ct-card.running, .ct-card.waiting_approval { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); }
+.ct-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.ct-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-clock { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--muted); min-width: 44px; text-align: right; }
+.ct-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.ct-step { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.ct-step .grow { display: flex; flex-direction: column; min-width: 0; }
+.ct-ic { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.ct-step.completed .ct-ic { color: var(--green); }
+.ct-step.failed .ct-ic, .ct-err { color: var(--danger); }
+.ct-st { font-size: 12.5px; color: var(--muted); }
+.ct-err { font-size: 12.5px; }
+.ct-link { font-size: 13px; color: var(--green-2); }
+.ct-approve { margin-top: 10px; padding: 10px; border-radius: 10px; background: var(--surface-2); }
+.ct-approve p { margin: 0 0 8px; font-size: 14px; }
+.ct-actions { margin-top: 8px; }

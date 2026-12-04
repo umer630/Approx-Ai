@@ -828,6 +828,17 @@ async function migrate(c) {
     // SKILL.md skills: "use automatically when relevant" (progressive loading). Existing skills keep working as before (auto = 0).
     await apply('2027-02-skills-auto', [{ sql: 'ALTER TABLE skills ADD COLUMN auto INTEGER NOT NULL DEFAULT 0' }]);
   }
+  if (!applied.has('2027-03-chat-tasks')) {
+    // Tasks in Chat: a task assigned inside a normal chat, as a list of real steps run one per request.
+    await apply('2027-03-chat-tasks', [
+      { sql: `CREATE TABLE IF NOT EXISTS chat_tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, kind TEXT NOT NULL, title TEXT NOT NULL, instruction TEXT NOT NULL,
+        repo TEXT, branch TEXT, status TEXT NOT NULL CHECK (status IN ('running','waiting_approval','completed','failed','cancelled')),
+        steps TEXT NOT NULL DEFAULT '[]', result TEXT, doc_id TEXT, approval_id TEXT, error TEXT, lock_until INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_chat_tasks_chat ON chat_tasks(chat_id, created_at)' },
+    ]);
+  }
   if (!applied.has('2027-03-plugins')) {
     // Plugins: installed packages (validated manifest, skills, commands, script inspection report) and the link from
     // a skill to the plugin that provides it. Additive; existing skills keep plugin_id NULL.
