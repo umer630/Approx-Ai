@@ -99,7 +99,7 @@ test('connectors: directory with real statuses; OAuth connect → callback (stat
   const gh = dir.directory.find((c) => c.id === 'github');
   assert.equal(gh.status, 'available', 'configured on the server');
   assert.equal(dir.directory.find((c) => c.id === 'slack').status, 'needs_setup', 'no OAuth app → honest "needs setup"');
-  assert.doesNotMatch(JSON.stringify(dir), /ollama|anthropic|gemini|cs\b|client_secret/i);
+  assert.doesNotMatch(JSON.stringify(dir), /ollama|anthropic|gemini|"cs"|test-connector-key|tok-/i);   // vendor names and secret *values* (variable names in setup help are fine)
   const start = (await req('POST', '/api/connectors/github/connect', { token: u.token })).data;
   const state = new URL(start.authorize_url).searchParams.get('state');
   assert.ok(state && !start.authorize_url.includes('cs'), 'no client secret in the browser URL');
