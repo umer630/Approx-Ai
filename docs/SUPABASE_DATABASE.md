@@ -36,3 +36,38 @@ Switching the backend from libSQL to Postgres also needs: a server-only `DATABAS
 Database → connection string, pooled), a Postgres driver in `backend/src/db.js` (the SQL is SQLite dialect today), and a
 one-time copy of the production rows from Turso (needs the Turso credentials). None of this is done; production data
 stays where it is until the owner provides these and approves the copy.
+
+## Audit 2026-12-04 — live schema vs. migrations
+
+**Single source of truth: the libSQL/Turso database.** Production `/api/health` reports `database: ok` and
+`auth_provider: supabase` — Supabase serves sign-in only. Approx data never lives in two places at once; the Postgres
+files below are a schema kept in step for a future, approved move, not a second store.
+
+| Migration | Applied to the live Supabase project? |
+|---|---|
+| `20261127000000_approx_core.sql` | **Not verified this time — BLOCKED.** No Supabase key or database password is available to this session. Last check (2026-11-27, Data API): `public` schema empty. |
+| `20261204000000_approx_doc.sql`, `…010000_approx_doc_format.sql`, `20261205000000_approx_doc_slides.sql` | Not applied (prepared only). |
+| `20261206000000_approx_platform.sql` (new) | Not applied (prepared only). |
+
+libSQL migrations (in `backend/src/db.js`) apply themselves when a new build starts; the newest are
+`2027-03-connector-health` and `2027-03-plugins`, both additive (new table / nullable columns).
+
+### Tables that were missing from the Postgres schema — now in `20261206000000_approx_platform.sql`
+skills (+ `auto`, `plugin_id`), chat_skills, plugins, connector_accounts, connector_oauth_states, custom_connectors,
+chat_connectors, tool_permissions, tool_approvals, agents, agent_actions, agent_workflows, meetings, activity_events,
+usage_events. Documents were already covered by the doc migrations.
+
+Access rules (verified in real Postgres by `backend/test/supabase-platform-rls.test.js`, 5/5):
+- **Secrets are server-only**: `connector_accounts`, `connector_oauth_states`, `custom_connectors` have RLS on and no
+  client grants at all; `connector_status` is a view with no token columns, limited to the caller.
+- **Server-vouched rows are read-only to the owner**: tool approvals (cannot be forged), agent actions, workflows,
+  activity, usage, plugins (enabling goes through server validation), meetings (owner may delete).
+- **Owner read/write**: skills (plugin skills read-only), chat skills/connectors (only your own chat and skill),
+  tool permissions, agents (rename/disable/delete; status, permissions, tools and evaluation guarded by a trigger).
+- anon: nothing.
+
+### To verify or apply (owner action, not done)
+1. Read-only check: run `SUPABASE_URL=… SUPABASE_PUBLISHABLE_KEY=… node backend/test/live/live-supabase.mjs`, or in
+   Supabase → SQL Editor: `select table_name from information_schema.tables where table_schema = 'public' order by 1;`
+2. Apply (only if you decide to keep the Postgres schema in step): SQL Editor → run the four migration files in order.
+   They are additive and idempotent; they do not touch `auth` or any existing data.
