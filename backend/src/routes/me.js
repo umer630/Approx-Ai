@@ -8,6 +8,48 @@ import { usageSummary } from '../quota.js';
 const FEEDBACK_CATEGORIES = ['bug', 'idea', 'model_quality', 'billing', 'other'];
 
 export function registerMeRoutes(r) {
+  // ---- Skills: the person's own named instruction sets, switched on per chat ----
+  const skillView = (x) => ({ id: x.id, name: x.name, description: x.description, instructions: x.instructions, created_at: x.created_at, updated_at: x.updated_at });
+  r.get('/api/skills', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    sendJson(res, 200, { skills: (await all('SELECT * FROM skills WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', u.id)).map(skillView) });
+  });
+  r.post('/api/skills', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    await rateLimit(`skills:${u.id}`, 60, 3_600_000);
+    const b = await readJson(req);
+    const n = await one('SELECT COUNT(*) n FROM skills WHERE user_id = ?', u.id);
+    if ((n?.n || 0) >= 100) throw bad('You can keep up to 100 skills.');
+    const id = newId('skl_'); const t = now();
+    await run('INSERT INTO skills (id,user_id,name,description,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', id, u.id,
+      str(b.name, 'name', { min: 1, max: 60 }).trim(), String(b.description ?? '').slice(0, 200).trim(), str(b.instructions, 'instructions', { min: 3, max: 4000 }).trim(), t, t);
+    sendJson(res, 201, { skill: skillView(await one('SELECT * FROM skills WHERE id = ?', id)) });
+  });
+  r.delete('/api/skills/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const x = await one('SELECT id FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!x) throw notFound('Skill not found');
+    await run('DELETE FROM chat_skills WHERE skill_id = ? AND user_id = ?', p.id, u.id);
+    await run('DELETE FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
+    sendJson(res, 200, { ok: true });
+  });
+  const ownChat = async (uid, id) => { const c = await one('SELECT id FROM chats WHERE id = ? AND user_id = ?', String(id), uid); if (!c) throw notFound('Chat not found'); return c; };
+  r.get('/api/chats/:id/skills', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); await ownChat(u.id, p.id);
+    sendJson(res, 200, { enabled: (await all('SELECT skill_id FROM chat_skills WHERE chat_id = ? AND user_id = ?', p.id, u.id)).map((x) => x.skill_id) });
+  });
+  r.put('/api/chats/:id/skills', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); await ownChat(u.id, p.id);
+    const b = await readJson(req);
+    const want = [...new Set((Array.isArray(b.enabled) ? b.enabled : []).map(String))].slice(0, 10);
+    const mine = new Set((await all('SELECT id FROM skills WHERE user_id = ?', u.id)).map((x) => x.id));
+    const unknown = want.filter((k) => !mine.has(k));
+    if (unknown.length) throw notFound('Skill not found');
+    await run('DELETE FROM chat_skills WHERE chat_id = ? AND user_id = ?', p.id, u.id);
+    for (const k of want) await run('INSERT INTO chat_skills (chat_id, user_id, skill_id, created_at) VALUES (?,?,?,?)', p.id, u.id, k, now());
+    sendJson(res, 200, { enabled: want });
+  });
+
   // Copy branch: a new conversation with the same settings and the messages up to (and including) a given message.
   r.post('/api/chats/:id/branch', async (req, res, ctx, p) => {
     const u = requireUser(ctx);

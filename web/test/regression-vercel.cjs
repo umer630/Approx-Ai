@@ -36,7 +36,9 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const MOCK = sys.includes('FABBOX_JSON_PROTOCOL') ? { summary: '[mock model] add notes', changes: [{ op: 'write', path: 'NOTES.md', content: '# notes\n' }] }
       : sys.includes('FLASHCARDS_JSON_PROTOCOL') ? { title: '[mock model] cards', cards: [{ front: 'Mock term 1', back: 'Mock definition 1' }, { front: 'Mock term 2', back: 'Mock definition 2' }] }
       : sys.includes('STUDYPLAN_JSON_PROTOCOL') ? { title: '[mock model] plan', days: [1, 2, 3].map((d) => ({ day: d, title: `Mock day ${d}`, goals: ['Read'] })) } : null;
-    for (const p of MOCK ? [JSON.stringify(MOCK)] : REPLY) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`);
+    const lastU = String([...(reqBody.messages || [])].reverse().find((m) => m.role === 'user')?.content || '');
+    const FORMAT = ['## Results\n\n', '| Item | Price |\n|:--|--:|\n| Tea | $5 |\n| ', 'Coffee | $10 |\n\n', '1. First\n   - nested a\n2. Second\n\n', '> Quote line\n\n', 'Energy: $E = mc^2$ and\n\n$$\\int_0^1 x\\,dx = \\tfrac12$$\n\n', 'Long: ' + 'w'.repeat(300) + '\n'];
+    for (const p of MOCK ? [JSON.stringify(MOCK)] : /FORMAT TEST/.test(lastU) ? FORMAT : REPLY) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
   // Research stand-in: a search results page + two readable web pages (no open internet in the test machine).
@@ -66,7 +68,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     stdio: ['ignore', 'pipe', 'inherit'] });
   const port = await new Promise((r) => { let o = ''; emu.stdout.on('data', (d) => { o += d; const m = /PORT (\d+)/.exec(o); if (m) r(m[1]); }); });
   const BASE = `http://127.0.0.1:${port}`;
-  const b = await chromium.launch();
+  const b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   try {
     // Static hosting checks (what Vercel will serve from web/).
     const st = await fetch(BASE + '/');
@@ -287,34 +289,80 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('registry: removed model disappears from the picker', !/Nova 2\.0/.test(await p.locator('.sheet').innerText()));
     await p.keyboard.press('Escape'); await p.waitForTimeout(200);
 
-    // Plus menu: Photo / Files / Camera / Add to session / Add to project / Permissions — each wired.
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(300);
-    const plus = await p.locator('.sheet').innerText();
-    for (const n of ['Photo', 'Files', 'Camera', 'Add to session', 'Add to project', 'Permissions']) ok(`plus menu: ${n}`, plus.includes(n));
+    // Plus menu = "Add to session" sheet (reference screen 5): tiles + every row wired to real state.
+    const openAdd = async () => { if (!(await p.locator('.sheet.as-sheet').count())) { await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForSelector('.sheet.as-sheet'); } };
+    let t0a = Date.now(); await openAdd(); const addMs = Date.now() - t0a;
+    ok('+ opens "Add to session" instantly', addMs < 600, `${addMs} ms`);
+    const plus = await p.locator('.sheet.as-sheet').innerText();
+    for (const n of ['Add to session', 'Camera', 'Photos', 'Files', 'Record video', 'Recent files', 'Model', 'Add to project', 'Permission', 'Devices', 'Research', 'Create image', 'Create video', 'Connectors', 'Skills', 'Memory']) ok(`add to session: ${n}`, plus.includes(n));
+    await p.waitForTimeout(500);
+    ok('Devices row shows the real state (no devices → Not linked)', /Not linked/.test(await p.locator('.as-row', { hasText: 'Devices' }).innerText()));
+    ok('Add to project shows None outside a project', /None/.test(await p.locator('.as-row', { hasText: 'Add to project' }).innerText()));
+    ok('close button + centred title', await p.locator('.sheet.as-sheet [aria-label="Close"]').count() === 1);
     await p.screenshot({ path: path.join(S, 'v-03-plus-menu.png') });
-    for (const [label, check] of [['Photo', (i) => i.accept === 'image/*' && i.multiple], ['Files', (i) => i.accept.includes('.pdf') && i.accept.includes('.py')], ['Camera', (i) => i.accept === 'image/*' && i.capture === 'environment']]) {
-      if (!(await p.locator('.sheet').count())) { await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250); }
-      const [fc] = await Promise.all([p.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null), p.locator('.sheet .list-item').filter({ has: p.locator('.title', { hasText: new RegExp(`^${label}$`) }) }).click()]);
+    for (const [label, check] of [['Photos', (i) => i.accept === 'image/*' && i.multiple], ['Files', (i) => i.accept.includes('.pdf') && i.accept.includes('.py')]]) {
+      await openAdd();
+      const [fc] = await Promise.all([p.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null), p.locator('.sheet .as-tile', { hasText: label }).click()]);
       const attrs = fc ? await fc.element().evaluate((i) => ({ accept: i.accept, multiple: i.multiple, capture: i.getAttribute('capture') })) : null;
-      ok(`plus → ${label} opens the right picker`, !!attrs && check(attrs), JSON.stringify(attrs));
+      ok(`add → ${label} opens the right picker`, !!attrs && check(attrs), JSON.stringify(attrs));
       if (fc && label === 'Files') await fc.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Approx notes for the session') });
       await p.waitForTimeout(500);
     }
     ok('Files: upload attached to the message', (await p.locator('#att-chips').innerText()).includes('notes.txt'));
     await p.locator('#att-chips button').first().click();
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
-    await p.locator('.sheet .list-item', { hasText: 'Add to session' }).click(); await p.waitForTimeout(700);
-    ok('Add to session lists files from your library', (await p.locator('.sheet').innerText()).includes('notes.txt'));
+    // Camera on desktop: live preview from the (fake) webcam → real JPEG captured and uploaded.
+    await openAdd(); await p.locator('.sheet .as-tile', { hasText: 'Camera' }).click();
+    await p.waitForFunction(() => document.querySelector('video.as-cam')?.videoWidth > 0, null, { timeout: 5000 }).catch(() => {});
+    await p.locator('.sheet button', { hasText: 'Take photo' }).click(); await p.waitForTimeout(1200);
+    ok('Camera: webcam photo captured and attached', /photo-\d+\.jpg/.test(await p.locator('#att-chips').innerText()));
+    if (await p.locator('#att-chips button').count()) await p.locator('#att-chips button').first().click();
+    ok('Camera: stream stopped after capture', await p.evaluate(() => !document.querySelector('video.as-cam')));
+    // Record video on desktop: MediaRecorder → chunked upload → verified video file.
+    await openAdd(); await p.locator('.sheet .as-row', { hasText: 'Record video' }).click();
+    await p.waitForFunction(() => !document.querySelector('.sheet button.btn.primary')?.disabled, null, { timeout: 5000 }).catch(() => {});
+    await p.locator('.sheet button', { hasText: 'Start recording' }).click(); await p.waitForTimeout(2200);
+    ok('Record video: timer runs', /0:0[1-9]/.test(await p.locator('.sheet .rec-clock').innerText()));
+    await p.locator('.sheet button', { hasText: 'Stop' }).click(); await p.waitForTimeout(800);
+    await p.locator('.sheet button', { hasText: 'Add video' }).click();
+    await p.waitForFunction(() => /video-\d+\.(webm|mp4)/.test(document.getElementById('att-chips')?.innerText || '') && !document.querySelector('#att-chips .uploading'), null, { timeout: 15000 }).catch(() => {});
+    const vfile = await p.evaluate(async () => (await (await fetch('/api/files')).json()).files.find((f) => /^video-\d+/.test(f.filename)));
+    ok('Record video: uploaded in chunks and verified as a video', vfile?.kind === 'video' && vfile.size > 1000, JSON.stringify(vfile));
+    if (await p.locator('#att-chips button').count()) await p.locator('#att-chips button').first().click();
+    await openAdd(); await p.locator('.sheet .as-row', { hasText: 'Recent files' }).click(); await p.waitForTimeout(700);
+    ok('Recent files lists files from your library', (await p.locator('.sheet').innerText()).includes('notes.txt'));
     await p.locator('.sheet .list-item', { hasText: 'notes.txt' }).click(); await p.waitForTimeout(300);
-    ok('Add to session re-attaches a library file', (await p.locator('#att-chips').innerText()).includes('notes.txt'));
+    ok('Recent files re-attaches a library file', (await p.locator('#att-chips').innerText()).includes('notes.txt'));
     await p.locator('#att-chips button').first().click();
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
-    await p.locator('.sheet .list-item', { hasText: 'Permissions' }).click(); await p.waitForTimeout(300);
-    await p.locator('.sheet .option', { hasText: 'Automatic' }).click(); await p.waitForTimeout(600);
-    ok('Permissions → Automatic saved on the server', (await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.permissions_mode)) === 'automatic');
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
-    await p.locator('.sheet .list-item', { hasText: 'Permissions' }).click(); await p.waitForTimeout(300);
-    await p.locator('.sheet .option', { hasText: 'Manual' }).click(); await p.waitForTimeout(500);
+    // Permission: opens the select, saves on the server, row updates.
+    await openAdd(); await p.locator('.sheet .as-row', { hasText: 'Permission' }).click(); await p.waitForTimeout(300);
+    await p.locator('.sheet .option', { hasText: 'Auto' }).click(); await p.waitForTimeout(600);
+    ok('Permission → Auto saved on the server', (await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.permissions_mode)) === 'automatic');
+    await openAdd(); ok('Permission row shows Auto', /Auto/.test(await p.locator('.as-row', { hasText: 'Permission' }).innerText()));
+    await p.locator('.sheet .as-row', { hasText: 'Permission' }).click(); await p.waitForTimeout(300);
+    await p.locator('.sheet .option', { hasText: 'Ask first' }).click(); await p.waitForTimeout(500);
+    // Research / image / video switches: one at a time, the composer shows the chip immediately.
+    await openAdd(); await p.locator('.sheet .as-row', { hasText: 'Create video' }).click(); await p.waitForTimeout(100);
+    ok('Create video switch → Video chip + video placeholder', await p.locator('.tool-chip[data-tool="video"]').count() === 1 && (await p.locator('#prompt').getAttribute('placeholder')) === 'Describe the video you want');
+    await p.locator('.sheet .as-row', { hasText: 'Research' }).click(); await p.waitForTimeout(100);
+    ok('switches are exclusive (Research replaces Video)', await p.locator('.tool-chip[data-tool="research"]').count() === 1 && await p.locator('.tool-chip[data-tool="video"]').count() === 0 && !(await p.locator('[data-tool-switch="video"]').isChecked()));
+    await p.locator('.sheet .as-row', { hasText: 'Research' }).click(); await p.waitForTimeout(100);
+    ok('switch off clears the tool', await p.locator('.tool-chip').count() === 0);
+    // Memory: the real account setting.
+    const mem0 = await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.memory_enabled);
+    await p.locator('.sheet .as-row', { hasText: 'Memory' }).click(); await p.waitForTimeout(600);
+    ok('Memory switch saves the account setting', (await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.memory_enabled)) === !mem0);
+    await p.locator('.sheet .as-row', { hasText: 'Memory' }).click(); await p.waitForTimeout(600);
+    // Skills: create one, turn it on for the next chat (applied when the chat is created).
+    await p.locator('.sheet .as-row', { hasText: 'Skills' }).click(); await p.waitForTimeout(600);
+    await p.locator('.sheet input[aria-label="Skill name"]').fill('Short answers');
+    await p.locator('.sheet textarea[aria-label="Skill instructions"]').fill('Keep every answer under three sentences.');
+    await p.locator('.sheet button', { hasText: 'Create skill' }).click(); await p.waitForTimeout(800);
+    ok('Skills: created and listed', (await p.locator('.sheet').innerText()).includes('Short answers'));
+    await p.locator('.sheet input[role="switch"][aria-label="Short answers"]').check(); await p.waitForTimeout(200);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(150);
+    await openAdd(); await p.locator('.sheet .as-row', { hasText: 'Connectors' }).click(); await p.waitForTimeout(700);
+    ok('Connectors sheet shows real status (nothing connected → not faked)', /Connectors/.test(await p.locator('.sheet').innerText()) && !/Connected\b/.test((await p.locator('.sheet .list').innerText()).replace(/Not connected/g, '')));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(150);
 
     // Chat: send → streamed reply from Nick 4.8 (GPU host) with markdown, code copy, copy + regenerate.
     await p.locator('#prompt').fill('Show me some code');
@@ -344,6 +392,21 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const chatId = /#\/c\/(\w+)/.exec(p.url())[1];
     const persisted = await p.evaluate(async (id) => (await (await fetch(`/api/chats/${id}`)).json()).messages.filter((m) => m.role === 'assistant').pop().feedback, chatId);
     ok('feedback saved on the server', persisted?.rating === 'up', JSON.stringify(persisted));
+    ok('skill chosen before the chat existed was applied to the new chat', (await p.evaluate(async (id) => (await (await fetch(`/api/chats/${id}/skills`)).json()).enabled.length, chatId)) === 1);
+    ok('conversation is not centred after the first message', await p.evaluate(() => { const l = document.getElementById('messages'); const u = l.querySelector('.msg.user'); const a = l.querySelector('.msg.assistant');
+      return !l.classList.contains('empty') && !l.querySelector('.welcome') && a.getBoundingClientRect().top > u.getBoundingClientRect().top && a.getBoundingClientRect().left - l.getBoundingClientRect().left < 80; }));
+    // Rich formatting: headings, table with alignment, nested list, quote, inline + display maths, long words wrap.
+    await p.locator('#prompt').fill('FORMAT TEST please'); await p.locator('.round.send').click();
+    await p.waitForFunction(() => document.querySelectorAll('.msg.assistant').length && /Long:/.test(document.querySelector('.msg.assistant:last-of-type')?.innerText || '') && !document.querySelector('.typing'), null, { timeout: 15000 }).catch(() => {});
+    await p.waitForTimeout(1200);
+    const fmt = await p.evaluate(() => { const m = [...document.querySelectorAll('.msg.assistant .md')].pop(); const l = document.getElementById('messages');
+      return { h2: !!m.querySelector('h2'), table: !!m.querySelector('.table-wrap table td.al-right'), nested: !!m.querySelector('ol > li > ul > li'), quote: !!m.querySelector('blockquote'),
+        money: /\$5/.test(m.innerText) && /\$10/.test(m.innerText), katex: m.querySelectorAll('.math[data-done] .katex').length, display: !!m.querySelector('.math-display[data-done] .katex-display'),
+        overflow: l.scrollWidth > l.clientWidth + 1 }; });
+    ok('markdown: heading, aligned table, nested list, blockquote', fmt.h2 && fmt.table && fmt.nested && fmt.quote, JSON.stringify(fmt));
+    ok('maths typeset (inline + display); money is not maths', fmt.katex >= 2 && fmt.display && fmt.money, JSON.stringify(fmt));
+    ok('long text wraps — no horizontal overflow in the conversation', !fmt.overflow);
+    await p.screenshot({ path: path.join(S, 'v-05-formatting.png') });
     await p.locator('.msg.user').first().locator('[aria-label="Edit"]').click();
     ok('edit puts the message back in the composer', (await p.locator('#prompt').inputValue()) === 'Show me some code');
     await p.locator('#prompt').fill('');
@@ -637,7 +700,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
 
     // Research INSIDE chat: Research toggle → live browsing activity from the server → answer → Sources.
     await p.goto(BASE + '/#/', { waitUntil: 'networkidle' }); await p.waitForTimeout(500);
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .list-item', { hasText: 'Research the web' }).click();
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .as-row', { hasText: 'Research' }).click(); await p.keyboard.press('Escape');
     ok('Research chosen from + shows its chip at once', await p.locator('.tool-chip[data-tool="research"]').isVisible()
       && /research on the web/.test(await p.locator('#prompt').getAttribute('placeholder')));
     await p.locator('#prompt').fill('Why do ocean tides happen?');
@@ -655,7 +718,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Research in chat: answer ends with Sources and clickable links', /Sources/.test(ans) && (await resA.locator('.bubble a[target="_blank"]').count()) === 2, ans.slice(-300));
 
     // Image generation in chat: Image toggle → "Generating image" → the real image (bytes from the image service).
-    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .list-item', { hasText: 'Create an image' }).click();
+    await p.locator('[aria-label="Add files and tools"]').click(); await p.locator('.sheet .as-row', { hasText: 'Create image' }).click(); await p.keyboard.press('Escape');
     await p.locator('#prompt').fill('A green leaf on white');
     await p.locator('.round.send').click();
     await p.waitForTimeout(150);
@@ -806,7 +869,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const m = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await ctx.storageState() });
     await m.addInitScript(() => {
       // Speech-recognition stand-in (headless Chromium has none): checks the mic wiring end-to-end in the page.
-      window.SpeechRecognition = class { start() { setTimeout(() => { this.onresult?.({ results: [[{ transcript: 'Mujhe MySQL database banana hai' }]] }); this.onend?.(); }, 50); } stop() { this.onend?.(); } };
+      window.SpeechRecognition = class { start() { if (window.__srLong) { this.t = setTimeout(() => this.onresult?.({ results: [[{ transcript: 'hello from voice' }]] }), 300); return; } setTimeout(() => { this.onresult?.({ results: [[{ transcript: 'Mujhe MySQL database banana hai' }]] }); this.onend?.(); }, 50); } stop() { clearTimeout(this.t); setTimeout(() => this.onend?.(), 20); } abort() { this.stop(); } };
     });
     const mp = await m.newPage(); await mp.goto(BASE + '/', { waitUntil: 'networkidle' }); await mp.waitForTimeout(1000);
     ok('mobile: no horizontal overflow', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
@@ -823,6 +886,27 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('mobile: sidebar closes with a swipe left', !(await mp.evaluate(() => document.querySelector('.shell').classList.contains('drawer-open'))));
     await mp.locator('[aria-label="Voice input"]').tap(); await mp.waitForTimeout(400);
     ok('voice: speech result goes into the composer', (await mp.locator('#prompt').inputValue()).includes('MySQL database'));
+    // Recorder (reference screen 3): opens at once, real input level from the (fake) microphone, timer, pause/resume, cancel, stop.
+    await mp.evaluate(() => { window.__srLong = true; });
+    await mp.locator('#prompt').fill('keep me');
+    let tr = Date.now(); await mp.locator('[aria-label="Voice input"]').tap(); await mp.waitForSelector('.rec-row'); const recMs = Date.now() - tr;
+    ok('recorder opens instantly (X · waveform · timer · pause · stop · send)', recMs < 400 && await mp.locator('.rec-row [aria-label="Cancel recording"]').count() === 1 && await mp.locator('.rec-row [aria-label="Stop recording"]').count() === 1 && await mp.locator('.rec-row [aria-label="Send voice message"]').count() === 1, `${recMs} ms`);
+    await mp.waitForTimeout(1500);
+    const wv = await mp.evaluate(() => { const w = document.querySelector('.rec-wave'); return { live: w.dataset.live, samples: Number(w.dataset.samples || 0), level: Number(w.dataset.level || 0) }; });
+    ok('waveform comes from the real microphone signal (AnalyserNode levels)', wv.live === '1' && wv.samples > 5, JSON.stringify(wv));
+    ok('timer counts', /0:0[1-9]/.test(await mp.locator('.rec-clock').innerText()));
+    await mp.screenshot({ path: path.join(S, 'v-09-recorder.png') });
+    await mp.locator('[aria-label="Pause recording"]').tap(); await mp.waitForTimeout(1200);
+    const c1 = await mp.locator('.rec-clock').innerText();
+    ok('pause: state Paused, timer stops', /Paused/.test(await mp.locator('.rec-state').innerText()) && c1 === await mp.locator('.rec-clock').innerText());
+    await mp.locator('[aria-label="Resume recording"]').tap(); await mp.waitForTimeout(300);
+    ok('resume: recording again', /Recording/.test(await mp.locator('.rec-state').innerText()));
+    await mp.locator('[aria-label="Cancel recording"]').tap(); await mp.waitForTimeout(300);
+    ok('cancel: normal composer back, text restored, microphone released', await mp.locator('.rec-row').count() === 0 && (await mp.locator('#prompt').inputValue()) === 'keep me' && !(await mp.evaluate(() => document.querySelector('.composer').classList.contains('recording'))));
+    await mp.locator('[aria-label="Voice input"]').tap(); await mp.waitForTimeout(700);
+    await mp.locator('[aria-label="Stop recording"]').tap(); await mp.waitForTimeout(600);
+    ok('stop: transcript kept in the composer for editing', /keep me hello from voice/.test(await mp.locator('#prompt').inputValue()) && await mp.locator('.rec-row').count() === 0);
+    await mp.locator('#prompt').fill('');
     await mp.screenshot({ path: path.join(S, 'v-09-mobile.png') });
     await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(300); await mp.locator('#drawer .drawer-link', { hasText: 'Approx Work' }).tap(); await mp.waitForTimeout(700);
     ok('mobile: menu → Approx Work (New session prominent)', await mp.locator('.ws-new').isVisible());

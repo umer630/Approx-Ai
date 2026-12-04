@@ -168,7 +168,7 @@ export function registerWorkspaceRoutes(r) {
       const png = img.data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
       const jpg = img.data[0] === 0xff && img.data[1] === 0xd8;
       value = { ok: (png || jpg || img.mime === 'image/webp') && img.data.length > 1000, mime: img.mime, bytes: img.data.length, elapsed_ms: Date.now() - t0 };
-    } catch (e) { value = { ok: false, error: e.code || 'error', message: e.message, elapsed_ms: Date.now() - t0 }; }
+    } catch (e) { value = { ok: false, error: e.code || 'error', message: e.message, upstream_status: e.extra?.upstream_status, upstream_detail: e.extra?.upstream_detail, elapsed_ms: Date.now() - t0 }; }
     await recordCheck('image_generation', value.ok, value);
     sendJson(res, 200, value);
   });

@@ -264,7 +264,7 @@ const PAGES = {
       row('code', 'Approx Code', 'AI coding workspace', 'available'),
       row('tasks', 'Background tasks', 'Run and review background work', 'available'),
       row('link', 'Connectors', why('connectors', f.connectors ? 'Connect services and your own MCP servers; Approx can use their tools' : 'Your own MCP servers — Approx can use their tools; Google, GitHub and Slack need server setup', 'Not working right now'), s('connectors')),
-      row('play', 'Video generation', 'No video service is connected', s('video_generation'))),
+      row('film', 'Video generation', why('video_generation', 'Create short videos from a description', s('video_generation') === 'not_available' ? 'Not set up on this server' : s('video_generation') === 'not_verified' ? 'Set up; becomes Available after the first real video is made' : 'Not working right now'), s('video_generation'))),
     h('p', { class: 'small muted' }, 'Available means Approx ran a real end-to-end test of the feature on this server.'));
   },
   async code(b) {

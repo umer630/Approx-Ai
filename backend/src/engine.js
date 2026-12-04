@@ -95,6 +95,11 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
     const mem = await all('SELECT content FROM memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 30', user.id);
     if (mem.length) system += '\n\nThings the user asked you to remember:\n' + mem.map((m) => `- ${m.content}`).join('\n');
   }
+  // Skills switched on for this chat (Add to session → Skills): the person's own instruction sets.
+  if (chat?.id) {
+    const sk = await all('SELECT s.name, s.instructions FROM chat_skills cs JOIN skills s ON s.id = cs.skill_id WHERE cs.chat_id = ? AND s.user_id = ? ORDER BY cs.created_at', chat.id, user.id).catch(() => []);
+    if (sk.length) system += '\n\nSkills the user turned on for this chat — follow them:\n' + sk.map((x) => `### ${x.name}\n${x.instructions.slice(0, 4000)}`).join('\n\n');
+  }
   if (chat?.project_id) system += await projectContext(user.id, chat.project_id, text);
   // A thread of a Work / Code / Education session: the session's notes, documents and tasks (never other sessions').
   if (chat?.session_id) { const { sessionContext } = await import('./routes/worksessions.js'); system += await sessionContext(user.id, chat.session_id, text, selectPassages); }

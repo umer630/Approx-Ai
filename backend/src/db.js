@@ -758,6 +758,22 @@ async function migrate(c) {
     if (!(await hasColumn(c, 'profiles', 'avatar_file_id'))) stmts.push({ sql: 'ALTER TABLE profiles ADD COLUMN avatar_file_id TEXT' });
     await apply('2026-12-ui-prefs', stmts);
   }
+  if (!applied.has('2026-12-video-jobs')) {
+    // Video generation: one row per provider job (asynchronous, minutes long), finished into a stored file.
+    await apply('2026-12-video-jobs', [{ sql: `CREATE TABLE IF NOT EXISTS video_jobs (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT, message_id TEXT,
+        prompt TEXT NOT NULL, model TEXT, operation TEXT, status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','completed','failed')),
+        error TEXT, file_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, checked_at INTEGER NOT NULL DEFAULT 0)` },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_video_jobs_user ON video_jobs(user_id, created_at)' }]);
+  }
+  if (!applied.has('2026-12-skills')) {
+    // Skills: a person's named instruction sets, switched on per chat (Add to session → Skills).
+    await apply('2026-12-skills', [{ sql: `CREATE TABLE IF NOT EXISTS skills (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+        instructions TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+    { sql: `CREATE TABLE IF NOT EXISTS chat_skills (chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id TEXT NOT NULL, skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL, PRIMARY KEY (chat_id, skill_id))` }]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

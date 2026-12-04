@@ -99,7 +99,7 @@ export function registerPlatformRoutes(r) {
             image_understanding: vision,
             image_generation: imageBackend() ? statusFrom(await lastCheck('image_generation')) : { status: 'not_available', detail: 'No image service is configured' },
             research: statusFrom(await lastCheck('research')),
-            video_generation: video ? { status: 'available' } : { status: 'not_available', detail: 'No video generation service is connected' },
+            video_generation: (await import('../videogen.js')).videoBackend() ? statusFrom(await lastCheck('video_generation'), 30 * 24 * 3600_000) : video ? { status: 'available' } : { status: 'not_available', detail: 'No video generation service is configured' },
             connectors: { ...statusFrom(await lastCheck('connectors')), oauth_services: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_mcp: true },
           },
         };

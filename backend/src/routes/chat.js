@@ -11,6 +11,8 @@ import crypto from 'node:crypto';
 import * as storage from '../storage.js';
 import { runResearch } from '../research.js';
 import { generateImage, imageBackend, wantsImage } from '../imagegen.js';
+import { videoBackend, startVideo, checkVideo, downloadVideo, probeVideoModel } from '../videogen.js';
+import { recordCheck, claimCheck } from '../capchecks.js';
 import { runChatTools } from '../chattools.js';
 import { readPrefs } from '../prefs.js';
 
@@ -30,6 +32,32 @@ function msgView(m) {
 }
 
 export function registerChatRoutes(r) {
+  // Video jobs: the app follows a running job here; each check also advances it (provider status → stored video).
+  r.get('/api/video-jobs/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    let j = await one('SELECT * FROM video_jobs WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!j) throw notFound('Video job not found');
+    j = await advanceVideoJob(j);
+    if (j.status === 'completed' && !j.file && j.file_id) {
+      const f = await one('SELECT id, filename, size, mime FROM files WHERE id = ? AND user_id = ?', j.file_id, u.id);
+      if (f) j.file = { ...f, kind: 'video', generated: true, job_id: j.id };
+    }
+    sendJson(res, 200, { job: jobView(j) });
+  });
+  // Free availability check (no generation is started — a video costs real money on a paid plan).
+  r.get('/api/video/selftest', async (req, res) => {
+    if (!videoBackend()) { await recordCheck('video_generation', false, { error: 'video_generation_not_configured' }); return sendJson(res, 200, { ok: false, error: 'video_generation_not_configured' }); }
+    const c = await claimCheck('video_probe', 6 * 3600_000);
+    if (!c.claimed) return sendJson(res, 200, { cached: true, ...(c.last?.detail || {}), ok: c.last?.ok ?? false });
+    await rateLimit('video-selftest', 6, 3_600_000);
+    const v = await probeVideoModel();
+    const done = await one("SELECT COUNT(*) n FROM video_jobs WHERE status = 'completed'");
+    const failed = await one("SELECT error, updated_at FROM video_jobs WHERE status = 'failed' ORDER BY updated_at DESC LIMIT 1");
+    const value = { ...v, generation_verified: (done?.n || 0) > 0, completed_jobs: done?.n || 0, last_failure: failed?.error || null };
+    await recordCheck('video_probe', v.ok, value);
+    sendJson(res, 200, value);
+  });
+
   r.get('/api/models', async (req, res, ctx) => {
     await (await import('./modelrouter.js')).maybeTick();
     const u = requireUser(ctx);
@@ -184,7 +212,7 @@ export function registerChatRoutes(r) {
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
-      tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'chat']) });
+      tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
 
   // Regenerate the last assistant reply.
@@ -197,7 +225,7 @@ export function registerChatRoutes(r) {
     if (!lastUser) throw bad('Nothing to regenerate');
     await run("DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?", c.id, u.id, lastUser.created_at);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: lastUser.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
-      attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'chat']) });
+      attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
 }
 
@@ -214,6 +242,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   const caps = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', user.id))?.prefs);
   if (tool === 'research' && !caps.cap_research) throw new HttpError(403, 'capability_off', 'Research is turned off in Settings → Capabilities.');
   if (tool === 'image' && !caps.cap_image) throw new HttpError(403, 'capability_off', 'Image generation is turned off in Settings → Capabilities.');
+  if (tool === 'video' && !caps.cap_video) throw new HttpError(403, 'capability_off', 'Video generation is turned off in Settings → Capabilities.');
   // The question is saved right away, so History shows it at once (not only after the whole answer). If no answer
   // starts at all, it is rolled back (the client shows the error with Retry, and a retry must not duplicate it).
   // status 'pending': visible in History, not yet part of the model's conversation context (no duplicate prompt).
@@ -235,12 +264,15 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     routeInfo = r;
   };
   const onDelta = (d) => { sendRoute(); streamed += d; emit('delta', { text: d }); };
-  const kind = tool === 'research' ? 'research' : (tool === 'image' || (!tool && caps.cap_image && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
+  const kind = tool === 'research' ? 'research' : tool === 'video' ? 'video' : (tool === 'image' || (!tool && caps.cap_image && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
   try {
     let result;
     let asstAttachments = [];
     if (kind === 'image') {
       result = await imageTurn({ user, chat, text, emit, signal: abort.signal });
+      asstAttachments = result.images;
+    } else if (kind === 'video') {
+      result = await videoTurn({ user, chat, text, emit, messageId: asstId });
       asstAttachments = result.images;
     } else if (kind === 'research') {
       emit('status', { stage: 'browsing', label: 'Browsing the web' });
@@ -284,6 +316,73 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     sse.end();
   }
 }
+
+/** Video request: starts a real provider job; the reply carries the job, which the app follows until the video is ready. */
+async function videoTurn({ user, chat, text, emit, messageId }) {
+  if (!videoBackend()) throw new HttpError(503, 'video_generation_not_configured', 'Video generation is not set up on this server (no video service is configured).');
+  await rateLimit(`videogen:${user.id}`, 10, 86_400_000);
+  emit('status', { stage: 'video', label: 'Starting video generation' });
+  let started;
+  try { started = await startVideo(text); }   // provider refusals (plan, quota, policy) surface here, before anything is saved
+  catch (e) { if (e.extra?.upstream_status && e.extra.upstream_status !== 400) await recordCheck('video_generation', false, { error: e.code, message: e.message, upstream_status: e.extra.upstream_status, upstream_detail: e.extra.upstream_detail }); throw e; }
+  const { operation, model } = started;
+  const id = newId('vid_'); const t = now();
+  await run('INSERT INTO video_jobs (id,user_id,chat_id,message_id,prompt,model,operation,status,created_at,updated_at,checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    id, user.id, chat.id, messageId, text.slice(0, 2000), model, operation, 'running', t, t, t);
+  const att = { kind: 'video_job', job_id: id, status: 'running', generated: true, started_at: t };
+  emit('video', { job: att });
+  emit('status', { stage: 'video', label: 'Generating video — usually 1–3 minutes' });
+  return { text: 'Your video is being generated. It usually takes one to three minutes and will appear here when it is ready — you can leave this chat meanwhile.',
+    route: null, usage: { prompt_tokens: 0, completion_tokens: 0 }, refused: false, attachments: [], memorySaved: null, images: [att] };
+}
+const VIDEO_CHUNK = 2 * 1024 * 1024;
+/** Advances a running job: asks the provider (at most every 5 s per job), stores a finished video, records failures. */
+export async function advanceVideoJob(job) {
+  if (job.status !== 'running') return job;
+  const t = now();
+  // One poller at a time per job (several open tabs / devices): claim the check atomically.
+  const claim = await run('UPDATE video_jobs SET checked_at = ? WHERE id = ? AND status = ? AND checked_at < ?', t, job.id, 'running', t - 5000);
+  if (!claim?.changes) return job;
+  const fail = async (msg) => {
+    await run("UPDATE video_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", msg, now(), job.id);
+    await setJobAttachment(job, { kind: 'video_job', job_id: job.id, status: 'failed', error: msg, generated: true });
+    if (!/content policy|declined|filtered/i.test(msg)) await recordCheck('video_generation', false, { error: 'video_generation_failed', message: msg });
+    return { ...job, status: 'failed', error: msg };
+  };
+  if (t - job.created_at > 30 * 60_000) return fail('The video took too long and was stopped (over 30 minutes).');
+  let st;
+  try { st = await checkVideo(job.operation); } catch (e) {
+    if (e instanceof HttpError && e.status < 500) return fail(e.message);
+    return job;   // temporary: try again on the next check
+  }
+  if (!st.done) return job;
+  if (st.error) return fail(st.error);
+  let data;
+  try { data = await downloadVideo(st.uri); } catch (e) { return fail(e.message); }
+  const key = crypto.randomBytes(16).toString('hex');
+  const parts = Math.ceil(data.length / VIDEO_CHUNK);
+  for (let i = 0; i < parts; i++) await storage.put('uploads', `${key}.p${i}`, data.subarray(i * VIDEO_CHUNK, (i + 1) * VIDEO_CHUNK));
+  const fid = newId('fil_');
+  const filename = `approx-video-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.mp4`;
+  await run(`INSERT INTO files (id,user_id,project_id,session_id,filename,mime,kind,size,sha256,storage_key,scan_status,scan_detail,extracted_text,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, fid, job.user_id, null, null, filename, 'video/mp4', 'video', data.length,
+  crypto.createHash('sha256').update(data).digest('hex'), key, 'clean', `generated-chunked:${VIDEO_CHUNK}`, null, now());
+  await run("UPDATE video_jobs SET status = 'completed', file_id = ?, updated_at = ? WHERE id = ?", fid, now(), job.id);
+  const att = { id: fid, filename, kind: 'video', size: data.length, mime: 'video/mp4', generated: true, job_id: job.id };
+  await setJobAttachment(job, att);
+  await recordCheck('video_generation', true, { bytes: data.length, elapsed_ms: now() - job.created_at });   // real evidence: a video was made
+  return { ...job, status: 'completed', file_id: fid, file: att };
+}
+async function setJobAttachment(job, att) {
+  if (!job.message_id) return;
+  const m = await one('SELECT attachments FROM messages WHERE id = ? AND user_id = ?', job.message_id, job.user_id);
+  if (!m) return;
+  let list = []; try { list = JSON.parse(m.attachments || '[]'); } catch { list = []; }
+  const i = list.findIndex((a) => a.job_id === job.id);
+  if (i >= 0) list[i] = att; else list.push(att);
+  await run('UPDATE messages SET attachments = ? WHERE id = ?', JSON.stringify(list), job.message_id);
+}
+const jobView = (j) => ({ id: j.id, status: j.status, error: j.error || null, created_at: j.created_at, updated_at: j.updated_at, file: j.file || null, file_id: j.file_id || null });
 
 /** Image request: real generation, stored as the person's own file and attached to the reply. */
 async function imageTurn({ user, chat, text, emit, signal }) {

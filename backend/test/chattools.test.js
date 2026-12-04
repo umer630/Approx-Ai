@@ -137,7 +137,7 @@ test('capabilities are truthful: image generation is Available only after its re
   const u = await makeUser();
   let st = (await req('GET', '/api/status', { token: u.token })).data.features.status;
   assert.equal(st.image_generation.status, 'not_verified');
-  assert.equal(st.video_generation.status, 'not_available');
+  assert.equal(st.video_generation.status, 'not_verified', 'a video service is configured (server key) but no video has been made yet');
   const t = (await req('GET', '/api/image/selftest')).data;
   assert.equal(t.ok, true, JSON.stringify(t)); assert.equal(t.mime, 'image/png');
   st = (await req('GET', '/api/status', { token: u.token })).data.features.status;

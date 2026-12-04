@@ -417,7 +417,7 @@ export async function codePage(filter = 'all') {
   await load();
 }
 
-async function addDevice() {
+export async function addDevice() {
   const name = await promptDialog('Add device', 'Device name (e.g. Work laptop)');
   if (!name) return;
   const p = await api('/api/devices', { method: 'POST', body: { name } });

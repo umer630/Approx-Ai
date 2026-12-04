@@ -1,11 +1,12 @@
 import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache } from './api.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
-import { markdown } from './md.js';
+import { markdown, renderMath } from './md.js';
 import { firstName } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
 import * as wsp from './workspaces.js';
+import { openAddToSession, applyPendingChatConfig } from './session.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -70,6 +71,12 @@ const takeCallback = () => { const c = authCallback; authCallback = null; return
 const callbackBody = (c) => (c.access_token ? { access_token: c.access_token } : { token_hash: c.token_hash, type: c.type || undefined });
 
 export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+// Maths in any rendered Markdown (messages, streaming answers, previews) is typeset as soon as it appears.
+let mathQueued = false;
+new MutationObserver(() => {
+  if (mathQueued || !document.querySelector('.math:not([data-done]):not(.math-error)')) return;
+  mathQueued = true; requestAnimationFrame(() => { mathQueued = false; renderMath(document.body); });
+}).observe(document.documentElement, { childList: true, subtree: true });
 let navSeq = 0, mainSeq = 0; // navigation and draw counters (instant-feedback skeleton)
 window.addEventListener('hashchange', render);
 
@@ -661,7 +668,7 @@ function modelBadge(m) {
 // ---------------- chat ----------------
 export function newChat() {
   leaveTemporary();
-  state.chat = null; state.messages = []; state.attachments = []; state.projectId = null; state.temporary = false; go('#/');
+  state.chat = null; state.messages = []; state.attachments = []; state.projectId = null; state.temporary = false; state.pendingChat = null; go('#/');
 }
 /** A temporary chat is deleted as soon as the person leaves it (the server also purges any left over after 24 h). */
 function leaveTemporary(nextId = null) {
@@ -829,15 +836,76 @@ function imageFigures(m) {
   }));
 }
 
+/** Downloads a chunked (Range-served) file in pieces and saves it — the server answers at most one chunk per request. */
+async function downloadRanged(src, filename, btn) {
+  const label = btn?.lastChild; const orig = label?.textContent;
+  try {
+    const parts = []; let start = 0; let total = Infinity;
+    while (start < total) {
+      const r = await fetch(src, { credentials: 'same-origin', headers: { Range: `bytes=${start}-` } });
+      if (!r.ok) throw new Error(`Download failed (HTTP ${r.status})`);
+      const b = await r.blob(); parts.push(b);
+      const cr = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
+      total = cr ? Number(cr[1]) : b.size; start += b.size;
+      if (!b.size) break;
+      if (label) label.textContent = `${Math.min(100, Math.round((start / total) * 100))}%`;
+    }
+    const url = URL.createObjectURL(new Blob(parts, { type: parts[0]?.type || 'video/mp4' }));
+    const a = h('a', { href: url, download: filename, class: 'hidden' }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } catch (e) { toast(e.message); } finally { if (label) label.textContent = orig; }
+}
+function videoPlayer(a, m) {
+  const src = `/api/files/${encodeURIComponent(a.id)}/download`;
+  return h('figure', { class: 'msg-video' }, h('video', { src, controls: true, playsinline: true, preload: 'metadata', 'aria-label': a.generated ? `Generated video: ${String(m.content || '').slice(0, 100)}` : a.filename }),
+    h('figcaption', {}, h('span', { class: 'small muted grow' }, a.filename),
+      h('button', { class: 'btn small', type: 'button', onclick: (e) => downloadRanged(src, a.filename, e.currentTarget) }, icon('download'), h('span', {}, 'Download'))));
+}
+/** A running video job: follows the real provider job (each poll also advances it on the server) until it is stored. */
+function videoJobCard(a, m) {
+  const card = h('figure', { class: 'msg-video job', 'data-job': a.job_id });
+  const started = a.started_at || m.created_at || Date.now();
+  if (a.status === 'failed') {
+    card.classList.add('failed');
+    card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-ic' }, icon('warn')), h('div', { class: 'grow' }, h('div', { class: 'vj-title' }, 'Video generation failed'), h('div', { class: 'small muted' }, a.error || 'The video service did not return a video.'))),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { const p = document.getElementById('prompt'); if (!p) return; state.tool = 'video'; renderComposerTool?.('video'); p.value = m.content && m.role === 'user' ? m.content : (state.messages.filter((x) => x.role === 'user').pop()?.content || ''); p.dispatchEvent(new Event('input')); p.focus(); } }, icon('refresh'), 'Try again'));
+    return card;
+  }
+  const label = h('div', { class: 'small muted' }, 'Starting…');
+  card.append(h('div', { class: 'vj-row' }, h('span', { class: 'vj-spin', 'aria-hidden': 'true' }), h('div', { class: 'grow' }, h('div', { class: 'vj-title' }, 'Generating video'), label)),
+    h('div', { class: 'vj-bar', role: 'progressbar', 'aria-label': 'Video generation in progress' }, h('i')));
+  const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const tick = setInterval(() => { if (!card.isConnected) { clearInterval(tick); return; } label.textContent = `${fmt(Date.now() - started)} elapsed · usually 1–3 minutes`; }, 1000);
+  let errors = 0;
+  const poll = async () => {
+    if (!card.isConnected) { clearInterval(tick); return; }
+    try {
+      const { job } = await api(`/api/video-jobs/${encodeURIComponent(a.job_id)}`);
+      errors = 0;
+      if (job.status === 'completed' && job.file) { clearInterval(tick); const f = { ...job.file, kind: 'video', generated: true }; Object.assign(a, f, { kind: 'video' }); card.replaceWith(videoPlayer(f, m)); return; }
+      if (job.status === 'failed') { clearInterval(tick); Object.assign(a, { status: 'failed', error: job.error }); card.replaceWith(videoJobCard(a, m)); return; }
+    } catch (e) { if (++errors >= 6) { clearInterval(tick); label.textContent = `Could not check the video: ${e.message}`; return; } }
+    setTimeout(poll, 5000);
+  };
+  setTimeout(poll, 1500);
+  return card;
+}
+function videoFigures(m) {
+  const vids = (m.attachments || []).filter((a) => (a.kind === 'video' && a.id) || a.kind === 'video_job');
+  if (!vids.length) return null;
+  return h('div', { class: `msg-videos ${m.role}` }, vids.map((a) => (a.kind === 'video_job' ? videoJobCard(a, m) : videoPlayer(a, m))));
+}
+let renderComposerTool = null;
+
 function messageEl(m) {
   const isUser = m.role === 'user';
   const bubble = h('div', { class: `bubble ${isUser ? '' : 'md'}` });
   if (isUser) { bubble.textContent = m.content; if (/[؀-ۿ]/.test(m.content)) bubble.setAttribute('dir', 'rtl'); }
   else bubble.innerHTML = markdown(m.content);
   bubble.addEventListener('click', (e) => { const b = e.target.closest('[data-copy-code]'); if (b) { navigator.clipboard.writeText(b.closest('pre').querySelector('code').textContent); toast('Code copied'); } });
-  const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id));
+  const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id) && !(a.kind === 'video' && a.id) && a.kind !== 'video_job');
   const atts = nonImg.length ? h('div', { class: 'att-chips' }, nonImg.map((a) => h('span', { class: 'chip' }, icon('file'), a.filename))) : null;
-  const figs = imageFigures(m);
+  const figs = [imageFigures(m), videoFigures(m)].filter(Boolean);
   const actions = h('div', { class: 'actions' },
     h('button', { 'aria-label': 'Copy', title: 'Copy', onclick: () => { navigator.clipboard.writeText(m.content); toast('Copied'); } }, icon('copy')),
     !isUser && 'speechSynthesis' in window ? h('button', { 'aria-label': 'Read aloud', title: 'Read aloud', onclick: (e) => {
@@ -845,7 +913,7 @@ function messageEl(m) {
       if (b.getAttribute('aria-pressed') === 'true') { speechSynthesis.cancel(); b.setAttribute('aria-pressed', 'false'); return; }
       b.setAttribute('aria-pressed', 'true'); speak(m.content, { onEnd: () => b.setAttribute('aria-pressed', 'false') });
     } }, icon('play2')) : null,
-    !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => regenerate((m.attachments || []).some((a) => a.generated) ? 'image' : null) }, icon('refresh')) : null,
+    !isUser ? h('button', { 'aria-label': (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', title: (m.attachments || []).some((a) => a.generated) ? 'Generate again' : 'Regenerate', onclick: () => { const g = (m.attachments || []).find((a) => a.generated); regenerate(g ? (g.kind === 'image' ? 'image' : 'video') : null); } }, icon('refresh')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
     isUser ? h('button', { 'aria-label': 'Edit', title: 'Edit and resend', onclick: () => {
@@ -862,7 +930,12 @@ function messageEl(m) {
 function feedbackButtons(m) {
   const fb = m.feedback || { rating: null, reported: false };
   const send = async (body) => {
-    const r = await api(`/api/chats/${state.chat.id}/messages/${m.id}/feedback`, { method: 'POST', body });
+    // Optimistic: the rating shows at once; the server's answer confirms it (or the previous state comes back).
+    const prev = m.feedback?.rating ?? null;
+    if ('rating' in body) { up.setAttribute('aria-pressed', String(body.rating === 'up')); down.setAttribute('aria-pressed', String(body.rating === 'down')); }
+    let r;
+    try { r = await api(`/api/chats/${state.chat.id}/messages/${m.id}/feedback`, { method: 'POST', body }); }
+    catch (e) { up.setAttribute('aria-pressed', String(prev === 'up')); down.setAttribute('aria-pressed', String(prev === 'down')); throw e; }
     m.feedback = r.feedback; up.setAttribute('aria-pressed', String(r.feedback.rating === 'up')); down.setAttribute('aria-pressed', String(r.feedback.rating === 'down'));
     flag.classList.toggle('reported', r.feedback.reported);
   };
@@ -923,8 +996,8 @@ function renderComposer() {
     h('button', { 'aria-label': `Remove ${a.filename}`, onclick: () => { state.attachments = state.attachments.filter((x) => x.id !== a.id); renderChips(); } }, '×'))));
   renderChips();
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want', null: SR ? 'Type or hold to talk' : 'Type a message' };
-  const TOOL = { research: ['globe', 'Research'], image: ['wand', 'Image'] };
+  const PLACE = { research: 'What should Approx research on the web?', image: 'Describe the image you want', video: 'Describe the video you want', null: SR ? 'Type or hold to talk' : 'Type a message' };
+  const TOOL = { research: ['globe', 'Research'], image: ['wand', 'Image'], video: ['film', 'Video'] };
   function setTool(t) {
     state.tool = t;
     toolChip.replaceChildren(...(t ? [h('span', { class: 'tool-chip', 'data-tool': t }, icon(TOOL[t][0]), TOOL[t][1],
@@ -932,6 +1005,7 @@ function renderComposer() {
     ta.placeholder = PLACE[t] || PLACE.null; ta.focus();
   }
   setTool(state.tool || null);
+  renderComposerTool = setTool;
   const plus = h('button', { class: 'round plus', 'aria-label': 'Add files and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
   const mic = micButton(ta, sync);
   composerEl.replaceChildren(h('div', { class: 'composer' }, chips, toolChip,
@@ -956,72 +1030,209 @@ export function speak(text, { onEnd } = {}) {
 }
 
 /**
- * Voice input with the browser's own speech recognition (not rendered where the browser has none — no fake mic).
- * Stable dictation: continuous mode; if the browser ends a session the person did not stop (silence / time limit),
- * it restarts and keeps the text so far. Recording bar: timer, Pause/Resume, Stop, Cancel (restores the text).
+ * Voice input (reference: the composer becomes a recorder). Tapping the mic turns the composer into:
+ *   ✕ cancel · live waveform · timer · pause/resume · ■ stop · ↑ send
+ * - The waveform is the real microphone level (Web Audio AnalyserNode on the getUserMedia stream). Where the level
+ *   cannot be read (no getUserMedia, or the microphone is held exclusively by speech recognition) a flat line is shown —
+ *   never invented movement.
+ * - Words are transcribed by the browser's speech recognition (the existing workflow) straight into the message box.
+ * - Pause keeps everything so far; Resume continues; Stop ends and leaves the text to edit; ↑ ends and sends;
+ *   ✕ / Escape discards this recording, restores the earlier text and the normal composer.
+ * - The microphone is released on every exit (tracks stopped, audio context closed); leaving the app pauses.
  */
 function micButton(ta, sync) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return null;
-  let rec = null; let wanted = false; let paused = false; let before = ''; let base = ''; let startedAt = 0; let timer = null; let total = 0;
   const btn = h('button', { class: 'round mic', type: 'button', 'aria-label': 'Voice input', title: 'Voice input', 'aria-pressed': 'false' }, icon('mic'));
-  const clock = h('span', { class: 'rec-clock', 'aria-live': 'off' }, '0:00');
-  const pauseBtn = h('button', { class: 'btn small', type: 'button' }, 'Pause');
-  const bar = h('div', { class: 'rec-bar hidden', role: 'status' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), clock, pauseBtn,
-    h('button', { class: 'btn small primary', type: 'button', onclick: () => finish(true) }, 'Stop'),
-    h('button', { class: 'btn small', type: 'button', onclick: () => finish(false) }, 'Cancel'));
-  const tick = () => { const s = Math.floor((total + (paused ? 0 : Date.now() - startedAt)) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-  const setListening = (on) => { btn.classList.toggle('listening', on); btn.setAttribute('aria-pressed', String(on)); btn.setAttribute('aria-label', on ? 'Stop listening' : 'Voice input'); bar.classList.toggle('hidden', !on); };
-  const session = () => {
-    rec = new SR(); rec.interimResults = true; rec.continuous = !state.voiceTurn;   // a voice turn ends at the first pause
-    const dl = state.settings?.prefs?.dictation_language;
-    rec.lang = dl && dl !== 'auto' ? dl : state.user?.language === 'ur' ? 'ur-PK' : (navigator.language || 'en-US');
-    base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
-    const began = Date.now();
-    rec.onresult = (e) => { let t2 = ''; for (const r of e.results) t2 += r[0].transcript; ta.value = base + t2; sync(); };
-    rec.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { wanted = false; toast('Microphone access was blocked. Allow it in your browser settings to use voice input.'); }
-      else if (e.error === 'audio-capture') { wanted = false; toast('No microphone was found.'); }
-    };
-    rec.onend = () => {
-      rec = null;
-      // The browser ended it (pause in speech, time limit) but the person is still dictating: continue seamlessly.
-      if (wanted && !paused && !state.voiceTurn && Date.now() - began > 2000) { try { session(); return; } catch { /* fall through */ } }
-      if (!paused) { wanted = false; clearInterval(timer); setListening(false); ta.focus(); voiceTurnDone(); }
-    };
-    rec.start();
+  if (!SR) {
+    btn.classList.add('unsupported');
+    btn.addEventListener('click', () => toast('Voice input isn’t available in this browser. Use Chrome, Edge or Samsung Internet — or type your message.', 4000));
+    btn.startDictation = () => btn.click();
+    return btn;
+  }
+  let phase = 'idle';            // idle | recording | paused
+  let before = '';               // composer text before this recording (restored on cancel)
+  let rec = null; let cur = 0;   // current recognition session and its id
+  let total = 0; let startedAt = 0; let timer = null;
+  let stream = null; let actx = null; let analyser = null; let raf = 0; let meterLive = false; let levels = []; let lastPush = 0;
+  let afterEnd = null;           // what to do once recognition has delivered its final words (stop / send)
+  let errored = false;
+  const wave = h('canvas', { class: 'rec-wave', 'aria-hidden': 'true' });
+  const clock = h('span', { class: 'rec-clock', role: 'timer', 'aria-label': 'Recording time' }, '0:00');
+  const state1 = h('span', { class: 'rec-state', 'aria-live': 'polite' }, 'Recording');
+  const cancelBtn = h('button', { class: 'round rec-cancel', type: 'button', 'aria-label': 'Cancel recording', title: 'Cancel', onclick: () => finish('cancel') }, icon('close'));
+  const pauseBtn = h('button', { class: 'round rec-pause', type: 'button', 'aria-label': 'Pause recording', title: 'Pause', onclick: () => (phase === 'paused' ? resume() : pause()) }, icon('pause'));
+  const stopBtn = h('button', { class: 'round rec-stop', type: 'button', 'aria-label': 'Stop recording', title: 'Stop', onclick: () => finish('stop') }, icon('stop'));
+  const sendBtn = h('button', { class: 'round rec-send', type: 'button', 'aria-label': 'Send voice message', title: 'Send', onclick: () => finish('send') }, icon('send'));
+  const recRow = h('div', { class: 'rec-row', role: 'group', 'aria-label': 'Voice recording' }, cancelBtn,
+    h('div', { class: 'rec-mid' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), wave, h('span', { class: 'rec-meta' }, state1, clock)), pauseBtn, stopBtn, sendBtn);
+  const composer = () => btn.closest('.composer');
+  const elapsed = () => total + (phase === 'recording' ? Date.now() - startedAt : 0);
+  const tick = () => { const sec = Math.floor(elapsed() / 1000); clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+  const showUI = (on) => {
+    const c = composer(); if (!c) return;
+    c.classList.toggle('recording', on);
+    if (on && !recRow.isConnected) c.append(recRow); else if (!on) recRow.remove();
+    btn.classList.toggle('listening', on); btn.setAttribute('aria-pressed', String(on));
   };
-  function finish(keep) {
-    wanted = false; paused = false; clearInterval(timer);
-    if (rec) rec.stop();
-    if (!keep) { ta.value = before; sync(); state.voiceTurn = false; }
-    setListening(false); ta.focus();
-    if (keep && !rec) voiceTurnDone();
+  const setPaused = (p) => {
+    recRow.classList.toggle('paused', p); state1.textContent = p ? 'Paused' : 'Recording';
+    pauseBtn.replaceChildren(icon(p ? 'play2' : 'pause')); pauseBtn.setAttribute('aria-label', p ? 'Resume recording' : 'Pause recording'); pauseBtn.title = p ? 'Resume' : 'Pause';
+  };
+
+  // ---- live level meter (real input only) ----
+  const draw = () => {
+    raf = requestAnimationFrame(draw);
+    const dpr = window.devicePixelRatio || 1;
+    const w = wave.clientWidth; const hh = wave.clientHeight; if (!w || !hh) return;
+    if (wave.width !== Math.round(w * dpr)) { wave.width = Math.round(w * dpr); wave.height = Math.round(hh * dpr); }
+    const g = wave.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hh);
+    const step = 5; const n = Math.max(8, Math.floor(w / step));
+    if (meterLive && analyser && phase === 'recording' && performance.now() - lastPush > 60) {
+      const buf = new Float32Array(analyser.fftSize); analyser.getFloatTimeDomainData(buf);
+      let sum = 0; for (const v of buf) sum += v * v;
+      const rms = Math.sqrt(sum / buf.length);
+      levels.push(Math.min(1, Math.pow(rms * 4, 0.7))); if (levels.length > 400) levels = levels.slice(-400);
+      lastPush = performance.now(); wave.dataset.level = rms.toFixed(4); wave.dataset.samples = String(levels.length);
+    }
+    g.fillStyle = getComputedStyle(wave).color;
+    const shown = levels.slice(-n);
+    for (let i = 0; i < n; i++) {
+      const lv = shown[i - (n - shown.length)];
+      const bh = lv == null ? 2 : Math.max(2, lv * (hh - 4));
+      g.globalAlpha = lv == null ? 0.35 : 1;
+      g.fillRect(i * step, (hh - bh) / 2, 3, bh);
+    }
+    g.globalAlpha = 1;
+  };
+  async function startMeter() {
+    meterLive = false; wave.dataset.live = '0';
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) {
+      if (e.name === 'NotAllowedError' || e.name === 'SecurityError') { fail('Microphone access was blocked. Allow the microphone for this site in your browser settings to use voice input.'); return; }
+      if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') { fail('No microphone was found on this device.'); return; }
+      return;   // e.g. NotReadableError: the microphone is busy (recognition holds it) — transcription still works, no level shown
+    }
+    if (phase === 'idle') { stopMeter(); return; }   // cancelled while the permission prompt was open
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC(); analyser = actx.createAnalyser(); analyser.fftSize = 1024;
+      actx.createMediaStreamSource(stream).connect(analyser);
+      if (actx.state === 'suspended') await actx.resume().catch(() => {});
+      meterLive = true; wave.dataset.live = '1';
+      stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (phase !== 'idle') { toast('The microphone was disconnected.'); finish('stop'); } });
+    } catch { meterLive = false; }
   }
-  // Voice (empty-composer button): the dictated words are sent and the reply is read aloud.
-  function voiceTurnDone() {
-    if (!state.voiceTurn) return;
-    state.voiceTurn = false;
-    if (ta.value.trim()) { state.speakNext = true; document.querySelector('.composer .send')?.click(); }
+  function stopMeter() {
+    meterLive = false; analyser = null;
+    for (const t of stream?.getTracks() || []) t.stop();
+    stream = null;
+    if (actx) { actx.close().catch(() => {}); actx = null; }
   }
-  pauseBtn.addEventListener('click', () => {
-    if (!paused) { paused = true; total += Date.now() - startedAt; pauseBtn.textContent = 'Resume'; if (rec) rec.stop(); }
-    else { paused = false; startedAt = Date.now(); pauseBtn.textContent = 'Pause'; try { session(); } catch { finish(true); } }
-    tick();
-  });
-  // Hold to talk (reference composer "Type or hold to talk"): pressing and holding records until release.
+
+  // ---- speech recognition (transcription) ----
+  function session() {
+    const id = ++cur;
+    const r = new SR(); r.interimResults = true; r.continuous = !state.voiceTurn;   // a voice turn ends at the first pause
+    const dl = state.settings?.prefs?.dictation_language;
+    r.lang = dl && dl !== 'auto' ? dl : state.user?.language === 'ur' ? 'ur-PK' : (navigator.language || 'en-US');
+    const base = ta.value ? ta.value.replace(/\s*$/, ' ') : '';
+    const began = Date.now();
+    r.onresult = (e) => { if (id !== cur) return; let t2 = ''; for (const x of e.results) t2 += x[0].transcript; ta.value = base + t2; sync(); };
+    r.onerror = (e) => {
+      if (id !== cur) return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') fail('Microphone access was blocked. Allow the microphone for this site in your browser settings to use voice input.');
+      else if (e.error === 'audio-capture') fail('No microphone could be used. Check that no other app is using it.');
+      else if (e.error === 'network') fail('Voice transcription needs an internet connection. Your text so far is kept.', true);
+    };
+    r.onend = () => {
+      if (id !== cur) return;
+      rec = null;
+      if (afterEnd) { const f = afterEnd; afterEnd = null; f(); return; }
+      if (phase !== 'recording' || errored) return;
+      // The browser ended a session the person did not stop (silence / time limit): continue seamlessly.
+      if (!state.voiceTurn && Date.now() - began > 2000) { try { rec = session(); return; } catch { /* fall through */ } }
+      finish(state.voiceTurn ? 'send' : 'stop');
+    };
+    r.start();
+    return r;
+  }
+
+  function begin() {
+    if (phase !== 'idle') return;
+    before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now();
+    phase = 'recording'; setPaused(false); showUI(true); tick();   // the recorder is on screen at once
+    timer = setInterval(tick, 250);
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(draw);
+    try { rec = session(); } catch { fail('Voice input could not start. Try again.'); return; }
+    startMeter();
+  }
+  function pause() {
+    if (phase !== 'recording') return;
+    total += Date.now() - startedAt; phase = 'paused'; setPaused(true); tick();
+    if (rec) { try { rec.stop(); } catch { /* already stopped */ } }
+    if (actx?.state === 'running') actx.suspend().catch(() => {});
+  }
+  function resume() {
+    if (phase !== 'paused') return;
+    phase = 'recording'; startedAt = Date.now(); setPaused(false);
+    if (actx?.state === 'suspended') actx.resume().catch(() => {});
+    try { rec = session(); } catch { fail('Voice input could not resume.', true); }
+  }
+  function close() {
+    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf); stopMeter();
+    showUI(false); setPaused(false); sync();
+  }
+  function finish(mode) {
+    if (phase === 'idle') return;
+    const doSend = mode === 'send';
+    if (mode === 'cancel') {
+      cur++;   // late words from this recording are ignored
+      if (rec) { try { (rec.abort || rec.stop).call(rec); } catch { /* ignore */ } rec = null; }
+      ta.value = before; state.voiceTurn = false; state.speakNext = false;
+      close(); ta.focus(); return;
+    }
+    const after = () => {
+      close();
+      if (doSend) {
+        if (state.voiceTurn) state.speakNext = true;
+        state.voiceTurn = false;
+        if (ta.value.trim()) document.querySelector('.composer .send')?.click();
+      } else { state.voiceTurn = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    };
+    if (rec) {
+      // Let recognition deliver its final words first (the controls are already disabled), then finish.
+      phase = 'paused'; recRow.classList.add('finishing');
+      afterEnd = () => { recRow.classList.remove('finishing'); after(); };
+      try { rec.stop(); } catch { afterEnd = null; after(); }
+      setTimeout(() => { if (afterEnd) { const f = afterEnd; afterEnd = null; rec = null; cur++; f(); } }, 1500);
+    } else after();
+  }
+  function fail(msg, keepText = false) {
+    errored = true; toast(msg, 4500);
+    if (keepText) { finish('stop'); return; }
+    cur++; if (rec) { try { rec.abort?.(); } catch { /* ignore */ } rec = null; }
+    ta.value = before; state.voiceTurn = false; close();
+  }
+
+  // Leaving the app (switching apps, locking the phone) pauses instead of recording in the background.
+  const onHide = () => { if (!btn.isConnected) { if (phase !== 'idle') finish('cancel'); document.removeEventListener('visibilitychange', onHide); return; } if (document.hidden) pause(); };
+  document.addEventListener('visibilitychange', onHide);
+  recRow.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); finish('cancel'); } });
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Escape' && phase !== 'idle') { e.preventDefault(); finish('cancel'); } });
+
+  // Tap: start the recorder. Hold (reference "hold to talk"): record while pressed, stop on release.
   let holdTimer = null; let held = false;
-  btn.addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { if (wanted) return; held = true; btn.click(); }, 380); });
-  const release = () => { clearTimeout(holdTimer); if (held) { held = false; setTimeout(() => finish(true), 250); } };
+  btn.addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { if (phase !== 'idle') return; held = true; begin(); }, 380); });
+  const release = () => { clearTimeout(holdTimer); if (held) { held = false; setTimeout(() => finish('stop'), 250); } };
   btn.addEventListener('pointerup', release); btn.addEventListener('pointerleave', release);
   btn.addEventListener('click', (e) => {
     if (held && e.isTrusted) return;   // the press already started recording
-    if (wanted || paused) return finish(true);
-    before = ta.value; wanted = true; paused = false; total = 0; startedAt = Date.now(); pauseBtn.textContent = 'Pause';
-    try { session(); setListening(true); timer = setInterval(tick, 500); tick(); } catch { wanted = false; setListening(false); }
+    if (phase !== 'idle') return finish('stop');
+    begin();
   });
-  btn.startDictation = () => { if (!wanted) btn.click(); };
-  return h('span', { class: 'mic-wrap' }, bar, btn);
+  btn.startDictation = () => begin();
+  return btn;
 }
 
 function usageNote() {
@@ -1039,12 +1250,15 @@ async function sendMessage(text, sendBtn) {
   const userMsg = { role: 'user', content: text, attachments, created_at: Date.now() };
   state.messages.push(userMsg);
   const list = document.getElementById('messages');
+  // The empty-chat layout centres its content (welcome greeting). Leave it before the first message is added, or the
+  // whole conversation — user bubble, actions and the answer — stays centred in the middle of the screen.
   list.querySelector('.welcome')?.remove();
+  list.classList.remove('empty');
   list.append(messageEl(userMsg));
   const tool = state.tool || null;
-  if (tool === 'image') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Type a message'; }
+  if (tool === 'image' || tool === 'video') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Type a message'; }
   // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
-  const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : null);
+  const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : tool === 'video' ? { stage: 'image', label: 'Starting video generation…' } : null);
   const body = h('div', { class: 'md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i')));
   const live = h('article', { class: 'msg assistant' }, tool ? act.el : null, h('div', { class: 'bubble' }, body));
   list.append(live); scrollDown(true);
@@ -1057,6 +1271,7 @@ async function sendMessage(text, sendBtn) {
       const r = await creating;
       state.chat = r.chat; history.replaceState(null, '', `#/c/${r.chat.id}`);
       setHeaderTitle(r.chat.title); chatHeaderActions();
+      await applyPendingChatConfig(r.chat.id);
     } catch (e) {
       live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, h('p', {}, e.message))));
       state.streaming = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send');
@@ -1078,6 +1293,7 @@ async function sendMessage(text, sendBtn) {
       source: (d) => { touch(); showAct(); act.source(d); scrollDown(); },
       tool: (d) => { touch(); showAct(); act.tool(d); scrollDown(); },
       image: (d) => { touch(); imgFig = imageFigures({ role: 'assistant', content: text, attachments: [d.file] }); live.querySelector('.bubble').after(imgFig); body.replaceChildren(); scrollDown(true); },
+      video: (d) => { touch(); const vf = videoFigures({ role: 'assistant', content: text, attachments: [d.job] }); if (vf) live.querySelector('.bubble').after(vf); scrollDown(true); },
       delta: (d) => { touch(); acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
       done: (d) => {
         finished = true;
@@ -1156,23 +1372,8 @@ function pickFiles(accept, renderChips, { capture, after } = {}) {
 }
 
 function openPlusMenu(renderChips, ta, setTool) {
-  sheet('Add', (s, close) => {
-    const item = (ic, label, sub, fn) => h('button', { class: 'list-item', onclick: () => { close(); fn(); } }, h('span', { class: 'li-icon' }, icon(ic)),
-      h('span', { class: 'grow' }, h('span', { class: 'title' }, label), sub ? h('span', { class: 'sub' }, sub) : null), icon('chevron'));
-    const perm = state.settings?.permissions_mode === 'automatic' ? 'Automatic' : 'Manual';
-    s.append(h('div', { class: 'list' },
-      h('button', { class: 'list-item', id: 'model-chip', 'aria-label': 'Select model and mode', onclick: () => { close(); openModelPicker(); } }, h('span', { class: 'li-icon' }, icon('spark')),
-        h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Model'), h('span', { class: 'sub' }, `${modelLabel()} · ${modeLabel()}`)), icon('chevron')),
-      setTool && state.settings?.prefs?.cap_research !== false ? item('globe', 'Research the web', 'Search, open and read pages; answer with sources', () => setTool('research')) : null,
-      setTool && state.settings?.prefs?.cap_image !== false ? item('wand', 'Create an image', 'Generate an image from a description', () => setTool('image')) : null,
-      item('image', 'Photo', 'Choose images from your gallery', () => pickFiles('image/*', renderChips)),
-      item('file', 'Files', 'Documents, code, data, PDFs', () => pickFiles(ACCEPT.file, renderChips)),
-      item('camera', 'Camera', 'Take a photo', () => pickFiles('image/*', renderChips, { capture: 'environment' })),
-      item('layers', 'Add to session', 'Attach files you uploaded before', () => addFromLibrary(renderChips)),
-      item('folder', 'Add to project', state.projectId ? 'This session is in a project' : 'Keep this session in a project', () => addToProject()),
-      item('shield', 'Permissions', `${perm} — how Approx applies changes`, () => openPermissions())));
-    void ta;
-  });
+  openAddToSession({ renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary: () => addFromLibrary(renderChips) });
+  void ta;
 }
 /** Re-use files already in the person's library (no re-upload). */
 async function addFromLibrary(renderChips) {

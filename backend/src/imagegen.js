@@ -4,6 +4,7 @@
 //      (IMAGE_GEN_MODEL, default gemini-2.5-flash-image). The vendor is never named to users.
 // Returns real image bytes or throws an HttpError with a clear reason — never a placeholder image.
 import { HttpError } from './http.js';
+import { upstreamDetail } from './videogen.js';
 
 const env = (k, d = '') => (process.env[k] || d).trim();
 const IMAGE_INTENT = /\b(create|generate|make|draw|design|paint|render|produce|illustrate)\b[^.?!\n]{0,60}\b(image|picture|photo|poster|banner|illustration|drawing|logo|icon|wallpaper|artwork|painting|sketch|thumbnail|flyer)\b|\b(image|picture|poster|banner|illustration|logo|wallpaper) of\b/i;
@@ -12,7 +13,8 @@ export const wantsImage = (text) => IMAGE_INTENT.test(String(text || '').slice(0
 
 export function imageBackend() {
   if (env('IMAGE_API_URL')) return { kind: 'openai', url: env('IMAGE_API_URL').replace(/\/$/, ''), key: env('IMAGE_API_KEY'), model: env('IMAGE_API_MODEL', 'gpt-image-1') };
-  const key = env('GAGA_API_KEY', env('GEMINI_API_KEY'));
+  // IMAGE_GEN_KEY: an optional separate key just for images (e.g. one whose plan includes image output).
+  const key = env('IMAGE_GEN_KEY', env('GAGA_API_KEY', env('GEMINI_API_KEY')));
   // Models tried in order (IMAGE_GEN_MODEL first when set): the next one is used only when one is unavailable or out of quota.
   if (key) return { kind: 'native', url: env('IMAGE_GEN_URL', 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, ''), key,
     models: [...new Set([env('IMAGE_GEN_MODEL'), 'gemini-2.5-flash-image', 'gemini-2.0-flash-preview-image-generation'].filter(Boolean))] };
@@ -20,7 +22,9 @@ export function imageBackend() {
 }
 
 const reason = (status, body) => {
-  if (status === 429) return 'The image service is at its usage limit right now (rate limit or quota). Try again later.';
+  if (status === 429) return /limit: 0|free.tier|billing/i.test(upstreamDetail(body))
+    ? 'Image generation is not included in the current plan of the server’s image service (it needs billing enabled on that account).'
+    : 'The image service is at its usage limit right now (rate limit or quota). Try again later.';
   if (status === 401 || status === 403) return 'The image service refused the server credentials.';
   if (status === 404) return 'The configured image model is not available on the image service.';
   if (status === 400 && /safety|blocked|policy/i.test(body)) return 'The image service declined this request under its content policy. Try rewording it.';
@@ -58,7 +62,7 @@ async function generateOnce(be, model, prompt, signal) {
     throw new HttpError(504, 'image_generation_timeout', timeout.aborted ? 'The image took too long to generate (over 50 s). Please try again.' : 'Could not reach the image service.');
   }
   const txt = await r.text();
-  if (!r.ok) throw new HttpError(502, 'image_generation_failed', reason(r.status, txt), { upstream_status: r.status });
+  if (!r.ok) throw new HttpError(502, 'image_generation_failed', reason(r.status, txt), { upstream_status: r.status, upstream_detail: upstreamDetail(txt) });
   let j; try { j = JSON.parse(txt); } catch { throw new HttpError(502, 'image_generation_failed', 'The image service returned an unreadable response.'); }
   if (be.kind === 'openai') {
     const b64 = j.data?.[0]?.b64_json;

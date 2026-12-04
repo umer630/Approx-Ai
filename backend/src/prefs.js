@@ -12,7 +12,7 @@ export const PREFS = {
   // Privacy / Sharing (screens 18, 19)
   voice_data: B(false), per_chat_sharing: E('ask', 'always', 'never'), share_new_session: B(false),
   // Capabilities (screen 20) — real switches for the tools Approx runs
-  cap_research: B(true), cap_image: B(true), cap_connector_tools: B(true),
+  cap_research: B(true), cap_image: B(true), cap_video: B(true), cap_connector_tools: B(true),
   // Connectors (screen 22)
   connector_discovery: B(true),
   // Approx Code appearance (screen 21)

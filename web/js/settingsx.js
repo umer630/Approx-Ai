@@ -325,7 +325,7 @@ async function capabilities() {
     capRow('wand', 'Image generation', 'Allow Approx to create images from your descriptions.', 'image_generation', 'cap_image'),
     capRow('blocks', 'Connector tools', 'Allow Approx to call tools from the connectors you turn on in a chat.', 'connectors', 'cap_connector_tools'),
     capRow('image', 'Image understanding', 'Approx can see the images you attach when an image-capable model is available.', 'image_understanding', null),
-    capRow('play', 'Video generation', 'Create short videos.', 'video_generation', null)),
+    capRow('film', 'Video generation', 'Allow Approx to create short videos from your descriptions (takes a few minutes).', 'video_generation', 'cap_video')),
   h('p', { class: 'st-help' }, '“Working” means Approx ran a real end-to-end test of the feature on this server.'));
 }
 
