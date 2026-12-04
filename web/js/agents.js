@@ -454,9 +454,22 @@ export const ACT_LABEL = {
   generating_image: 'Generating Image', generating_video: 'Generating Video', processing_voice: 'Processing Voice', connecting_tool: 'Connecting Tool', verifying: 'Verifying Results',
   completing: 'Completing Task', responding: 'Writing the Response', preparing_agent: 'Preparing Agent', waiting_approval: 'Waiting for Approval', meeting: 'Meeting',
 };
-/** The small animated Approx logo; its animation follows the activity type (CSS: .act-logo[data-type=…]). */
+/**
+ * The animated Approx logo (the real mark + three orbiting dots, pure SVG/CSS, one 3-ish-second loop):
+ * orbit → accelerate → compress → dots → reconstruct → loop. The pace follows the activity type
+ * (CSS: .act-logo[data-type=…]); done / failed stop the loop; prefers-reduced-motion shows it still.
+ */
+const SVGNS = 'http://www.w3.org/2000/svg';
 export function activityLogo(type = 'thinking') {
-  return h('span', { class: 'act-logo', 'data-type': type, 'aria-hidden': 'true' }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('i', { class: 'act-orbit' }));
+  const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 28 28'); svg.setAttribute('class', 'al-dots');
+  const g = document.createElementNS(SVGNS, 'g'); g.setAttribute('class', 'al-g');
+  for (let i = 1; i <= 3; i++) { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('class', `al-d al-d${i}`); c.setAttribute('cx', '14'); c.setAttribute('cy', '14'); c.setAttribute('r', '2'); g.append(c); }
+  svg.append(g);
+  return h('span', { class: 'act-logo', 'data-type': type, 'aria-hidden': 'true' }, h('img', { class: 'al-mark', src: '/assets/logo-mark-64.png', alt: '' }), svg, h('i', { class: 'act-orbit' }));
+}
+/** 2–5 small keyword tags describing the task (from the request itself; stored on the task's first step). */
+export function taskTags(tags) {
+  return Array.isArray(tags) && tags.length ? h('div', { class: 'am-tags' }, ...tags.slice(0, 5).map((t) => h('span', { class: 'am-tag' }, t))) : null;
 }
 export function usageLine(u) {
   if (!u || u.unavailable) return h('span', { class: 'usage-line na' }, 'Usage unavailable', u?.model ? ` · ${u.model}` : '', u?.duration_ms ? ` · ${(u.duration_ms / 1000).toFixed(1)} s` : '');
@@ -482,7 +495,8 @@ export function activityMonitor() {
   const list = h('ol', { class: 'am-steps' });
   const usage = h('div', { class: 'am-usage' });
   const toggle = h('button', { class: 'am-head', type: 'button', 'aria-expanded': 'false' }, logo, lbl, time, icon('down'));
-  const el = h('div', { class: 'act-monitor running', role: 'status', 'aria-live': 'polite' }, toggle, h('div', { class: 'am-body' }, list, usage));
+  const tagRow = h('div', { class: 'am-tagrow' });
+  const el = h('div', { class: 'act-monitor running', role: 'status', 'aria-live': 'polite' }, toggle, tagRow, h('div', { class: 'am-body' }, list, usage));
   toggle.addEventListener('click', () => { const o = el.classList.toggle('open'); toggle.setAttribute('aria-expanded', String(o)); });
   const t0 = Date.now(); let finished = false;
   const timer = setInterval(() => { if (finished || !el.isConnected && Date.now() - t0 > 5000) return clearInterval(timer); time.textContent = fmtDur(Date.now() - t0); }, 500);
@@ -490,6 +504,7 @@ export function activityMonitor() {
   return {
     el,
     event(e) {
+      if (!tagRow.childElementCount && e.safe_metadata?.tags) { const t = taskTags(e.safe_metadata.tags); if (t) tagRow.append(t); }
       steps.set(e.id, e);
       const li = stepItem(e); const old = list.querySelector(`[data-id="${e.id}"]`);
       if (old) old.replaceWith(li); else list.append(li);
@@ -516,7 +531,11 @@ export function savedActivity(m) {
   d.addEventListener('toggle', async () => {
     if (!d.open || list.childElementCount) return;
     list.append(h('li', { class: 'muted small' }, 'Loading…'));
-    try { const r = await api(`/api/activity/tasks/${m.id}`); list.replaceChildren(...(r.events.length ? r.events.map(stepItem) : [h('li', { class: 'muted small' }, 'No recorded steps for this reply.')])); }
+    try {
+      const r = await api(`/api/activity/tasks/${m.id}`);
+      const tags = taskTags(r.events.find((e) => e.safe_metadata?.tags)?.safe_metadata.tags);
+      list.replaceChildren(...(tags ? [h('li', { class: 'am-tagli' }, tags)] : []), ...(r.events.length ? r.events.map(stepItem) : [h('li', { class: 'muted small' }, 'No recorded steps for this reply.')]));
+    }
     catch (e) { list.replaceChildren(h('li', { class: 'muted small' }, e.message)); }
   });
   return d;

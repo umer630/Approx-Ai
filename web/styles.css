@@ -1102,25 +1102,47 @@ details.act-monitor .am-label { font-weight: 500; white-space: normal; }
 .am-usage { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .usage-line { font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .usage-line.na { color: var(--muted); }
-.act-logo { position: relative; width: 22px; height: 22px; flex: none; display: inline-grid; place-items: center; }
-.act-logo img { width: 18px; height: 18px; border-radius: 5px; }
-.act-orbit { position: absolute; inset: -2px; border-radius: 50%; border: 2px solid transparent; }
-.act-monitor.running .act-logo .act-orbit, .ag-now .act-logo .act-orbit { border-top-color: var(--green); animation: spin 1.1s linear infinite; }
-.act-logo[data-type="thinking"] img, .act-logo[data-type="reasoning"] img, .act-logo[data-type="analyzing"] img { animation: am-pulse 1.4s var(--ease) infinite; }
-.act-logo[data-type="searching_web"] img, .act-logo[data-type="opening_source"] img, .act-logo[data-type="reading_source"] img { animation: am-scan 1.2s ease-in-out infinite; }
-.act-logo[data-type="writing_code"] img, .act-logo[data-type="responding"] img, .act-logo[data-type="inspecting_code"] img { animation: am-type .9s steps(3) infinite; }
-.act-logo[data-type="generating_image"] img, .act-logo[data-type="generating_video"] img, .act-logo[data-type="scientific_analysis"] img, .act-logo[data-type="calculating"] img { animation: am-spin 2.4s linear infinite; }
-.act-logo[data-type="connecting_tool"] img, .act-logo[data-type="processing_voice"] img, .act-logo[data-type="running_tests"] img { animation: am-bounce .8s ease-in-out infinite; }
-.act-logo[data-type="verifying"] img, .act-logo[data-type="completing"] img, .act-logo[data-type="reading_files"] img { animation: am-pulse 1s var(--ease) infinite; }
-.act-logo[data-type="waiting_approval"] .act-orbit { border-top-color: var(--text) !important; }
-.act-logo[data-type="done"] .act-orbit { border-color: var(--green); animation: none; }
-.act-logo[data-type="failed"] .act-orbit { border-color: var(--danger); animation: none; }
+.act-logo { position: relative; width: 26px; height: 26px; flex: none; display: inline-grid; place-items: center; --al-dur: 3.2s; }
+.act-logo > * { grid-area: 1 / 1; }
+.act-logo .al-mark { width: 16px; height: 16px; border-radius: 4px; }
+.act-logo .al-dots { width: 26px; height: 26px; overflow: visible; }
+.al-d { fill: var(--green); opacity: 0; transform-box: view-box; transform-origin: 50% 50%; }
+.al-d2 { fill: var(--green-2); } .al-d3 { fill: var(--text); }
+.al-g { transform-box: view-box; transform-origin: 50% 50%; }
+.act-orbit { position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; }
+/* Running: the staged loop. Stage timing (one cycle): orbit 0–30% · accelerate 30–45% · compress 45–60% · dots 60–78% · reconstruct 78–100%. */
+.act-monitor.running .act-logo .al-g, .ag-now .act-logo .al-g { animation: al-spin var(--al-dur) linear infinite; }
+.act-monitor.running .act-logo .al-d, .ag-now .act-logo .al-d { opacity: 1; animation: var(--al-dur) cubic-bezier(.45,0,.25,1) infinite; }
+.act-monitor.running .act-logo .al-d1, .ag-now .act-logo .al-d1 { animation-name: al-d1; }
+.act-monitor.running .act-logo .al-d2, .ag-now .act-logo .al-d2 { animation-name: al-d2; }
+.act-monitor.running .act-logo .al-d3, .ag-now .act-logo .al-d3 { animation-name: al-d3; }
+.act-monitor.running .act-logo .al-mark, .ag-now .act-logo .al-mark { animation: al-mark var(--al-dur) cubic-bezier(.45,0,.25,1) infinite; }
+@keyframes al-spin { 0% { transform: rotate(0); } 30% { transform: rotate(110deg); } 45% { transform: rotate(420deg); } 60%, 78% { transform: rotate(540deg); } 100% { transform: rotate(720deg); } }
+@keyframes al-d1 { 0%, 45% { transform: translate(11px, 0); } 60% { transform: translate(3px, 0); } 66%, 78% { transform: translate(-5px, 0); } 100% { transform: translate(11px, 0); } }
+@keyframes al-d2 { 0%, 45% { transform: translate(-5.5px, 9.5px); } 60% { transform: translate(-1.5px, 2.6px); } 66%, 78% { transform: translate(0, 0); } 100% { transform: translate(-5.5px, 9.5px); } }
+@keyframes al-d3 { 0%, 45% { transform: translate(-5.5px, -9.5px); } 60% { transform: translate(-1.5px, -2.6px); } 66%, 78% { transform: translate(5px, 0); } 100% { transform: translate(-5.5px, -9.5px); } }
+@keyframes al-mark { 0%, 45% { transform: scale(1); opacity: 1; } 60% { transform: scale(.55); opacity: .5; } 66%, 78% { transform: scale(.2); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+/* The pace follows what is really happening. */
+.act-logo[data-type="searching_web"], .act-logo[data-type="opening_source"], .act-logo[data-type="reading_source"] { --al-dur: 2.4s; }
+.act-logo[data-type="writing_code"], .act-logo[data-type="responding"], .act-logo[data-type="inspecting_code"] { --al-dur: 2.8s; }
+.act-logo[data-type="generating_image"], .act-logo[data-type="generating_video"], .act-logo[data-type="scientific_analysis"], .act-logo[data-type="calculating"] { --al-dur: 4s; }
+.act-logo[data-type="connecting_tool"], .act-logo[data-type="processing_voice"], .act-logo[data-type="running_tests"] { --al-dur: 2s; }
+.act-logo[data-type="waiting_approval"] { --al-dur: 6s; }
+.act-logo[data-type="done"] .act-orbit { border-color: var(--green); }
+.act-logo[data-type="failed"] .act-orbit { border-color: var(--danger); }
+.act-logo[data-type="done"] .al-d, .act-logo[data-type="failed"] .al-d { opacity: 0; animation: none; }
+.am-tagrow:empty { display: none; }
+.am-tagrow { padding: 0 12px 8px 48px; margin-top: -4px; }
+.am-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.am-tag { font-size: 11px; line-height: 1; padding: 4px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.act-monitor:not(.running) .am-tagrow { display: none; }
+li.am-tagli { list-style: none; margin-bottom: 2px; }
 @keyframes am-pulse { 50% { transform: scale(.82); opacity: .7; } }
 @keyframes am-scan { 0%, 100% { transform: translateX(-2px); } 50% { transform: translateX(2px); } }
 @keyframes am-type { 50% { transform: translateY(-1.5px); } }
 @keyframes am-spin { to { transform: rotate(360deg); } }
 @keyframes am-bounce { 50% { transform: translateY(-2px); } }
-@media (prefers-reduced-motion: reduce) { .act-logo img, .act-logo .act-orbit { animation: none !important; } .ag-bar i { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .act-logo img, .act-logo .act-orbit, .act-logo .al-g, .act-logo .al-d { animation: none !important; } .act-monitor.running .act-logo .al-d1 { transform: translate(11px, 0); } .act-monitor.running .act-logo .al-d2 { transform: translate(-5.5px, 9.5px); } .act-monitor.running .act-logo .al-d3 { transform: translate(-5.5px, -9.5px); } .ag-bar i { transition: none; } }
 @media (max-width: 520px) {
   .ag-types { grid-template-columns: 1fr 1fr; }
   .ag-head h2 { font-size: 18px; }

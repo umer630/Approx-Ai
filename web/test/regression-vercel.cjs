@@ -998,6 +998,9 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('token usage: the provider-reported numbers are shown under the reply', /366 tokens/.test(await p.locator('details.act-monitor.saved').last().innerText()) && /in 321/.test(await p.locator('details.act-monitor.saved').last().innerText()));
     await p.locator('details.act-monitor.saved .am-head').last().click(); await p.locator('details.act-monitor.saved[open] .act-step').first().waitFor({ timeout: 5000 });
     ok('activity timeline: real steps with status and duration', /Writing the response/.test(await p.locator('details.act-monitor.saved[open]').innerText()));
+    ok('activity timeline: 2–5 task tags from the request (stored with the task)', await (async () => { const n = await p.locator('details.act-monitor.saved[open] .am-tag').count(); return n >= 2 && n <= 5; })(),
+      await p.locator('details.act-monitor.saved[open]').innerText());
+    ok('animated logo: the real Approx mark + three orbit dots (SVG)', await p.locator('.act-monitor .act-logo .al-mark').count() >= 1 && await p.locator('.act-monitor .act-logo .al-d').count() >= 3);
     await p.locator('.topbar [aria-label="Session options"]').click(); await p.waitForTimeout(300);
     ok('three-dot menu: one "Agents" option', await p.locator('.sheet .list-item', { hasText: /^Agents$/ }).count() === 1);
     await p.locator('.sheet .list-item', { hasText: /^Agents$/ }).click(); await p.waitForTimeout(500);

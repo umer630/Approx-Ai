@@ -16,6 +16,7 @@ import { recordCheck, claimCheck } from '../capchecks.js';
 import { runChatTools } from '../chattools.js';
 import { readPrefs } from '../prefs.js';
 import { activity, bridge, normalizeUsage, providerLabel } from '../activity.js';
+import { describeTask } from '../taskcontext.js';
 import { agentSystem, logAction } from '../agents.js';
 import { running } from './agents.js';
 
@@ -297,10 +298,13 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   };
   const onDelta = (d) => {
     sendRoute(); streamed += d; rawEmit('delta', { text: d });
-    if (!writeStep) { writeStep = 'pending'; steps.queue(async () => { if (thinkStep) await act.end(thinkStep, 'completed'); for (const k of Object.keys(steps.steps)) if (k === 'respond') await act.end(steps.steps[k], 'completed'); writeStep = await act.start('responding', 'Writing the response', {}, { model: routeInfo?.model?.name, provider: providerLabel(routeInfo?.model) }); }); }
+    if (!writeStep) { writeStep = 'pending'; steps.queue(async () => { if (thinkStep) await act.end(thinkStep, 'completed'); for (const k of Object.keys(steps.steps)) if (k === 'respond') await act.end(steps.steps[k], 'completed'); writeStep = await act.start(taskCtx.respond[0], taskCtx.respond[1], {}, { model: routeInfo?.model?.name, provider: providerLabel(routeInfo?.model) }); }); }
   };
   const turnStart = Date.now();
   const kind = tool === 'research' ? 'research' : tool === 'video' ? 'video' : (tool === 'image' || (!tool && caps.cap_image && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
+  // Context-aware step names and 2–5 keyword tags, from the request itself (text, files, tool); stored with the first step.
+  const taskCtx = describeTask(text, { kind, attachments: attachments || [] });
+  act.setContext(taskCtx);
   try {
     let result;
     let asstAttachments = [];
@@ -333,7 +337,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       }
       await steps.queue(async () => {
         if (attachments?.length) { const f = await act.start('reading_files', `Reading ${attachments.length} file${attachments.length === 1 ? '' : 's'}`, { file_count: attachments.length }); await act.end(f, 'completed'); }
-        thinkStep = await act.start('thinking', 'Thinking about your request');
+        thinkStep = await act.start(taskCtx.first[0], taskCtx.first[1]);
       });
       // Connector tools enabled for this chat run first (real calls with the person's own credentials).
       const tools = !allowTools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,

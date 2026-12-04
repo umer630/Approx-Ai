@@ -15,7 +15,7 @@ export const ACTIVITY_TYPES = {
   verifying: 'Verifying Results', completing: 'Completing Task', responding: 'Preparing Response', preparing_agent: 'Preparing Agent',
   waiting_approval: 'Waiting for Approval', meeting: 'Meeting Assistant',
 };
-const SAFE_KEYS = new Set(['files', 'file_count', 'sources', 'site', 'url', 'title', 'tool', 'connector', 'count', 'stage', 'agent', 'test', 'score', 'passed', 'result', 'pages', 'step', 'of', 'meeting']);
+const SAFE_KEYS = new Set(['files', 'file_count', 'sources', 'site', 'url', 'title', 'tool', 'connector', 'count', 'stage', 'agent', 'test', 'score', 'passed', 'result', 'pages', 'step', 'of', 'meeting', 'tags', 'category']);
 const REDACT = /(AIza|sk-|tvly-|ghp_|xox[abp]-|ya29\.)[\w.-]{6,}/g;
 function safeMeta(meta = {}) {
   const out = {};
@@ -58,11 +58,14 @@ export function sumUsage(list) {
  * Starting a step does not end the previous one automatically unless `exclusive` is set (parallel steps are allowed).
  */
 export function activity({ userId, taskId, conversationId = null, agentId = null, emit = null }) {
-  let seq = 0; const open = new Map();
+  let seq = 0; const open = new Map(); let context = null;
   const send = (row) => { try { emit?.('activity', view(row)); } catch { /* client gone */ } };
   const api = {
     taskId,
+    /** What the task is about ({ category, tags }): stored on its first step, so live and saved timelines show it. */
+    setContext(c) { context = c ? { category: c.category, tags: c.tags } : null; },
     async start(type, label, meta = {}, { provider = null, model = null } = {}) {
+      if (seq === 0 && context) meta = { ...context, ...meta };
       const row = { id: newId('act_'), task_id: taskId, seq: ++seq, user_id: userId, conversation_id: conversationId, agent_id: agentId,
         activity_type: ACTIVITY_TYPES[type] ? type : 'thinking', activity_label: String(label || ACTIVITY_TYPES[type] || 'Working').slice(0, 120),
         status: 'running', started_at: now(), completed_at: null, duration_ms: null, provider, model, token_usage: null, safe_metadata: safeMeta(meta), error: null };
