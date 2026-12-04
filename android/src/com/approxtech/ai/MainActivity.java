@@ -472,6 +472,7 @@ public class MainActivity extends Activity {
     String authScreen = null;
 
     /** Branded band on top of every auth screen: navy→green gradient, softly drifting light orbs, logo + name. */
+    private boolean orbsPlayed = false;
     View authBand() {
         FrameLayout band = new FrameLayout(this);
         band.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { Color.parseColor("#0B1F4A"), Color.parseColor("#0A3B4A"), Color.parseColor("#0B6A45") }));
@@ -480,6 +481,10 @@ public class MainActivity extends Activity {
         // and were never cancelled: each visit to an auth screen left three more animators running after the screen
         // was gone, so the app redrew every frame without end (never idle, CPU and battery drain, views kept alive).
         final java.util.List<android.animation.Animator> drift = new java.util.ArrayList<>();
+        // Only the first auth screen of a launch drifts; status screens (offline, server problem) and later auth screens
+        // are static, so they are readable at once (also by accessibility services) and cost nothing to draw.
+        final boolean animate = !orbsPlayed && android.animation.ValueAnimator.areAnimatorsEnabled();
+        orbsPlayed = true;
         band.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) { for (android.animation.Animator x : drift) if (!x.isStarted()) x.start(); }
             public void onViewDetachedFromWindow(View v) { for (android.animation.Animator x : drift) x.cancel(); }
@@ -494,7 +499,7 @@ public class MainActivity extends Activity {
             band.addView(orb, lp);
             android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(orb, "translationX", 0f, dp(36));
             a.setDuration(3000 + o[1] * 15L); a.setRepeatCount(1); a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-            drift.add(a);
+            if (animate) drift.add(a);
         }
         LinearLayout brand = vbox(); brand.setGravity(Gravity.CENTER); brand.setPadding(dp(16), dp(36), dp(16), dp(30));
         brand.addView(logo(56));
@@ -824,6 +829,7 @@ public class MainActivity extends Activity {
 
     /** A startup problem screen: what happened, Try again, and (for server problems) Sign out. */
     void showStartupProblem(String title, String why, boolean offerSignOut) {
+        orbsPlayed = true;   // a status screen is static
         LinearLayout col = formPage(title, why);
         authScreen = "welcome";   // Back exits instead of going to sign-in (the saved session is still valid)
         add(col, button("Try again", true, new Runnable() { public void run() { showSplash(); loadSession(); } }), 24);
