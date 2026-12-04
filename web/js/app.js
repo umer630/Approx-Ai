@@ -994,7 +994,7 @@ function renderComposer() {
   const chips = h('div', { class: 'att-chips', id: 'att-chips' });
   const toolChip = h('div', { class: 'tool-chips' });
   // Empty composer: the black button is Voice (dictate one turn, send it, read the reply aloud); with text it sends.
-  const voiceOK = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && 'speechSynthesis' in window;
+  const voiceOK = !!(window.SpeechRecognition || window.webkitSpeechRecognition || (window.MediaRecorder && navigator.mediaDevices?.getUserMedia)) && 'speechSynthesis' in window;
   const sync = () => {
     ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.4) + 'px';
     const empty = !ta.value.trim();
@@ -1064,10 +1064,39 @@ export function speak(text, { onEnd } = {}) {
  *   ✕ / Escape discards this recording, restores the earlier text and the normal composer.
  * - The microphone is released on every exit (tracks stopped, audio context closed); leaving the app pauses.
  */
+/** Server transcription available? Asked once per page; null while unknown. */
+let sttStatus = null;
+function sttAvailable() {
+  if (!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia)) return Promise.resolve(false);
+  if (!sttStatus) sttStatus = api('/api/voice/status').then((d) => d.transcription === 'available').catch(() => { sttStatus = null; return false; });
+  return sttStatus;
+}
+/** Recorded audio → 16 kHz mono 16-bit WAV (small, and readable by every speech model). Falls back to the original blob. */
+async function toWav(blob) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !window.OfflineAudioContext) return { blob, silent: false };
+  const ac = new AC(); let buf;
+  try { buf = await ac.decodeAudioData(await blob.arrayBuffer()); } catch { return { blob, silent: false }; } finally { ac.close().catch(() => {}); }
+  const rate = 16000; const len = Math.max(1, Math.ceil(buf.duration * rate));
+  const off = new OfflineAudioContext(1, len, rate); const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  let peak = 0; for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > peak) peak = a; }
+  const dv = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true); dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  w(36, 'data'); dv.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+  return { blob: new Blob([dv], { type: 'audio/wav' }), silent: peak < 0.003, seconds: buf.duration };
+}
+const STT_MAX_MS = 100_000;   // ~3.2 MB of 16 kHz WAV: under the server's upload limit
+
 function micButton(ta, sync) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const MR = !!(window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
   const btn = h('button', { class: 'round mic', type: 'button', 'aria-label': 'Voice input', title: 'Voice input', 'aria-pressed': 'false' }, icon('mic'));
-  if (!SR) {
+  sttAvailable();   // ask early so the first tap knows which way to transcribe
+  if (!SR && !MR) {
     btn.classList.add('unsupported');
     btn.addEventListener('click', () => toast('Voice input isn’t available in this browser. Use Chrome, Edge or Samsung Internet — or type your message.', 4000));
     btn.startDictation = () => btn.click();
@@ -1080,6 +1109,9 @@ function micButton(ta, sync) {
   let stream = null; let actx = null; let analyser = null; let raf = 0; let meterLive = false; let levels = []; let lastPush = 0;
   let afterEnd = null;           // what to do once recognition has delivered its final words (stop / send)
   let errored = false;
+  // Server transcription (preferred): the real audio is recorded from the same stream as the waveform and sent to
+  // /api/voice/transcribe. Browser speech recognition is used only when the server cannot transcribe.
+  let mode = 'browser'; let mr = null; let chunks = []; let lastAudio = null; let busy = false;
   const wave = h('canvas', { class: 'rec-wave', 'aria-hidden': 'true' });
   const clock = h('span', { class: 'rec-clock', role: 'timer', 'aria-label': 'Recording time' }, '0:00');
   const state1 = h('span', { class: 'rec-state', 'aria-live': 'polite' }, 'Recording');
@@ -1087,11 +1119,16 @@ function micButton(ta, sync) {
   const pauseBtn = h('button', { class: 'round rec-pause', type: 'button', 'aria-label': 'Pause recording', title: 'Pause', onclick: () => (phase === 'paused' ? resume() : pause()) }, icon('pause'));
   const stopBtn = h('button', { class: 'round rec-stop', type: 'button', 'aria-label': 'Stop recording', title: 'Stop', onclick: () => finish('stop') }, icon('stop'));
   const sendBtn = h('button', { class: 'round rec-send', type: 'button', 'aria-label': 'Send voice message', title: 'Send', onclick: () => finish('send') }, icon('send'));
+  const retryBtn = h('button', { class: 'btn small rec-retry', type: 'button', hidden: true }, 'Retry');
+  const againBtn = h('button', { class: 'btn small rec-again', type: 'button', hidden: true, onclick: () => { const keep = before; close(); ta.value = keep; begin(); } }, 'Record again');
   const recRow = h('div', { class: 'rec-row', role: 'group', 'aria-label': 'Voice recording' }, cancelBtn,
-    h('div', { class: 'rec-mid' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), wave, h('span', { class: 'rec-meta' }, state1, clock)), pauseBtn, stopBtn, sendBtn);
+    h('div', { class: 'rec-mid' }, h('span', { class: 'rec-dot', 'aria-hidden': 'true' }), wave, h('span', { class: 'rec-meta' }, state1, clock)), retryBtn, againBtn, pauseBtn, stopBtn, sendBtn);
   const composer = () => btn.closest('.composer');
   const elapsed = () => total + (phase === 'recording' ? Date.now() - startedAt : 0);
-  const tick = () => { const sec = Math.floor(elapsed() / 1000); clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+  const tick = () => {
+    const sec = Math.floor(elapsed() / 1000); clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    if (mode === 'server' && phase === 'recording' && elapsed() >= STT_MAX_MS) { toast('Recordings are limited to 100 seconds; transcribing what you said.'); finish('stop'); }
+  };
   const showUI = (on) => {
     const c = composer(); if (!c) return;
     c.classList.toggle('recording', on);
@@ -1135,6 +1172,7 @@ function micButton(ta, sync) {
     catch (e) {
       if (e.name === 'NotAllowedError' || e.name === 'SecurityError') { fail('Microphone access was blocked. Allow the microphone for this site in your browser settings to use voice input.'); return; }
       if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') { fail('No microphone was found on this device.'); return; }
+      if (e.name === 'NotSupportedError' || e.name === 'TypeError') { fail('This browser cannot record audio on this page. Open Approx AI in Chrome, Edge, Safari or the Approx app.'); return; }
       return;   // e.g. NotReadableError: the microphone is busy (recognition holds it) — transcription still works, no level shown
     }
     if (phase === 'idle') { stopMeter(); return; }   // cancelled while the permission prompt was open
@@ -1182,18 +1220,65 @@ function micButton(ta, sync) {
     return r;
   }
 
-  function begin() {
+  async function begin() {
+    if (phase !== 'idle' || busy) return;
+    const server = await sttAvailable();
     if (phase !== 'idle') return;
-    before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now();
+    if (!server && !SR) { toast('Voice transcription isn’t available right now. Please type your message.', 4000); return; }
+    mode = server ? 'server' : 'browser';
+    before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now(); lastAudio = null;
+    recRow.classList.remove('error', 'finishing');
     phase = 'recording'; setPaused(false); showUI(true); tick();   // the recorder is on screen at once
     timer = setInterval(tick, 250);
     cancelAnimationFrame(raf); raf = requestAnimationFrame(draw);
+    if (mode === 'server') { startRecorder(); return; }
     try { rec = session(); } catch { fail('Voice input could not start. Try again.'); return; }
     startMeter();
+  }
+  async function startRecorder() {
+    await startMeter();
+    if (phase === 'idle' || errored) return;
+    if (!stream) { fail('The microphone could not be opened. Check that no other app is using it.'); return; }
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch { fail('Recording is not supported in this browser.'); return; }
+    chunks = [];
+    mr.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    mr.start(1000);
+    if (phase === 'paused') mr.pause();
+  }
+  const stopRecorder = () => new Promise((res) => {
+    if (!mr || mr.state === 'inactive') { res(new Blob(chunks, { type: mr?.mimeType || 'audio/webm' })); return; }
+    mr.onstop = () => res(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }));
+    try { mr.stop(); } catch { res(new Blob(chunks, { type: mr.mimeType || 'audio/webm' })); }
+  });
+  /** Send the recording to the server; the text goes into the composer after the earlier text. Failure keeps the audio for Retry. */
+  async function transcribeNow(doSend) {
+    busy = true; recRow.classList.remove('error'); recRow.classList.add('finishing'); state1.textContent = 'Transcribing…';
+    retryBtn.hidden = true; againBtn.hidden = true;
+    try {
+      const { blob, silent } = lastAudio;
+      if (silent) throw new Error('No sound was recorded. Check the microphone and try again.');
+      if (blob.size < 1000) throw new Error('The recording is too short. Hold the microphone a little longer.');
+      const d = await api('/api/voice/transcribe', { method: 'POST', body: blob, raw: true, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
+      const text = String(d.text || '').trim();
+      if (!text) throw new Error('No speech was detected in the recording.');
+      busy = false; lastAudio = null;
+      ta.value = (before ? before.replace(/\s*$/, ' ') : '') + text;
+      close();
+      if (doSend) { if (state.voiceTurn) state.speakNext = true; state.voiceTurn = false; document.querySelector('.composer .send')?.click(); }
+      else { state.voiceTurn = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    } catch (e) {
+      busy = false; state.voiceTurn = false;
+      recRow.classList.remove('finishing'); recRow.classList.add('error');
+      state1.textContent = e.message || 'Transcription failed.';
+      retryBtn.hidden = false; againBtn.hidden = false;
+      retryBtn.onclick = () => transcribeNow(doSend);
+    }
   }
   function pause() {
     if (phase !== 'recording') return;
     total += Date.now() - startedAt; phase = 'paused'; setPaused(true); tick();
+    if (mr?.state === 'recording') { try { mr.pause(); } catch { /* ignore */ } }
     if (rec) { try { rec.stop(); } catch { /* already stopped */ } }
     if (actx?.state === 'running') actx.suspend().catch(() => {});
   }
@@ -1201,16 +1286,32 @@ function micButton(ta, sync) {
     if (phase !== 'paused') return;
     phase = 'recording'; startedAt = Date.now(); setPaused(false);
     if (actx?.state === 'suspended') actx.resume().catch(() => {});
+    if (mode === 'server') { if (mr?.state === 'paused') { try { mr.resume(); } catch { /* ignore */ } } return; }
     try { rec = session(); } catch { fail('Voice input could not resume.', true); }
   }
   function close() {
-    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf); stopMeter();
+    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf);
+    if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch { /* ignore */ } }
+    mr = null; stopMeter();
+    recRow.classList.remove('error', 'finishing'); retryBtn.hidden = true; againBtn.hidden = true;
     showUI(false); setPaused(false); sync();
   }
-  function finish(mode) {
-    if (phase === 'idle') return;
-    const doSend = mode === 'send';
-    if (mode === 'cancel') {
+  function finish(how) {
+    if (busy && how !== 'cancel') return;
+    if (phase === 'idle' && !(recRow.classList.contains('error') && how === 'cancel')) return;
+    const doSend = how === 'send';
+    if (how === 'cancel') {
+      busy = false; lastAudio = null; chunks = [];
+      if (mode === 'server') { ta.value = before; state.voiceTurn = false; state.speakNext = false; close(); ta.focus(); return; }
+    }
+    if (mode === 'server') {
+      // Stop recording, release the microphone at once, then transcribe on the server.
+      clearInterval(timer); timer = null; total = elapsed(); phase = 'paused'; tick();
+      stopRecorder().then(async (raw) => { mr = null; stopMeter(); lastAudio = await toWav(raw); transcribeNow(doSend); });
+      recRow.classList.add('finishing'); state1.textContent = 'Transcribing…';
+      return;
+    }
+    if (how === 'cancel') {
       cur++;   // late words from this recording are ignored
       if (rec) { try { (rec.abort || rec.stop).call(rec); } catch { /* ignore */ } rec = null; }
       ta.value = before; state.voiceTurn = false; state.speakNext = false;
@@ -1234,6 +1335,7 @@ function micButton(ta, sync) {
   }
   function fail(msg, keepText = false) {
     errored = true; toast(msg, 4500);
+    if (mode === 'server') { ta.value = before; state.voiceTurn = false; close(); return; }
     if (keepText) { finish('stop'); return; }
     cur++; if (rec) { try { rec.abort?.(); } catch { /* ignore */ } rec = null; }
     ta.value = before; state.voiceTurn = false; close();

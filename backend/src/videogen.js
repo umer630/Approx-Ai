@@ -22,6 +22,8 @@ export function videoBackend() {
 export function upstreamDetail(txt) {
   let m = '';
   try { const j = JSON.parse(txt); m = j.error?.message || j.message || ''; } catch { m = String(txt || ''); }
+  // The exact values of every configured secret are removed too (an upstream error can echo the key it was sent).
+  for (const [k, v] of Object.entries(process.env)) if (/(KEY|TOKEN|SECRET)$/.test(k) && v && v.length >= 8) m = m.split(v).join('[redacted]');
   return m.replace(/(AIza|sk-|tvly-)[\w-]{8,}/g, '[redacted]').replace(/[\w.-]*googleapis\.com/gi, '[service]').replace(/\b(gemini|google|veo|imagen)\b/gi, 'model')
     .replace(/https?:\/\/\S+/g, '[link]').replace(/\s+/g, ' ').slice(0, 400);
 }

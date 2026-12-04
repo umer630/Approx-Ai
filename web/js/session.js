@@ -47,7 +47,9 @@ export function openAddToSession(ctx) {
     const media = h('div', { class: 'as-tiles' },
       tile('camera', 'Camera', () => { close(); takePhoto(renderChips, pickFiles); }),
       tile('image', 'Photos', () => { close(); pickFiles('image/*', renderChips); }),
-      tile('upload', 'Files', () => { close(); pickFiles(ACCEPT.file, renderChips); }));
+      tile('upload', 'Files', () => { close(); pickFiles(ACCEPT.file, renderChips); }),
+      // Voice input: the same recorder as the composer microphone (real recording → server transcription → text to edit).
+      tile('mic', 'Voice', () => { close(); document.querySelector('.composer .mic')?.startDictation?.(); }));
 
     // Tools: one active at a time (Research / Image / Video); the switch flips at once and the composer shows the chip.
     const toolRow = (t, ic, title, sub, capKey) => {

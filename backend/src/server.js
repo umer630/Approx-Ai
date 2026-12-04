@@ -31,6 +31,7 @@ import { registerReleaseRoutes } from './routes/releases.js';
 import { registerConnectorRoutes } from './routes/connectors.js';
 import { registerAgentRoutes } from './routes/agents.js';
 import { registerMeetRoutes } from './routes/meet.js';
+import { registerVoiceRoutes } from './routes/voice.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
 import { getActive, startRegistryWatcher } from './registry.js';
@@ -47,6 +48,7 @@ export function buildRouter() {
     }))),
   }));
   registerAuthRoutes(r);
+  registerVoiceRoutes(r);
   registerChatRoutes(r);
   registerMeRoutes(r);
   registerFab500xRoutes(r);
