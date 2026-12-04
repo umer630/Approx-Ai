@@ -35,10 +35,18 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const sys = String(reqBody.messages?.[0]?.content || '');
     const MOCK = sys.includes('FABBOX_JSON_PROTOCOL') ? { summary: '[mock model] add notes', changes: [{ op: 'write', path: 'NOTES.md', content: '# notes\n' }] }
       : sys.includes('FLASHCARDS_JSON_PROTOCOL') ? { title: '[mock model] cards', cards: [{ front: 'Mock term 1', back: 'Mock definition 1' }, { front: 'Mock term 2', back: 'Mock definition 2' }] }
-      : sys.includes('STUDYPLAN_JSON_PROTOCOL') ? { title: '[mock model] plan', days: [1, 2, 3].map((d) => ({ day: d, title: `Mock day ${d}`, goals: ['Read'] })) } : null;
+      : sys.includes('STUDYPLAN_JSON_PROTOCOL') ? { title: '[mock model] plan', days: [1, 2, 3].map((d) => ({ day: d, title: `Mock day ${d}`, goals: ['Read'] })) }
+      // Agent preparation protocols (mock model output, shaped like a real model's).
+      : sys.includes('AGENT_PREP_PURPOSE_JSON') ? { domain: 'mathematics', goals: ['teach algebra'], audience: 'students', deliverables: ['worked solutions'], out_of_scope: [], tone: 'patient' }
+      : sys.includes('AGENT_PREP_KNOWLEDGE_JSON') ? { concepts: [{ term: 'equation', explanation: 'two equal expressions' }], practices: ['show every step'] }
+      : sys.includes('AGENT_PREP_TESTS_JSON') ? { tasks: [{ task: 'Solve x+2=5', criteria: 'x=3' }, { task: 'Explain a fraction', criteria: 'clear' }, { task: 'Add 2 and 2', criteria: '4' }] }
+      : sys.includes('AGENT_PREP_EVAL_JSON') ? { score: 4, reason: 'Clear and correct.' } : null;
+    if (sys.includes('AGENT_PREP_INSTRUCTIONS')) { res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '[mock model] You teach algebra step by step. '.repeat(10) } }] })}\n\n`); return res.end('data: [DONE]\n\n'); }
     const lastU = String([...(reqBody.messages || [])].reverse().find((m) => m.role === 'user')?.content || '');
     const FORMAT = ['## Results\n\n', '| Item | Price |\n|:--|--:|\n| Tea | $5 |\n| ', 'Coffee | $10 |\n\n', '1. First\n   - nested a\n2. Second\n\n', '> Quote line\n\n', 'Energy: $E = mc^2$ and\n\n$$\\int_0^1 x\\,dx = \\tfrac12$$\n\n', 'Long: ' + 'w'.repeat(300) + '\n'];
     for (const p of MOCK ? [JSON.stringify(MOCK)] : /FORMAT TEST/.test(lastU) ? FORMAT : REPLY) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: p } }] })}\n\n`);
+    // Like the real inference server, the final chunk carries the provider's token usage.
+    res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 321, completion_tokens: 45 } })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
   // Research stand-in: a search results page + two readable web pages (no open internet in the test machine).
@@ -961,6 +969,59 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await qp.locator('.topbar [aria-label="About Approx"]').tap(); await qp.waitForTimeout(500); await shot(33);
     ok('visual QA: 33 reference-sized screenshots rendered', fs.readdirSync(QA).filter((f) => f.endsWith('.png')).length === 33);
     await qp.close();
+    // ---- Agents · Google Meet · Live Meetings · Live Activity & token usage ----
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(600);
+    ok('settings: Agents and Integrations → Google Meet rows', await p.locator('.st-row', { hasText: 'Create and manage your agents' }).count() === 1 && await p.locator('.st-row', { hasText: 'Google Meet' }).count() === 1);
+    await p.evaluate(() => { location.hash = '#/agents/new'; }); await p.locator('.ag-type').first().waitFor({ timeout: 5000 });
+    ok('create agent: name, purpose and all 10 types (incl. Custom)', await p.locator('.ag-type').count() === 10 && await p.locator('.ag-type', { hasText: 'Custom Agent' }).count() === 1);
+    await p.getByRole('button', { name: 'Create agent' }).click();
+    ok('create agent: validation is shown, nothing is created', /Give the agent a name/.test(await p.locator('#main').innerText()));
+    await p.fill('input[aria-label="Agent name"]', 'Algebra Coach'); await p.locator('.ag-type', { hasText: 'Mathematics' }).click();
+    await p.fill('textarea[aria-label="Purpose"]', 'Teach algebra step by step to secondary school students.');
+    await p.getByRole('button', { name: 'Create agent' }).click();
+    await p.locator('.ag-stages').waitFor({ timeout: 8000 });
+    ok('preparation: 8 named stages, progress bar and elapsed time', await p.locator('.ag-stage').count() === 8 && await p.locator('.ag-bar').count() === 1
+      && /Understanding Agent Purpose/.test(await p.locator('.ag-stages').innerText()) && /Finalizing Agent/.test(await p.locator('.ag-stages').innerText()));
+    await p.locator('.ag-actions a', { hasText: 'Open chat' }).waitFor({ timeout: 90000 }).catch(() => {});
+    ok('preparation finishes → agent Ready with test results (mock model)', /Ready/.test(await p.locator('.ag-head .ag-status').innerText().catch(() => '')) && /test tasks passed/.test(await p.locator('#main').innerText()), await p.locator('#main').innerText().catch(() => ''));
+    await p.evaluate(() => { location.hash = '#/agents'; }); await p.locator('.ag-row').first().waitFor({ timeout: 5000 });
+    ok('agents list: icon, name, type and real status', await p.locator('.ag-row', { hasText: 'Algebra Coach' }).count() === 1 && /Mathematics Agent/.test(await p.locator('.ag-row').first().innerText()) && await p.locator('.ag-row .ag-icon').count() >= 1);
+    await p.locator('.ag-row', { hasText: 'Algebra Coach' }).click(); await p.locator('.ag-actions a', { hasText: 'Permissions' }).click();
+    await p.locator('.seg').first().waitFor({ timeout: 5000 });
+    ok('permissions: sensitive ones offer only Off / Ask each time; unsupported tools say so', await p.locator('.seg button', { hasText: /^On$/ }).count() === 0 && /Speaking in meetings|Speak during meetings/.test(await p.locator('#main').innerText()) && /Unavailable: Not supported/.test(await p.locator('#main').innerText()));
+    await p.goBack(); await p.locator('.ag-actions a', { hasText: 'Open chat' }).click();
+    await p.locator('#prompt').waitFor({ timeout: 5000 });
+    await p.locator('#prompt').fill('What is 3 + 4?'); await p.locator('.round.send').click();
+    await p.locator('.act-monitor').first().waitFor({ timeout: 5000 });
+    ok('agent chat: Live Activity monitor with the animated Approx logo appears at once', await p.locator('.act-monitor .act-logo img').count() >= 1);
+    await p.locator('details.act-monitor.saved').last().waitFor({ timeout: 15000 });
+    ok('token usage: the provider-reported numbers are shown under the reply', /366 tokens/.test(await p.locator('details.act-monitor.saved').last().innerText()) && /in 321/.test(await p.locator('details.act-monitor.saved').last().innerText()));
+    await p.locator('details.act-monitor.saved .am-head').last().click(); await p.locator('details.act-monitor.saved[open] .act-step').first().waitFor({ timeout: 5000 });
+    ok('activity timeline: real steps with status and duration', /Writing the response/.test(await p.locator('details.act-monitor.saved[open]').innerText()));
+    await p.locator('.topbar [aria-label="Session options"]').click(); await p.waitForTimeout(300);
+    ok('three-dot menu: one "Agents" option', await p.locator('.sheet .list-item', { hasText: /^Agents$/ }).count() === 1);
+    await p.locator('.sheet .list-item', { hasText: /^Agents$/ }).click(); await p.waitForTimeout(500);
+    ok('three-dot → Agents opens the agent list', await p.locator('.ag-row', { hasText: 'Algebra Coach' }).count() === 1);
+    await p.evaluate(() => { location.hash = '#/settings/meet'; }); await p.locator('.cap-dot').first().waitFor({ timeout: 5000 });
+    const meetTxt = await p.locator('#main').innerText();
+    ok('Google Meet settings: not connected and honest when the server has no Google OAuth app', /Not set up on this server/.test(meetTxt) && /No Google account connected/.test(meetTxt), meetTxt.slice(0, 300));
+    ok('Google Meet settings: six capability states; live audio / speaking "Not supported"', await p.locator('.cap-dot').count() === 6 && await p.locator('.cap-dot.on').count() === 0 && (meetTxt.match(/Not supported/g) || []).length >= 2);
+    await p.evaluate(() => { location.hash = '#/meetings'; }); await p.locator('input[aria-label="Google Meet link"]').waitFor({ timeout: 5000 });
+    await p.fill('input[aria-label="Google Meet link"]', 'https://evil.example/abc-defg-hij'); await p.locator('input[aria-label="Meeting title"]').click(); await p.waitForTimeout(500);
+    ok('Live Meetings: an invalid link is rejected', /Enter a Google Meet link/.test(await p.locator('#main').innerText()));
+    await p.fill('input[aria-label="Google Meet link"]', 'https://meet.google.com/abc-defg-hij'); await p.locator('input[aria-label="Meeting title"]').click(); await p.waitForTimeout(500);
+    ok('Live Meetings: a valid link is recognised', /Valid Meet link · abc-defg-hij/.test(await p.locator('#main').innerText()));
+    await p.fill('input[aria-label="Meeting title"]', 'Weekly sync'); await p.getByRole('button', { name: 'Link meeting' }).click(); await p.locator('.ag-head h2', { hasText: 'Weekly sync' }).waitFor({ timeout: 5000 });
+    const mt = await p.locator('#main').innerText();
+    ok('meeting page: status, transcript state, no Mute / Speak controls, live features "Not supported"', /Linked/.test(mt) && /Live audio \/ speaking/.test(mt) && /Not supported/.test(mt) && await p.locator('.ag-actions button', { hasText: /Mute|Speak/ }).count() === 0, mt.slice(0, 400));
+    await p.getByRole('button', { name: 'Start' }).click(); await p.locator('#mt-consent').waitFor({ timeout: 3000 });
+    ok('meeting: Start needs explicit disclosure/consent before it is enabled', await p.locator('.sheet .btn.primary', { hasText: 'Start' }).isDisabled());
+    await p.keyboard.press('Escape');
+    await mp.evaluate(() => { location.hash = '#/agents'; }); await mp.locator('.ag-row').first().waitFor({ timeout: 5000 });
+    ok('mobile: agents list has no horizontal overflow', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await mp.evaluate(() => { location.hash = '#/settings/meet'; }); await mp.locator('.cap-dot').first().waitFor({ timeout: 5000 });
+    ok('mobile: Google Meet settings have no horizontal overflow', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await mp.evaluate(() => { location.hash = '#/settings'; }); await mp.waitForTimeout(700);
     // Log out and sign in again.
     await mp.locator('.st-row.danger', { hasText: 'Sign out' }).tap(); await mp.waitForTimeout(800);
     ok('logout returns to sign-in', mp.url().includes('#/login') && (await mp.locator('.auth-card').innerText()).includes('Welcome to Approx AI'));

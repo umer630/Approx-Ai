@@ -21,6 +21,12 @@ export const CONNECTORS = [
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
     scopes: ['https://www.googleapis.com/auth/calendar.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1', label: () => 'Calendar' } },
+  // Google Meet (Meet REST API v2): read-only access to the person's meeting spaces, conference records, participants
+  // and transcripts. Only this scope is requested (plus the account's email to show which account is connected).
+  { id: 'google-meet', name: 'Google Meet', description: 'Meeting details, participants and transcripts', icon: 'meet', env: 'GOOGLE_OAUTH',
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
+    scopes: ['openid', 'email', 'https://www.googleapis.com/auth/meetings.space.readonly'], extra: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false' },
+    test: { url: 'https://openidconnect.googleapis.com/v1/userinfo', label: (j) => j.email } },
   { id: 'github', name: 'GitHub', description: 'Repositories, issues and pull requests', icon: 'code', env: 'GITHUB_OAUTH',
     authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', pkce: false,
     scopes: ['read:user', 'repo'], test: { url: 'https://api.github.com/user', label: (j) => j.login } },
@@ -32,10 +38,18 @@ export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
 export function oauthApp(def) {
   const e = process.env;
-  const id = (e[`${def.env}_CLIENT_ID`] || '').trim(); const secret = (e[`${def.env}_CLIENT_SECRET`] || '').trim();
+  let id = (e[`${def.env}_CLIENT_ID`] || '').trim(); let secret = (e[`${def.env}_CLIENT_SECRET`] || '').trim();
+  // Google services also accept the standard GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET pair (the first ID when
+  // GOOGLE_CLIENT_ID lists several sign-in clients). Both values stay on the server.
+  if ((!id || !secret) && def.env === 'GOOGLE_OAUTH') { id = String(e.GOOGLE_CLIENT_ID || '').split(',')[0].trim(); secret = (e.GOOGLE_CLIENT_SECRET || '').trim(); }
   if (!id || !secret) return null;
   return { clientId: id, clientSecret: secret, authorize: e[`${def.env}_AUTHORIZE_URL`] || def.authorize, token: e[`${def.env}_TOKEN_URL`] || def.token,
-    test: e[`${def.env}_TEST_URL`] || def.test?.url };
+    test: e[`${def.env}_TEST_URL`] || def.test?.url, revoke: e[`${def.env}_REVOKE_URL`] || def.revoke || null };
+}
+/** Redirect URI registered with the provider. Google: GOOGLE_REDIRECT_URI when set (must match the console exactly). */
+export function redirectUriFor(def, publicUrl) {
+  const fallback = `${String(publicUrl || '').replace(/\/$/, '')}/api/connectors/oauth/callback`;
+  return def?.env === 'GOOGLE_OAUTH' && (process.env.GOOGLE_REDIRECT_URI || '').trim() ? process.env.GOOGLE_REDIRECT_URI.trim() : fallback;
 }
 
 // ---------------------------------------------------------------- token encryption (server key only)
@@ -165,3 +179,47 @@ export const BUILTIN_TOOLS = {
       } },
   ],
 };
+
+
+// ---------------------------------------------------------------- access tokens with refresh (server side only)
+/**
+ * A valid access token for the person's connected account, refreshed with the stored refresh token when it has
+ * expired (or is about to). An account whose refresh is refused is marked "expired" and must be reconnected.
+ * Throws HttpError 401 connector_reauth_required / 404 not connected.
+ */
+export async function connectorAccessToken(userId, connectorId, { force = false } = {}) {
+  const { one, run, now } = await import('./db.js');
+  const acc = await one('SELECT * FROM connector_accounts WHERE user_id = ? AND connector_id = ?', userId, connectorId);
+  if (!acc) throw new HttpError(404, 'not_connected', 'This account is not connected.');
+  if (acc.status !== 'connected') throw new HttpError(401, 'connector_reauth_required', 'The connection expired. Reconnect it in Settings.');
+  const fresh = acc.expires_at == null || acc.expires_at - 60_000 > now();
+  if (fresh && !force) { const t = unseal(acc.token_enc); if (t) return t; }
+  const def = connectorDef(connectorId); const app = def && oauthApp(def);
+  const refresh = unseal(acc.refresh_enc);
+  if (!app || !refresh) {
+    await run("UPDATE connector_accounts SET status = 'expired' WHERE id = ?", acc.id);
+    throw new HttpError(401, 'connector_reauth_required', `${def?.name || 'The service'} needs to be reconnected (no refresh token).`);
+  }
+  let r; let j = {};
+  try {
+    r = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh, client_id: app.clientId, client_secret: app.clientSecret }), signal: AbortSignal.timeout(15_000) });
+    j = await r.json().catch(() => ({}));
+  } catch { throw new HttpError(503, 'connector_unreachable', `Could not reach ${def.name} to refresh the connection.`); }
+  if (!r.ok || !j.access_token) {
+    if (r.status === 400 || r.status === 401) await run("UPDATE connector_accounts SET status = 'expired' WHERE id = ?", acc.id);
+    throw new HttpError(401, 'connector_reauth_required', `${def.name} refused to refresh the connection. Reconnect it in Settings.`);
+  }
+  await run('UPDATE connector_accounts SET token_enc = ?, expires_at = ?, refresh_enc = COALESCE(?, refresh_enc) WHERE id = ?', seal(j.access_token),
+    j.expires_in ? now() + Number(j.expires_in) * 1000 : null, j.refresh_token ? seal(j.refresh_token) : null, acc.id);
+  return j.access_token;
+}
+/** Revokes the provider grant (Google) — best effort; the stored tokens are deleted either way. */
+export async function revokeGrant(connectorId, sealedRefresh, sealedAccess) {
+  const def = connectorDef(connectorId); const app = def && oauthApp(def);
+  if (!app?.revoke) return false;
+  const token = unseal(sealedRefresh) || unseal(sealedAccess);
+  if (!token) return false;
+  try { const r = await fetch(app.revoke, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }), signal: AbortSignal.timeout(10_000) }); return r.ok; }
+  catch { return false; }
+}

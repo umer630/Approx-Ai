@@ -103,6 +103,10 @@ export function settingsHome() {
     group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
       row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
       tabRow, row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
+    label('Agents'),
+    group(row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' })),
+    label('Integrations'),
+    group(row({ ic: 'meet', title: 'Google Meet', sub: 'Meeting details, participants and transcripts', href: '#/settings/meet' })),
     label('Appearance'),
     group(h('div', { class: 'st-row st-row-col' }, h('span', { class: 'st-ic' }, icon('moon')), h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Color mode'))), tiles, fontRow),
     group(row({ ic: 'logout', title: 'Sign out', danger: true, onclick: signOut }))));

@@ -5,7 +5,7 @@
 //   4. reports each step through `emit` (running / completed / failed) and returns the results for the answer.
 // Nothing runs for chats without enabled connectors.
 import { one, all } from './db.js';
-import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customHeaders, mcpTools, mcpCall, unseal } from './connectors.js';
+import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customHeaders, mcpTools, mcpCall, unseal, connectorAccessToken } from './connectors.js';
 
 const MAX_CALLS = 3;
 const clip = (v, n = 6000) => { const s = typeof v === 'string' ? v : JSON.stringify(v, null, 1); return s.length > n ? `${s.slice(0, n)}\n…(truncated)` : s; };
@@ -27,9 +27,10 @@ export async function chatTools(userId, chatId) {
       continue;
     }
     const def = connectorDef(k);
-    const acct = await one("SELECT token_enc FROM connector_accounts WHERE user_id = ? AND connector_id = ? AND status = 'connected'", userId, k);
+    const acct = await one("SELECT id FROM connector_accounts WHERE user_id = ? AND connector_id = ?", userId, k);
     if (!def || !acct) continue;
-    const token = unseal(acct.token_enc);
+    let token = null;
+    try { token = await connectorAccessToken(userId, k); } catch { /* expired / refresh refused */ }   // refreshed when expired
     if (!token) { problems.push({ connector: def.name, error: 'Authorization required: reconnect this service in Settings → Connectors.' }); continue; }
     for (const t of BUILTIN_TOOLS[k] || []) tools.push({ key: k, connector: def.name, name: t.name, description: t.description, input_schema: t.input_schema, run: (args) => t.run(def, token, args || {}) });
   }

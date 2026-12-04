@@ -9,9 +9,8 @@ import { claimCheck, recordCheck } from '../capchecks.js';
 import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js';
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
-import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders } from '../connectors.js';
+import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant } from '../connectors.js';
 
-const redirectUri = () => `${(config.publicUrl || '').replace(/\/$/, '')}/api/connectors/oauth/callback`;
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 
@@ -75,22 +74,24 @@ export function registerConnectorRoutes(r) {
     if (!app || !encryptionReady()) throw new HttpError(503, 'connector_needs_setup', `${def.name} is not set up on this server yet.`);
     const state = b64url(crypto.randomBytes(24)); const verifier = b64url(crypto.randomBytes(32));
     await run('INSERT INTO connector_oauth_states (state_hash, user_id, connector_id, verifier_enc, created_at) VALUES (?,?,?,?,?)', sha256(state), u.id, def.id, seal(verifier), now());
-    const q = new URLSearchParams({ client_id: app.clientId, redirect_uri: redirectUri(), response_type: 'code', state, [def.scopeParam || 'scope']: def.scopes.join(def.id === 'github' || def.id === 'slack' ? ',' : ' '), ...(def.extra || {}) });
+    const q = new URLSearchParams({ client_id: app.clientId, redirect_uri: redirectUriFor(def, config.publicUrl), response_type: 'code', state, [def.scopeParam || 'scope']: def.scopes.join(def.id === 'github' || def.id === 'slack' ? ',' : ' '), ...(def.extra || {}) });
     if (def.pkce) { q.set('code_challenge', b64url(crypto.createHash('sha256').update(verifier).digest())); q.set('code_challenge_method', 'S256'); }
     sendJson(res, 200, { authorize_url: `${app.authorize}?${q}`, scopes: def.scopes });
   });
 
   // OAuth step 2 (provider → browser → here): state proves which user started it (single use, 10 minutes).
   r.get('/api/connectors/oauth/callback', async (req, res, ctx, p, url) => {
-    const done = (q) => { res.writeHead(302, { location: `/#/settings/connectors?${q}` }); res.end(); };
+    let back = 'connectors';   // Google Meet returns to its own settings page
+    const done = (q) => { res.writeHead(302, { location: `/#/settings/${back}?${q}` }); res.end(); };
     const state = url.searchParams.get('state') || ''; const code = url.searchParams.get('code') || '';
     const st = state ? await one('SELECT * FROM connector_oauth_states WHERE state_hash = ?', sha256(state)) : null;
     if (st) await run('DELETE FROM connector_oauth_states WHERE state_hash = ?', st.state_hash);
+    if (st?.connector_id === 'google-meet') back = 'meet';
     if (!st || now() - st.created_at > 10 * 60_000) return done('connector_error=expired');
     const def = connectorDef(st.connector_id); const app = def && oauthApp(def);
     if (url.searchParams.get('error') || !code || !app) return done(`connector_error=${encodeURIComponent(url.searchParams.get('error') || 'denied')}&id=${st.connector_id}`);
     try {
-      const body = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri(), client_id: app.clientId, client_secret: app.clientSecret,
+      const body = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUriFor(def, config.publicUrl), client_id: app.clientId, client_secret: app.clientSecret,
         ...(def.pkce ? { code_verifier: unseal(st.verifier_enc) } : {}) });
       const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
       const tj = await tr.json().catch(() => ({}));
@@ -115,11 +116,13 @@ export function registerConnectorRoutes(r) {
 
   r.delete('/api/connectors/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);
-    const r2 = await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, p.id);
-    if (!r2.changes) throw notFound('Not connected');
+    const acc = await one('SELECT refresh_enc, token_enc FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, p.id);
+    if (!acc) throw notFound('Not connected');
+    const revoked = await revokeGrant(p.id, acc.refresh_enc, acc.token_enc);   // the provider grant is revoked, not only forgotten
+    await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, p.id);
     await run('DELETE FROM chat_connectors WHERE user_id = ? AND connector_key = ?', u.id, p.id);
-    await audit(u.id, u.id, 'connector.disconnected', p.id, clientIp(req));
-    sendJson(res, 200, { status: 'disconnected' });
+    await audit(u.id, u.id, 'connector.disconnected', p.id, clientIp(req), { revoked });
+    sendJson(res, 200, { status: 'disconnected', revoked });
   });
 
   // Custom remote MCP server: verified with a real MCP handshake before it is saved; credentials stored encrypted.

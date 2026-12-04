@@ -7,6 +7,7 @@ import * as pages from './pages.js';
 import * as fab from './fab500x.js';
 import * as wsp from './workspaces.js';
 import { openAddToSession, applyPendingChatConfig } from './session.js';
+import * as agents from './agents.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -44,6 +45,14 @@ const routes = [
   [/^#\/sessions\/(work|code|education)\/(active|archived)\/(prj_\w+)$/, (m) => shell(() => wsp.sessionsPage(m[1], m[2], m[3]), { composer: false })],
   [/^#\/sessions(?:\/(work|code|education))?$/, (m) => shell(() => wsp.historyPage(m[1] || null), { composer: false })],
   [/^#\/schedule$/, () => go('#/scheduled')],
+  [/^#\/agents$/, () => shell(() => agents.agentsPage(), { composer: false })],
+  [/^#\/agents\/new$/, () => shell(() => agents.agentCreatePage(), { composer: false })],
+  [/^#\/agents\/(agt_\w+)$/, (m) => shell(() => agents.agentPage(m[1]), { composer: false })],
+  [/^#\/agents\/(agt_\w+)\/permissions$/, (m) => shell(() => agents.agentPermissionsPage(m[1]), { composer: false })],
+  [/^#\/meetings$/, () => shell(() => agents.meetingsPage(), { composer: false })],
+  [/^#\/meetings\/(mtg_\w+)$/, (m) => shell(() => agents.meetingPage(m[1]), { composer: false })],
+  [/^#\/settings\/agents$/, () => shell(() => agents.agentsPage({ fromSettings: true }), { composer: false })],
+  [/^#\/settings\/meet(?:\?.*)?$/, () => shell(() => agents.meetSettingsPage(), { composer: false })],
   [/^#\/settings$/, () => shell(() => pages.settingsHome(), { composer: false })],
   [/^#\/settings\/([\w-]+)(?:\?.*)?$/, (m) => shell(() => pages.settingsSection(m[1]), { composer: false })],
   [/^#?\/?$/, () => shell(() => chatView(null))],
@@ -508,7 +517,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Approx Work', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
@@ -714,6 +723,7 @@ function openChatMenu() {
             projects.length ? null : h('p', { class: 'muted small' }, 'No other projects yet — create one in Projects.'));
         });
       }),
+      item('bot', 'Agents', () => go('#/agents')),
       item('link', 'Connectors for this chat', () => chatConnectorsSheet(c)),
       item('branch', 'Copy branch', async () => {
         const r = await api(`/api/chats/${c.id}/branch`, { method: 'POST', body: {} });
@@ -923,7 +933,7 @@ function messageEl(m) {
   const meta = h('div', { class: 'meta' }, actions,
     !isUser && m.model_id ? h('span', { class: 'tag', title: m.route_reason || '' }, `${state.models.find((x) => x.id === m.model_id)?.name || m.model_id} · ${modeLabel(m.mode)}`) : null,
     m.created_at ? h('span', {}, fmtTime(m.created_at)) : null);
-  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''}`, 'data-id': m.id || '' }, isUser ? figs : activitySummary(m.activity), atts, bubble, isUser ? null : figs, meta);
+  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''}`, 'data-id': m.id || '' }, isUser ? figs : activitySummary(m.activity), atts, bubble, isUser ? null : figs, meta, isUser ? null : agents.savedActivity(m));
 }
 
 // 👍 / 👎 / Report on an assistant reply (stored per message; tapping the active rating clears it).
@@ -1241,7 +1251,7 @@ function usageNote() {
   return 'Approx AI is not a human. Please double-check important answers.';
 }
 
-async function sendMessage(text, sendBtn) {
+async function sendMessage(text, sendBtn, { approvalId } = {}) {
   // The message and the "responding" indicator appear at once; a new chat is created while they are on screen
   // (before: the message only appeared after the chat-creation round trip — seconds on a cold start).
   const creating = state.chat ? null : api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined, ...(state.temporary ? { temporary: true } : {}) } });
@@ -1260,7 +1270,9 @@ async function sendMessage(text, sendBtn) {
   // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
   const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : tool === 'video' ? { stage: 'image', label: 'Starting video generation…' } : null);
   const body = h('div', { class: 'md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i')));
-  const live = h('article', { class: 'msg assistant' }, tool ? act.el : null, h('div', { class: 'bubble' }, body));
+  // Live Activity monitor: only the server's real activity events (and provider-reported token usage) fill it.
+  const mon = agents.activityMonitor();
+  const live = h('article', { class: 'msg assistant' }, mon.el, tool ? act.el : null, h('div', { class: 'bubble' }, body));
   list.append(live); scrollDown(true);
   const showAct = () => { if (!act.el.isConnected) live.prepend(act.el); };
   // Busy from the first moment: a second tap stops instead of sending a duplicate.
@@ -1278,7 +1290,7 @@ async function sendMessage(text, sendBtn) {
       return;
     }
   }
-  let acc = ''; let routeInfo = null; let pending = false; let finished = false; let stalled = false;
+  let acc = ''; let routeInfo = null; let pending = false; let finished = false; let stalled = false; let approval = null;
   // Watchdog: if nothing arrives for 75 s the request is stopped with a clear message (the server's own limits end
   // earlier; this only guards against a dead connection — never an endless "typing" indicator).
   let idle;
@@ -1287,8 +1299,10 @@ async function sendMessage(text, sendBtn) {
   const paint = () => { pending = false; body.innerHTML = markdown(acc); scrollDown(); };
   let imgFig = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}) }, {
+    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}), ...(approvalId ? { approval_id: approvalId } : {}) }, {
       route: (r) => { touch(); routeInfo = r; },
+      activity: (e) => { touch(); mon.event(e); },
+      approval: (d) => { touch(); approval = d; },
       status: (d) => { touch(); showAct(); act.status(d); scrollDown(); },
       source: (d) => { touch(); showAct(); act.source(d); scrollDown(); },
       tool: (d) => { touch(); showAct(); act.tool(d); scrollDown(); },
@@ -1301,8 +1315,9 @@ async function sendMessage(text, sendBtn) {
         if (d.memory_saved) toast(`Saved to memory: “${d.memory_saved.content.slice(0, 40)}”`);
         state.chat.title = d.title; setHeaderTitle(d.title); refreshRecent(true);
         act.finish();
+        mon.finish('completed', d.token_usage, d.token_usage_status);
         const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now(),
-          activity: act.el.isConnected ? act.summary() : null };
+          activity: act.el.isConnected ? act.summary() : null, usage: d.token_usage || { unavailable: true, model: routeInfo?.model_name || null } };
         state.messages.push(msg); live.replaceWith(messageEl(msg));
         if (state.speakNext) { state.speakNext = false; speak(msg.content); }
       },
@@ -1313,7 +1328,19 @@ async function sendMessage(text, sendBtn) {
     const aborted = e.name === 'AbortError';
     const msg = stalled ? 'No response for 75 seconds — the request was stopped. Tap Retry.' : aborted ? 'Stopped.' : e.message;
     if (act.el.isConnected) { act.finish(); act.el.classList.add('failed'); }
-    live.replaceWith(h('article', { class: 'msg assistant error' }, act.el.isConnected ? act.el : null, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
+    mon.finish(aborted ? 'cancelled' : 'failed');
+    // An agent asked for approval: Approve sends the same request again, carrying the approval.
+    if (approval || e.code === 'approval_required') {
+      const d = approval || { approval_id: e.body?.error?.approval_id, label: e.message };
+      state.messages.pop();
+      const card = h('article', { class: 'msg assistant' }, agents.approvalCard(d, (aid) => {
+        card.remove(); const u = document.querySelectorAll('#messages .msg.user'); u[u.length - 1]?.remove();
+        sendMessage(text, document.querySelector('.round.send'), { approvalId: aid });
+      }));
+      live.replaceWith(card);
+      return;
+    }
+    live.replaceWith(h('article', { class: 'msg assistant error' }, mon.has() ? mon.el : null, act.el.isConnected ? act.el : null, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
       h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); if (tool) state.tool = tool; sendMessage(text, document.querySelector('.round.send')); } }, icon('refresh'))),
         e.code === 'email_not_verified' ? h('a', { href: '#/verify' }, 'Verify email') : null, e.code === 'quota_exceeded' ? h('span', {}, 'Quota resets automatically.') : null)));
   } finally {

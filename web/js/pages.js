@@ -111,7 +111,8 @@ export function workExtras() {
   }).catch((e) => arts.replaceChildren(errBox(e)));
   return h('div', {}, h('div', { class: 'quick-grid' },
       h('a', { class: 'quick', href: '#/projects' }, icon('folder'), 'Projects'), h('a', { class: 'quick', href: '#/w/code' }, icon('code'), 'Code'),
-      h('a', { class: 'quick', href: '#/workspace' }, icon('layers'), 'Artifacts'), h('a', { class: 'quick', href: '#/research' }, icon('search'), 'Research')),
+      h('a', { class: 'quick', href: '#/workspace' }, icon('layers'), 'Artifacts'), h('a', { class: 'quick', href: '#/research' }, icon('search'), 'Research'),
+      h('a', { class: 'quick', href: '#/meetings' }, icon('meet'), 'Live Meetings'), h('a', { class: 'quick', href: '#/agents' }, icon('bot'), 'Agents')),
     h('h2', { class: 'section' }, 'Background tasks'), tasks, h('h2', { class: 'section' }, 'Recent artifacts'), arts);
 }
 

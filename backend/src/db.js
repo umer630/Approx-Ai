@@ -774,6 +774,56 @@ async function migrate(c) {
     { sql: `CREATE TABLE IF NOT EXISTS chat_skills (chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, user_id TEXT NOT NULL, skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
         created_at INTEGER NOT NULL, PRIMARY KEY (chat_id, skill_id))` }]);
   }
+  if (!applied.has('2027-01-agents')) {
+    // Custom agents: identity, purpose, prepared configuration, per-agent permissions, own chat; preparation is a
+    // resumable server pipeline (stages persisted on the row); every agent action and approval is audited.
+    const stmts = [{ sql: `CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, type TEXT NOT NULL, purpose TEXT NOT NULL,
+        icon TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'green',
+        status TEXT NOT NULL DEFAULT 'creating' CHECK (status IN ('creating','preparing','testing','ready','needs_attention','failed')),
+        disabled INTEGER NOT NULL DEFAULT 0, instructions TEXT NOT NULL DEFAULT '', knowledge TEXT NOT NULL DEFAULT '[]', tools TEXT NOT NULL DEFAULT '[]',
+        permissions TEXT NOT NULL DEFAULT '{}', config TEXT NOT NULL DEFAULT '{}', prep TEXT NOT NULL DEFAULT '{}', evaluation TEXT NOT NULL DEFAULT '{}',
+        chat_id TEXT, version INTEGER NOT NULL DEFAULT 0, lock_until INTEGER NOT NULL DEFAULT 0,
+        prep_started_at INTEGER, prep_finished_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_agents_user ON agents(user_id, created_at)' },
+    { sql: `CREATE TABLE IF NOT EXISTS agent_actions (
+        id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL CHECK (status IN ('ok','failed','denied','pending_approval','approved','rejected','used')),
+        created_at INTEGER NOT NULL, decided_at INTEGER)` },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_agent_actions ON agent_actions(agent_id, created_at)' },
+    { sql: `CREATE TABLE IF NOT EXISTS agent_workflows (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, task TEXT NOT NULL, mode TEXT NOT NULL,
+        steps TEXT NOT NULL DEFAULT '[]', result TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, finished_at INTEGER)` }];
+    if (!(await hasColumn(c, 'chats', 'agent_id'))) stmts.push({ sql: 'ALTER TABLE chats ADD COLUMN agent_id TEXT' });
+    await apply('2027-01-agents', stmts);
+  }
+  if (!applied.has('2027-01-activity')) {
+    // Live Activity & Token Usage Monitor: one row per real step of a task (chat turn, agent preparation, meeting
+    // summary …); token usage only as reported by the provider. Safe summaries only — never model reasoning.
+    const stmts = [{ sql: `CREATE TABLE IF NOT EXISTS activity_events (
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL, seq INTEGER NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        conversation_id TEXT, agent_id TEXT, activity_type TEXT NOT NULL, activity_label TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running','completed','failed','cancelled')),
+        started_at INTEGER NOT NULL, completed_at INTEGER, duration_ms INTEGER, provider TEXT, model TEXT, token_usage TEXT,
+        safe_metadata TEXT NOT NULL DEFAULT '{}', error TEXT)` },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_activity_task ON activity_events(task_id, seq)' },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_activity_user ON activity_events(user_id, started_at)' }];
+    if (!(await hasColumn(c, 'messages', 'usage'))) stmts.push({ sql: 'ALTER TABLE messages ADD COLUMN usage TEXT' });
+    await apply('2027-01-activity', stmts);
+  }
+  if (!applied.has('2027-01-meetings')) {
+    // Google Meet: a linked meeting (validated Meet link), its agent, consent, and what the official Meet REST API
+    // returned (conference record, participants, transcript reference) plus the generated report.
+    await apply('2027-01-meetings', [{ sql: `CREATE TABLE IF NOT EXISTS meetings (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, agent_id TEXT, meet_url TEXT NOT NULL, meeting_code TEXT NOT NULL,
+        title TEXT NOT NULL, space_name TEXT, conference_record TEXT, transcript_name TEXT,
+        status TEXT NOT NULL DEFAULT 'linked' CHECK (status IN ('linked','assisting','paused','ended','summarized','failed')),
+        participants TEXT NOT NULL DEFAULT '[]', transcript_status TEXT NOT NULL DEFAULT 'unknown', transcript_entries INTEGER NOT NULL DEFAULT 0,
+        summary TEXT, decisions TEXT NOT NULL DEFAULT '[]', action_items TEXT NOT NULL DEFAULT '[]', artifact_id TEXT, chat_id TEXT,
+        consent_at INTEGER, error TEXT, checked_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+    { sql: 'CREATE INDEX IF NOT EXISTS idx_meetings_user ON meetings(user_id, created_at)' }]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

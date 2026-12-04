@@ -15,6 +15,9 @@ import { videoBackend, startVideo, checkVideo, downloadVideo, probeVideoModel } 
 import { recordCheck, claimCheck } from '../capchecks.js';
 import { runChatTools } from '../chattools.js';
 import { readPrefs } from '../prefs.js';
+import { activity, bridge, normalizeUsage, providerLabel } from '../activity.js';
+import { agentSystem, logAction } from '../agents.js';
+import { running } from './agents.js';
 
 async function ownChat(userId, id) {
   const c = await one('SELECT * FROM chats WHERE id = ? AND user_id = ?', id, userId);
@@ -23,11 +26,11 @@ async function ownChat(userId, id) {
 }
 function chatView(c) {
   return { id: c.id, title: c.title, model_id: c.model_id, mode: c.mode, project_id: c.project_id, session_id: c.session_id || null, archived: !!c.archived,
-    deleted: !!c.deleted_at, training_eligible: !!c.training_eligible, is_fab: !!c.is_fab, temporary: !!c.temporary, created_at: c.created_at, updated_at: c.updated_at };
+    deleted: !!c.deleted_at, training_eligible: !!c.training_eligible, is_fab: !!c.is_fab, temporary: !!c.temporary, agent_id: c.agent_id || null, created_at: c.created_at, updated_at: c.updated_at };
 }
 function msgView(m) {
   return { id: m.id, role: m.role, content: m.content, model_id: m.model_id, model_version: m.model_version ?? null, mode: m.mode, route_reason: m.route_reason,
-    attachments: JSON.parse(m.attachments || '[]'), status: m.status, created_at: m.created_at,
+    attachments: JSON.parse(m.attachments || '[]'), status: m.status, created_at: m.created_at, usage: m.usage ? JSON.parse(m.usage) : null,
     feedback: m.fb_rating || m.fb_reported ? { rating: m.fb_rating || null, reported: !!m.fb_reported } : null };
 }
 
@@ -212,7 +215,7 @@ export function registerChatRoutes(r) {
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
-      tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
 
   // Regenerate the last assistant reply.
@@ -229,7 +232,7 @@ export function registerChatRoutes(r) {
   });
 }
 
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null }) {
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
@@ -243,6 +246,20 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   if (tool === 'research' && !caps.cap_research) throw new HttpError(403, 'capability_off', 'Research is turned off in Settings → Capabilities.');
   if (tool === 'image' && !caps.cap_image) throw new HttpError(403, 'capability_off', 'Image generation is turned off in Settings → Capabilities.');
   if (tool === 'video' && !caps.cap_video) throw new HttpError(403, 'capability_off', 'Video generation is turned off in Settings → Capabilities.');
+  // Agent chat: the agent's own instructions, knowledge and permissions apply (checked here, on every message).
+  const agent = chat.agent_id ? await one('SELECT * FROM agents WHERE id = ? AND user_id = ?', chat.agent_id, user.id) : null;
+  let agentPerms = null;
+  if (chat.agent_id) {
+    if (!agent) throw notFound('This agent was deleted');
+    if (agent.disabled) throw new HttpError(403, 'agent_disabled', `${agent.name} is disabled. Enable it in Settings → Agents.`);
+    if (!['ready', 'needs_attention'].includes(agent.status)) throw new HttpError(409, 'agent_not_ready', `${agent.name} is still being prepared.`);
+    agentPerms = JSON.parse(agent.permissions || '{}');
+    const deny = async (what, perm) => { await logAction(agent.id, user.id, `denied.${perm}`, { what }, 'denied'); throw new HttpError(403, 'agent_permission_denied', `${agent.name} is not allowed to ${what}. Change this in Settings → Agents → Permissions.`); };
+    if (attachments?.length && agentPerms.files !== 'on') await deny('read attached files', 'files');
+    if (tool === 'research' && agentPerms.web_research !== 'on') await deny('research the web', 'web_research');
+    if ((tool === 'image' || tool === 'video') && agentPerms.image_generation !== 'on') await deny('generate images or videos', 'image_generation');
+    if (!tool && agent.type === 'research' && agentPerms.web_research === 'on' && caps.cap_research) tool = 'research';
+  }
   // The question is saved right away, so History shows it at once (not only after the whole answer). If no answer
   // starts at all, it is rolled back (the client shows the error with Retry, and a retry must not duplicate it).
   // status 'pending': visible in History, not yet part of the model's conversation context (no duplicate prompt).
@@ -251,11 +268,26 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   await run('UPDATE chats SET updated_at = ? WHERE id = ?', t0, chat.id);
   let streamed = '';
   // Progress events (status / source / tool / image) are sent the moment the server starts each real step.
-  const emit = (event, data) => { if (!sse) sse = startSse(res); sse.send(event, data); };
+  // Activity events never open the stream themselves (errors before the first real event stay plain JSON); they are
+  // held until the stream starts, then flushed in order right after the first real event.
+  const heldActivity = [];
+  const rawEmit = (event, data) => {
+    if (event === 'activity' && !sse) { heldActivity.push(data); return; }
+    const first = !sse;
+    if (!sse) sse = startSse(res);
+    sse.send(event, data);
+    if (first) for (const a of heldActivity.splice(0)) sse.send('activity', a);
+  };
+  // Live Activity: every real step of this turn is stored (task_id = the reply's id) and streamed as `activity`.
+  const act = activity({ userId: user.id, taskId: asstId, conversationId: chat.id, agentId: agent?.id || null, emit: rawEmit });
+  const steps = bridge(act);
+  const emit = (event, data) => { rawEmit(event, data); steps(event, data); };
+  running.set(asstId, { userId: user.id, abort });
+  let thinkStep = null; let writeStep = null;
   const sendRoute = () => {
     if (routeSent || !routeInfo) return;
     routeSent = true;
-    emit('route', { model_id: routeInfo.model.id, model_name: routeInfo.model.name, model_version: routeInfo.version, mode: routeInfo.mode, reason: routeInfo.reason, task: routeInfo.task?.primary, request_id: ctx.requestId });
+    emit('route', { model_id: routeInfo.model.id, model_name: routeInfo.model.name, model_version: routeInfo.version, mode: routeInfo.mode, reason: routeInfo.reason, task: routeInfo.task?.primary, request_id: ctx.requestId, task_id: asstId, agent_id: agent?.id || null });
   };
   const onRoute = async (r) => {
     if (chat.is_fab !== (r.model.family === 'fab' ? 1 : 0) && r.model.family === 'fab') {
@@ -263,7 +295,11 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     }
     routeInfo = r;
   };
-  const onDelta = (d) => { sendRoute(); streamed += d; emit('delta', { text: d }); };
+  const onDelta = (d) => {
+    sendRoute(); streamed += d; rawEmit('delta', { text: d });
+    if (!writeStep) { writeStep = 'pending'; steps.queue(async () => { if (thinkStep) await act.end(thinkStep, 'completed'); for (const k of Object.keys(steps.steps)) if (k === 'respond') await act.end(steps.steps[k], 'completed'); writeStep = await act.start('responding', 'Writing the response', {}, { model: routeInfo?.model?.name, provider: providerLabel(routeInfo?.model) }); }); }
+  };
+  const turnStart = Date.now();
   const kind = tool === 'research' ? 'research' : tool === 'video' ? 'video' : (tool === 'image' || (!tool && caps.cap_image && !attachments?.length && wantsImage(text))) ? 'image' : 'chat';
   try {
     let result;
@@ -282,24 +318,51 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       result = { text: r.report, route: routeInfo, usage: r.usage || { prompt_tokens: 0, completion_tokens: 0 }, refused: false, attachments: r.userAttachments || [], memorySaved: null,
         research: { sources: r.sources, failed: r.failed } };
     } else {
+      // Agent approval gate: connected-account tools are sensitive — an agent with "ask" needs an explicit approval.
+      let allowTools = !!caps.cap_connector_tools && (!agent || agentPerms.connectors !== 'off');
+      if (agent && allowTools && (await one('SELECT COUNT(*) n FROM chat_connectors WHERE chat_id = ? AND user_id = ?', chat.id, user.id)).n > 0) {
+        const ok = approvalId ? await run("UPDATE agent_actions SET status = 'used', decided_at = ? WHERE id = ? AND user_id = ? AND agent_id = ? AND status = 'approved'", now(), approvalId, user.id, agent.id) : { changes: 0 };
+        if (!ok.changes) {
+          const aid = await logAction(agent.id, user.id, 'use_connectors', { request: text.slice(0, 300), chat_id: chat.id }, 'pending_approval');
+          const st = await act.start('waiting_approval', 'Waiting for your approval to use connected accounts');
+          await act.end(st, 'completed', { result: 'Approval requested' });
+          emit('approval', { approval_id: aid, agent_id: agent.id, agent_name: agent.name, action: 'use_connectors', label: `${agent.name} wants to use your connected accounts for this request.` });
+          allowTools = false;
+          throw Object.assign(new HttpError(403, 'approval_required', `${agent.name} needs your approval to use your connected accounts. Approve it, then send again.`), { approval_id: aid });
+        }
+      }
+      await steps.queue(async () => {
+        if (attachments?.length) { const f = await act.start('reading_files', `Reading ${attachments.length} file${attachments.length === 1 ? '' : 's'}`, { file_count: attachments.length }); await act.end(f, 'completed'); }
+        thinkStep = await act.start('thinking', 'Thinking about your request');
+      });
       // Connector tools enabled for this chat run first (real calls with the person's own credentials).
-      const tools = !caps.cap_connector_tools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
+      const tools = !allowTools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: tools.context || undefined, onRoute, onDelta, skipMemoryCapture: !!chat.temporary });   // temporary chats never write memory
+        systemExtra: [agent ? agentSystem(agent) : '', tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
     }
     const t = now();
     await run("UPDATE messages SET attachments = ?, status = 'complete' WHERE id = ?", JSON.stringify(result.attachments || []), userMsgId);
     const r2 = result.route || routeInfo;
-    await run('INSERT INTO messages (id,chat_id,user_id,role,content,attachments,model_id,model_version,mode,route_reason,status,tokens_in,tokens_out,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    // Token usage exactly as the provider reported it (null → "Usage unavailable"; never estimated).
+    const tokenUsage = normalizeUsage(result.usage, { provider: r2?.model ? providerLabel(r2.model) : null, model: r2?.model?.name || null, durationMs: Date.now() - turnStart });
+    await steps.flush();
+    await steps.queue(async () => {
+      if (writeStep && writeStep !== 'pending') await act.end(writeStep, 'completed', {}, { usage: tokenUsage, provider: tokenUsage?.provider, model: tokenUsage?.model });
+      await act.closeAll('completed');
+    });
+    await run('INSERT INTO messages (id,chat_id,user_id,role,content,attachments,model_id,model_version,mode,route_reason,status,tokens_in,tokens_out,usage,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       asstId, chat.id, user.id, 'assistant', result.text, JSON.stringify(asstAttachments), r2?.model?.id || null, r2?.version || null, r2?.mode || null, r2?.reason || null,
-      result.refused ? 'refused' : 'complete', result.usage?.prompt_tokens || 0, result.usage?.completion_tokens || 0, Math.max(t, t0 + 1));
+      result.refused ? 'refused' : 'complete', tokenUsage?.input_tokens || 0, tokenUsage?.output_tokens || 0,
+      JSON.stringify(tokenUsage || { unavailable: true, model: r2?.model?.name || null, provider: r2?.model ? providerLabel(r2.model) : null, duration_ms: Date.now() - turnStart }), Math.max(t, t0 + 1));
+    if (agent) await logAction(agent.id, user.id, 'chat.task', { chat_id: chat.id, message_id: asstId, kind, tokens: tokenUsage?.total_tokens ?? null });
     const title = chat.title === 'New chat' ? text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat' : chat.title;
     await run('UPDATE chats SET updated_at = ?, title = ?, model_id = COALESCE(?, model_id), mode = COALESCE(?, mode) WHERE id = ?', t, title, r2?.model?.id || null, r2?.mode || null, chat.id);
     emit('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user),
-      kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [] });
+      kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [], task_id: asstId,
+      token_usage: tokenUsage, token_usage_status: tokenUsage ? 'reported' : 'unavailable' });
     sse.end();
   } catch (e) {
     if (!streamed) await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});   // no answer started → roll the question back
@@ -310,10 +373,15 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       await run('INSERT INTO messages (id,chat_id,user_id,role,content,model_id,model_version,mode,route_reason,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
         asstId, chat.id, user.id, 'assistant', streamed, routeInfo?.model.id || null, routeInfo?.version || null, routeInfo?.mode || null, routeInfo?.reason || null, 'interrupted', Math.max(now(), t0 + 1)).catch(() => {});
     }
-    const err = e instanceof HttpError ? { code: e.code, message: e.message } : { code: 'internal_error', message: 'The response was interrupted' };
+    const err = e instanceof HttpError ? { code: e.code, message: e.message, ...(e.approval_id ? { approval_id: e.approval_id } : {}) } : { code: 'internal_error', message: 'The response was interrupted' };
     if (!(e instanceof HttpError)) console.error(e);
+    await steps.flush();
+    await act.closeAll(abort.signal.aborted ? 'cancelled' : e.code === 'approval_required' ? 'completed' : 'failed', abort.signal.aborted ? 'Stopped' : err.message).catch(() => {});
+    if (agent && e.code !== 'approval_required') await logAction(agent.id, user.id, 'chat.task', { chat_id: chat.id, error: err.message }, 'failed').catch(() => {});
     sse.send('error', err);
     sse.end();
+  } finally {
+    running.delete(asstId);
   }
 }
 

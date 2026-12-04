@@ -131,7 +131,7 @@ export async function ollamaRun({ op = 'chat', messages = [], params = {}, onDel
     if (signal?.aborted) { await run("UPDATE inference_jobs SET status = 'cancelled' WHERE id = ? AND status IN ('queued','running')", id); throw new HttpError(499, 'cancelled', 'Request cancelled'); }
     const j = await one('SELECT status, text, error, usage, started_at FROM inference_jobs WHERE id = ?', id);
     if (j.text.length > seen) { onDelta?.(j.text.slice(seen)); seen = j.text.length; }
-    if (j.status === 'completed') return { text: j.text, usage: j.usage ? JSON.parse(j.usage) : { prompt_tokens: 0, completion_tokens: 0 } };
+    if (j.status === 'completed') return { text: j.text, usage: j.usage ? JSON.parse(j.usage) : { prompt_tokens: 0, completion_tokens: 0, reported: false } };
     if (j.status === 'failed') throw new HttpError(502, 'model_backend_error', `Lala 3.5 (Ollama) failed: ${j.error || 'unknown error'}`);
     if (Date.now() > deadline) {
       await run("UPDATE inference_jobs SET status = 'cancelled', error = 'timeout' WHERE id = ? AND status IN ('queued','running')", id);
@@ -168,7 +168,7 @@ async function directRun(url, tag, op, messages, options, onDelta, signal) {
       if (j.done) usage = { prompt_tokens: j.prompt_eval_count || 0, completion_tokens: j.eval_count || 0 };
     }
   }
-  return { text, usage: usage || { prompt_tokens: 0, completion_tokens: 0 } };
+  return { text, usage: usage || { prompt_tokens: 0, completion_tokens: 0, reported: false } };
 }
 
 /**
