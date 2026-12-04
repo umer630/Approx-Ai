@@ -88,7 +88,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
 
     const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 });
     const p = await ctx.newPage();
-    const errs = []; p.on('console', (m) => { if (m.type() === 'error' && !/40[13]/.test(m.text()) && !m.text().includes('ERR_INTERNET_DISCONNECTED')) errs.push(m.text()); });
+    let injected500 = false;   // set while the test itself makes a request fail with 500 (that log line is expected)
+    const errs = []; p.on('console', (m) => { if (m.type() === 'error' && !/40[13]/.test(m.text()) && !m.text().includes('ERR_INTERNET_DISCONNECTED') && !(injected500 && /status of 500/.test(m.text()))) errs.push(m.text()); });
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
 
     // Splash: painted before JS (in the HTML), then removed — never a blank screen.
@@ -636,6 +637,15 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       ok(`page ${route}: ${words.join(', ')}`, words.every((w) => t.toLowerCase().includes(w.toLowerCase())), t.slice(0, 160));
       await p.screenshot({ path: path.join(S, `v-ws-${route.replace(/\W+/g, '-')}.png`) });
     }
+    // A failing sessions request must not leave the Code page on its loading skeleton: the reason + Try again.
+    injected500 = true;
+    await p.route('**/api/session-history*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'Something went wrong on our side.' } }) }));
+    await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(200);
+    await p.evaluate(() => { location.hash = '#/w/code'; }); await p.locator('.session-list .load-error').waitFor({ timeout: 8000 }).catch(() => {});
+    ok('Code page: a failed sessions load shows the error and Try again (no endless skeleton)', await p.locator('.session-list .load-error button', { hasText: 'Try again' }).count() === 1 && await p.locator('.session-list .skeleton').count() === 0);
+    await p.unroute('**/api/session-history*'); injected500 = false;
+    await p.locator('.session-list .load-error button').click().catch(() => {}); await p.waitForTimeout(800);
+    ok('Code page: Try again loads the sessions', await p.locator('.session-list .load-error').count() === 0 && await p.locator('.session-list .skeleton').count() === 0);
     await p.evaluate(() => { location.hash = '#/settings'; }); await p.waitForTimeout(500);
     const setTxt = await p.locator('#main').innerText();
     ok('Settings (reference screens 9–11): Account / App / Appearance, then Sign out', ['Account', 'App', 'Appearance', 'Sign out'].every((g) => setTxt.includes(g)) && /Reflect[\s\S]*Time and focus[\s\S]*Haptic feedback/.test(setTxt), setTxt.slice(0, 300));

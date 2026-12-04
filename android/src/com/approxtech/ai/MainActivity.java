@@ -1480,7 +1480,8 @@ public class MainActivity extends Activity {
         boolean ok = r.start(new VoiceRecorder.Listener() { public void limitReached() {
             ui.post(new Runnable() { public void run() { if (vrec == r) { toast("Recordings are limited to 100 seconds; transcribing what you said."); finishVoice(); } } });
         } });
-        if (!ok) { toast("The microphone is not available. Another app may be using it."); return; }
+        if (!ok) { android.util.Log.i("ApproxVoice", "microphone could not be opened"); toast("The microphone is not available. Another app may be using it."); return; }
+        android.util.Log.i("ApproxVoice", "recording started");
         vrec = r; voiceStarted = android.os.SystemClock.uptimeMillis();
         if (usageNote != null) { noteBefore = usageNote.getText(); usageNote.setTextColor(0xFFB42318); }
         setMicState("⏹", "Stop recording");
@@ -1491,7 +1492,7 @@ public class MainActivity extends Activity {
         if (vrec == null || usageNote == null) return;
         long s = (android.os.SystemClock.uptimeMillis() - voiceStarted) / 1000;
         usageNote.setText("● Recording " + (s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) + " — tap ⏹ to stop");
-        ui.postDelayed(new Runnable() { public void run() { voiceTick(); } }, 500);
+        ui.postDelayed(new Runnable() { public void run() { voiceTick(); } }, 1000);
     }
 
     void restoreNote() {
@@ -1504,6 +1505,7 @@ public class MainActivity extends Activity {
         vrec = null;
         final byte[] wav = r.stop();
         long ms = r.durationMs();
+        android.util.Log.i("ApproxVoice", "recorded " + ms + " ms, peak " + r.peak());   // length + level only, never audio
         if (ms < 600) { restoreNote(); setMicState("🎤", "Voice input"); toast("That recording was too short. Tap the microphone, speak, then tap stop."); return; }
         if (r.peak() < 300) { restoreNote(); setMicState("🎤", "Voice input"); toast("No sound reached the microphone. Check that it isn't muted or blocked, then try again."); return; }
         transcribe(wav);

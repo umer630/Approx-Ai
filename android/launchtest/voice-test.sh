@@ -56,7 +56,8 @@ adb shell am force-stop $PKG; adb logcat -c; adb shell am start -W -n $PKG/.Main
 wait_for 'Peace be upon you' 30 >/dev/null || { note "FAIL — home screen not reached; on screen: $(texts)"; exit 1; }
 
 # 1 + 2 — centre microphone with speech on the emulator microphone
-n0=$(lines); play
+n0=$(lines); play; sleep 2
+note "pulse: playing into vmic: $(pactl list short sink-inputs 2>&1 | wc -l) stream(s); emulator capturing: $(pactl list short source-outputs 2>&1 | tr '\t' ' ' | head -3)"
 if tap content-desc 'Voice input'; then
   if t=$(wait_for 'Recording [0-9]' 8); then note "mic: PASS — recording indicator after ${t}s"; else note "mic: FAIL — no recording indicator; on screen: $(texts)"; fail=1; fi
   sleep 5; dump; tap content-desc 'Stop recording' || { note "mic: FAIL — no stop control"; fail=1; }
@@ -92,5 +93,6 @@ after=$(composer)
 if [ "$after" = "$before" ]; then note "silence: PASS — no text invented (uploads: $(( $(lines) - n1 )); screen: $(texts | cut -c1-160))"; else note "silence: FAIL — composer changed to \"$after\""; fail=1; fi
 health silence
 
+adb logcat -d -s ApproxVoice:I 2>/dev/null | tail -8 | sed "s/^/[$LABEL voice] app: /"
 note "RESULT: $([ $fail = 0 ] && echo PASS || echo FAIL)"
 exit $fail

@@ -9,7 +9,10 @@ const TITLE = { work: 'Approx Work', code: 'Approx Code', education: 'Education'
 const NEW = { work: 'New session', code: 'New session', education: 'New study session' };
 const PROJECTS = { work: 'Projects', code: 'Repositories', education: 'Courses & subjects' };
 const ICON = { work: 'work', code: 'code', education: 'doc' };
-const errBox = (e) => h('div', { class: 'alert error' }, e.message);
+const errBox = (e, retry) => h('div', { class: 'alert error load-error' }, h('span', { class: 'grow' }, e?.message || 'Something went wrong.'),
+  retry ? h('button', { class: 'btn small', type: 'button', onclick: retry }, 'Try again') : null);
+/** A list that loads from the server never stays on its skeleton: errors show the reason and Try again. */
+const guard = (list, n, load) => async () => { try { await load(); } catch (e) { list.replaceChildren(errBox(e, () => { list.replaceChildren(skel(n)); guard(list, n, load)(); })); } };
 const skel = (n = 3) => h('div', { class: 'skeleton-list' }, Array.from({ length: n }, () => h('div', { class: 'skeleton line' })));
 const section = (t, action) => h('div', { class: 'ws-section' }, h('h2', { class: 'section grow' }, t), action || null);
 const empty = (t) => h('p', { class: 'muted empty' }, t);
@@ -28,7 +31,7 @@ export async function workspaceHome(kind, { extra } = {}) {
   const q = h('input', { class: 'input', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search sessions' });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => {
     if (!q.value.trim()) return results.replaceChildren();
-    const r = await api(`/api/work-sessions?workspace=${kind}&q=${encodeURIComponent(q.value.trim())}`);
+    let r; try { r = await api(`/api/work-sessions?workspace=${kind}&q=${encodeURIComponent(q.value.trim())}`); } catch (e) { return results.replaceChildren(errBox(e)); }
     results.replaceChildren(...(r.sessions.length ? r.sessions.map((s) => sessionItem(s)) : [empty('No session matches.')]));
   }, 250); });
   setMain(h('div', { class: 'page ws-page' },
@@ -390,11 +393,11 @@ export async function codePage(filter = 'all') {
   const q = h('input', { class: 'input search-field', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search sessions' });
   const searchBar = h('div', { class: 'search-bar hidden' }, q);
   const FILTERS = [['all', 'All sessions'], ['active', 'Active'], ['archived', 'Archived']];
-  const load = async () => {
+  const load = guard(list, 3, async () => {
     const view = filter === 'all' ? 'recent' : filter;
     const r = await api(`/api/session-history?workspace=code&view=${view}${q.value.trim() ? `&q=${encodeURIComponent(q.value.trim())}` : ''}`);
     list.replaceChildren(...(r.sessions.length ? r.sessions.map(sessionRow) : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one with New session.')]));
-  };
+  });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   const perm = h('span', { class: 'badge' }, '…');
   api('/api/settings').then((r) => { const m = r.settings.permissions_mode; perm.textContent = m === 'auto' ? 'Auto-apply changes' : 'Review before applying'; perm.className = `badge ${m === 'auto' ? 'warn' : 'green'}`; }).catch(() => { perm.remove(); });
@@ -445,10 +448,10 @@ export async function historyPage(kind = null, view = 'recent') {
   setHeaderTitle('Sessions');
   const list = h('div', { class: 'list' }, skel(3));
   const q = h('input', { class: 'input', type: 'search', placeholder: 'Search sessions and messages', 'aria-label': 'Search sessions' });
-  const load = async () => {
+  const load = guard(list, 3, async () => {
     const r = await api(`/api/session-history?view=${view}${kind ? `&workspace=${kind}` : ''}${q.value.trim() ? `&q=${encodeURIComponent(q.value.trim())}` : ''}`);
     list.replaceChildren(...(r.sessions.length ? r.sessions.map(sessionRow2) : [empty(view === 'archived' ? 'No archived sessions' : 'No sessions yet')]));
-  };
+  });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   const tabs = (items, cur, go2) => h('div', { class: 'tabs', role: 'tablist' }, items.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(k === cur), onclick: () => go2(k) }, l)));
   setMain(h('div', { class: 'page' }, h('div', { class: 'page-head' }, h('div', { class: 'grow' }, h('h1', {}, 'Sessions'))),
@@ -464,7 +467,7 @@ export async function scheduledPage() {
   setHeaderTitle('Scheduled tasks');
   const list = h('div', { class: 'sched-list' }, skel(2));
   setMain(h('div', { class: 'page sched-page' }, list, h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: newTaskSheet }, icon('plus'), 'New task'))));
-  const r = await api('/api/scheduled');
+  let r; try { r = await api('/api/scheduled'); } catch (e) { list.replaceChildren(errBox(e, () => scheduledPage())); return; }
   const until = (t) => { const d = t - Date.now(); if (d <= 0) return 'due'; if (d < 3600_000) return `in ${Math.max(1, Math.round(d / 60_000))}m`; if (d < 86_400_000) return `in ${Math.round(d / 3600_000)}h`; return `in ${Math.round(d / 86_400_000)}d`; };
   const when = (t) => { const f = FREQS.find((x) => x[0] === t.frequency)?.[1] || t.frequency; const at = t.start_at ? new Date(t.start_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''; return t.frequency === 'once' ? `Once${at ? ` at ${at}` : ''}` : `${f}${at && t.frequency !== 'hourly' ? ` at ${at}` : ''}`; };
   const rowEl = (t) => h('button', { class: 'sched-row', onclick: () => taskSheet(t) }, h('span', { class: 'sched-ic' }, icon('clock')),
@@ -540,12 +543,12 @@ export async function artifactsPage(sort = 'recent') {
         h('div', { class: 'art-meta' }, icon(a.shared ? 'share' : 'lock'), a.shared ? 'Shared by link' : 'Only you'),
         h('div', { class: 'art-meta muted' }, `Edited ${shortAgo(a.updated_at)} ago`)), more);
   };
-  const load = async () => {
+  const load = guard(list, 3, async () => {
     const r = await api(`/api/artifacts${q.value.trim() ? `?q=${encodeURIComponent(q.value.trim())}` : ''}`);
     const arts = [...r.artifacts].sort(sort === 'title' ? (x, y) => x.title.localeCompare(y.title) : sort === 'shared' ? (x, y) => (y.shared ? 1 : 0) - (x.shared ? 1 : 0) || y.updated_at - x.updated_at : (x, y) => y.updated_at - x.updated_at);
     list.replaceChildren(...(arts.length ? arts.map(card) : [h('div', { class: 'empty-state' }, h('h3', {}, q.value.trim() ? 'No artifact matches' : 'No artifacts yet'),
       q.value.trim() ? null : h('button', { class: 'pill-btn', onclick: create }, icon('plus'), 'Create artifact'))]));
-  };
+  });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   setMain(h('div', { class: 'page art-page' }, searchBar, list,
     h('div', { class: 'float-bar' }, h('button', { class: 'round-fab', 'aria-label': 'Search artifacts', onclick: () => { searchBar.classList.toggle('hidden'); if (!searchBar.classList.contains('hidden')) q.focus(); else if (q.value) { q.value = ''; load(); } } }, icon('search')))));
