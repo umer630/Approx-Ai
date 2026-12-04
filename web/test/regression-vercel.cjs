@@ -546,7 +546,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('.st-pop-item', { hasText: 'Browse connectors' }).click(); await p.waitForTimeout(800);
     const conText = await p.locator('#main').innerText();
     ok('Browse connectors (screen 25): real directory, honest status, no internal infrastructure',
-      ['Google Drive', 'Gmail', 'Google Calendar', 'GitHub', 'Slack'].every((x) => conText.includes(x)) && /Needs server setup/.test(conText)
+      ['Google Drive', 'Gmail', 'Google Calendar', 'GitHub', 'Slack'].every((x) => conText.includes(x)) && /Not set up on this server/.test(conText)
         && !/Ollama|Anthropic|Supabase|Lala|device agent|sb_secret|service_role|api[_ ]?key\s*[:=]/i.test(conText), conText.slice(0, 400));
     await p.locator('.st-chip', { hasText: 'Development' }).click(); await p.waitForTimeout(400);
     ok('Browse connectors: category filter', /GitHub/.test(await p.locator('#main').innerText()) && !/Gmail/.test(await p.locator('#main').innerText()));

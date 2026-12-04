@@ -373,10 +373,11 @@ async function connectors() {
     list));
   try {
     const r = await api('/api/connectors');
-    const connected = r.directory.filter((c) => c.status === 'connected');
-    const rows = [...connected.map((c) => row({ title: c.name, ic: c.icon || 'link', right: h('span', { class: 'count-pill' }, '✓'), onclick: () => connectorSheet(c, connectors) })),
+    const connected = r.directory.filter((c) => ['connected', 'expired', 'error'].includes(c.status));
+    const rows = [...connected.map((c) => row({ title: c.name, ic: c.icon || 'link', sub: c.status === 'connected' ? c.account_label || 'Connected' : 'Needs reconnect', right: statusPill(c.status), href: `#/settings/connector?id=${encodeURIComponent(c.id)}` })),
       ...r.custom.map((c) => row({ title: c.name, ic: 'blocks', sub: c.host, right: h('span', { class: 'count-pill' }, c.tools.length > 99 ? '99+' : String(c.tools.length)), onclick: () => customSheet(c, connectors) }))];
-    list.replaceChildren(rows.length ? group(...rows) : h('p', { class: 'st-help' }, 'No connectors yet. Use + to browse connectors or add your own MCP server.'),
+    list.replaceChildren(group(row({ ic: 'layers', title: 'Connectors directory', sub: `${r.directory.length + r.custom.length} connectors · search, connect and manage`, href: '#/settings/connectors-browse' })),
+      rows.length ? group(...rows) : h('p', { class: 'st-help' }, 'No connectors yet. Open the directory to connect a service or add your own MCP server.'),
       h('p', { class: 'st-help' }, 'Connectors are used only in conversations where you turn them on (chat menu → Connectors). Sign-in tokens stay on the server, encrypted.'));
   } catch (e) { list.replaceChildren(errLine(e)); }
 }
@@ -397,11 +398,6 @@ function toolLevels(key, tools) {
     }));
   }).catch((e) => box.replaceChildren(errLine(e)));
   return [h('h3', { class: 'tool-levels-h' }, 'Tool permissions'), h('p', { class: 'muted small' }, 'Always allow: runs when needed. Needs approval: Approx asks you first, every time. Blocked: never used.'), box];
-}
-function connectorSheet(c, reload) {
-  sheet(c.name, (s, close) => s.append(h('p', {}, c.description), h('p', { class: 'muted' }, `Connected${c.account_label ? ` as ${c.account_label}` : ''}.`),
-    ...(c.tools?.length ? toolLevels(c.id, c.tools) : []),
-    h('button', { class: 'btn danger block', onclick: async () => { if (await confirmDialog(`Disconnect ${c.name}?`, 'Approx will no longer have access. You can connect again any time.', 'Disconnect', true)) { await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); close(); reload(); } } }, 'Disconnect')));
 }
 function customSheet(c, reload) {
   sheet(c.name, (s, close) => {
@@ -441,33 +437,100 @@ function addConnector() {
   name.focus();
 }
 
-// ------------------------------------------------------------------ Browse connectors (screen 25)
-const CATS = { 'google-drive': 'Productivity', gmail: 'Communication', 'google-calendar': 'Productivity', github: 'Development', slack: 'Communication' };
+// ------------------------------------------------------------------ Connectors directory (screen 25) + details
+// Everything shown comes from /api/connectors: a connector is "Connected" only after a real authenticated call
+// succeeded (on connect, and again whenever "Check connection" runs); a refused token shows "Needs reconnect".
+const STATUS = {
+  connected: ['ok', 'Connected'], expired: ['warn', 'Needs reconnect'], error: ['warn', 'Needs reconnect'],
+  available: ['off', 'Available'], needs_setup: ['muted', 'Not set up on this server'],
+};
+const statusPill = (st) => { const [cls, txt] = STATUS[st] || ['off', st]; return h('span', { class: `cx-pill ${cls}` }, txt); };
+const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(); };
 async function browseConnectors(cat = 'All') {
-  sub('Browse connectors', '#/settings/connectors');
+  sub('Connectors directory', '#/settings/connectors');
+  setHeaderActions(h('a', { class: 'icon-btn', href: '#/settings/connectors-add', 'aria-label': 'Add custom connector', title: 'Add custom connector (MCP)' }, icon('plus')));
   const q = h('input', { class: 'st-search', type: 'search', placeholder: 'Search connectors', 'aria-label': 'Search connectors' });
-  const chips = h('div', { class: 'st-chips', role: 'tablist' }, ['All', 'Productivity', 'Development', 'Communication'].map((c) => h('button', { role: 'tab', 'aria-selected': String(c === cat), class: 'st-chip', onclick: () => browseConnectors(c) }, c)));
-  const list = h('div', {}, skel(4));
-  setMain(page('st-browse', h('div', { class: 'st-search-wrap' }, icon('search'), q), chips, list));
-  let all = [];
+  const CATS_ALL = ['All', 'Connected', 'Productivity', 'Communication', 'Development', 'Custom'];
+  const chips = h('div', { class: 'st-chips', role: 'tablist' }, CATS_ALL.map((c) => h('button', { role: 'tab', 'aria-selected': String(c === cat), class: 'st-chip', onclick: () => browseConnectors(c) }, c)));
+  const summary = h('p', { class: 'st-help cx-summary' });
+  const list = h('div', { class: 'cx-grid' }, skel(4));
+  setMain(page('st-browse cx-dir', h('div', { class: 'st-search-wrap' }, icon('search'), q), chips, summary, list));
+  let dir = []; let custom = [];
   const draw = () => {
     const t = q.value.trim().toLowerCase();
-    const items = all.filter((c) => (cat === 'All' || CATS[c.id] === cat) && (!t || `${c.name} ${c.description}`.toLowerCase().includes(t)));
-    list.replaceChildren(items.length ? group(...items.map((c) => row({ ic: c.icon || 'link', title: [c.name, h('span', { class: 'st-verified', title: 'Approx directory' }, icon('checkbadge'))],
-      sub: [c.description, h('br'), h('span', { class: c.status === 'connected' ? 'st-status ok' : 'st-status off' }, c.status === 'connected' ? 'Connected' : c.status === 'available' ? 'Available' : 'Needs server setup')],
-      right: icon('chevr'), onclick: (e) => connectFlow(c, e.currentTarget) }))) : h('p', { class: 'st-help' }, 'No connector matches.'));
+    const match = (x) => !t || `${x.name} ${x.description || ''} ${x.host || ''}`.toLowerCase().includes(t);
+    const builtins = dir.filter((c) => (cat === 'All' || (cat === 'Connected' ? ['connected', 'expired', 'error'].includes(c.status) : c.category === cat)) && match(c));
+    const customs = ['All', 'Connected', 'Custom'].includes(cat) ? custom.filter(match) : [];
+    const card = (c) => h('button', { class: 'cx-card', onclick: () => go(`#/settings/connector?id=${encodeURIComponent(c.id)}`) },
+      h('span', { class: 'cx-ic' }, icon(c.icon || 'link')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name),
+        h('span', { class: 'cx-desc' }, c.description), h('span', { class: 'cx-meta' }, statusPill(c.status), c.account_label && c.status === 'connected' ? h('span', { class: 'muted small' }, c.account_label) : null, h('span', { class: 'muted small' }, c.category))));
+    const ccard = (c) => h('button', { class: 'cx-card', onclick: () => customSheet(c, () => browseConnectors(cat)) },
+      h('span', { class: 'cx-ic' }, icon('blocks')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name),
+        h('span', { class: 'cx-desc' }, `Custom MCP server · ${c.host}`), h('span', { class: 'cx-meta' }, statusPill('connected'), h('span', { class: 'muted small' }, `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`))));
+    const cards = [...builtins.map(card), ...customs.map(ccard)];
+    if (cat === 'Custom' || cat === 'All') cards.push(h('a', { class: 'cx-card cx-add', href: '#/settings/connectors-add' }, h('span', { class: 'cx-ic' }, icon('plus')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, 'Add a custom connector'), h('span', { class: 'cx-desc' }, 'Any remote MCP server (Streamable HTTP). It is checked with a real handshake before it is saved.'))));
+    list.replaceChildren(...(cards.length ? cards : [h('p', { class: 'st-help' }, 'No connector matches.')]));
   };
   q.addEventListener('input', draw);
-  try { all = (await api('/api/connectors')).directory; draw(); } catch (e) { list.replaceChildren(errLine(e)); }
+  try {
+    const r = await api('/api/connectors'); dir = r.directory; custom = r.custom;
+    const n = (f) => dir.filter(f).length;
+    summary.textContent = `${n((c) => c.status === 'connected') + custom.length} connected · ${n((c) => c.status === 'available')} available · ${n((c) => c.status === 'needs_setup')} not set up on this server${n((c) => c.status === 'expired' || c.status === 'error') ? ` · ${n((c) => c.status === 'expired' || c.status === 'error')} need reconnecting` : ''}`;
+    draw();
+  } catch (e) { list.replaceChildren(errLine(e)); }
 }
-async function connectFlow(c, el) {
-  if (c.status === 'connected') return connectorSheet(c, () => browseConnectors());
-  if (c.status !== 'available') return sheet(c.name, (s) => s.append(h('p', {}, c.description), h('p', { class: 'muted' }, 'This connector needs server setup: an administrator must add its sign-in app to the Approx server before it can be connected.')));
-  const st = el.querySelector('.st-status'); if (st) st.textContent = 'Connecting…';
-  try { const x = await api(`/api/connectors/${c.id}/connect`, { method: 'POST' }); if (st) st.textContent = 'Opening sign-in…'; location.href = x.authorize_url; }
-  catch (e) { toast(e.message); if (st) st.textContent = 'Available'; }
+async function startConnect(c, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Opening sign-in…'; }
+  try { const x = await api(`/api/connectors/${c.id}/connect`, { method: 'POST' }); location.href = x.authorize_url; }
+  catch (e) { toast(e.message); if (btn) { btn.disabled = false; btn.textContent = c.status === 'available' ? 'Connect' : 'Reconnect'; } }
 }
-
+async function connectorDetail() {
+  const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id') || '';
+  sub('Connector', '#/settings/connectors-browse');
+  const body = h('div', {}, skel(4));
+  setMain(page('st-conn cx-detail', body));
+  let c;
+  try { c = (await api('/api/connectors')).directory.find((x) => x.id === id); } catch (e) { body.replaceChildren(errLine(e)); return; }
+  if (!c) { body.replaceChildren(h('div', { class: 'alert error' }, 'This connector is not in the directory.')); return; }
+  setHeaderTitle(c.name);
+  const linked = ['connected', 'expired', 'error'].includes(c.status);
+  const health = h('div', { class: 'cx-health' });
+  const drawHealth = () => health.replaceChildren(...(linked ? [
+    h('div', {}, h('span', { class: 'muted' }, 'Account: '), c.account_label || 'connected account'),
+    h('div', {}, h('span', { class: 'muted' }, 'Connected: '), c.connected_at ? new Date(c.connected_at).toLocaleString() : '—'),
+    h('div', {}, h('span', { class: 'muted' }, 'Last successful check: '), ago(c.last_ok_at || (c.status === 'connected' && !c.last_checked_at ? c.connected_at : null))),
+    c.last_checked_at ? h('div', {}, h('span', { class: 'muted' }, 'Last checked: '), ago(c.last_checked_at)) : null,
+    h('div', {}, h('span', { class: 'muted' }, 'Sign-in renewal: '), c.refreshable ? 'renews automatically' : c.token_expires_at ? `expires ${new Date(c.token_expires_at).toLocaleString()}` : 'does not expire'),
+    c.last_error && c.status !== 'connected' ? h('div', { class: 'alert error' }, c.status === 'expired' ? `${c.name} no longer accepts the saved sign-in. Reconnect to keep using it.` : 'The last check failed. Try again later.') : null,
+  ] : [h('p', { class: 'muted' }, c.status === 'needs_setup' ? 'This connector cannot be connected yet: an administrator must add its sign-in app (OAuth client) to the Approx server. Nothing is shown as connected until that is done and you sign in.' : 'Not connected. Connecting opens the provider’s own sign-in and consent screen; Approx never sees your password.')]).filter(Boolean));
+  drawHealth();
+  const actions = h('div', { class: 'row wrap cx-actions' });
+  const drawActions = () => actions.replaceChildren(...[
+    c.status === 'available' ? h('button', { class: 'btn primary', onclick: (e) => startConnect(c, e.currentTarget) }, icon('link'), 'Connect') : null,
+    linked ? h('button', { class: `btn${c.status === 'connected' ? '' : ' primary'}`, onclick: (e) => startConnect(c, e.currentTarget) }, icon('refresh'), 'Reconnect') : null,
+    linked ? h('button', { class: 'btn', onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Checking…';
+      try { const r = await api(`/api/connectors/${c.id}/check`, { method: 'POST' }); c.status = r.status; c.last_checked_at = r.checked_at; if (r.ok) { c.last_ok_at = r.checked_at; c.last_error = null; if (r.account_label) c.account_label = r.account_label; } else c.last_error = r.error; toast(r.ok ? 'Connection works' : r.message, 4000); }
+      catch (err) { toast(err.message); }
+      pill.replaceChildren(statusPill(c.status)); drawHealth(); drawActions();
+    } }, icon('check'), 'Check connection') : null,
+    linked ? h('button', { class: 'btn danger', onclick: async () => {
+      if (!(await confirmDialog(`Disconnect ${c.name}?`, 'Approx revokes its access with the provider where possible and deletes the saved sign-in. Conversations stop using it.', 'Disconnect', true))) return;
+      try { const r = await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); toast(r.revoked ? 'Disconnected and access revoked' : 'Disconnected'); connectorDetail(); } catch (err) { toast(err.message); }
+    } }, 'Disconnect') : null].filter(Boolean));
+  drawActions();
+  const pill = h('span', {}, statusPill(c.status));
+  body.replaceChildren(
+    h('div', { class: 'cx-head' }, h('span', { class: 'cx-ic big' }, icon(c.icon || 'link')), h('div', { class: 'grow' }, h('h2', {}, c.name), h('p', { class: 'muted' }, c.description), h('div', { class: 'cx-meta' }, pill, h('span', { class: 'muted small' }, c.category)))),
+    actions, health,
+    label('What Approx can access'),
+    h('ul', { class: 'cx-access' }, (c.access.length ? c.access : ['See the permissions below']).map((a) => h('li', {}, a))),
+    h('details', { class: 'cx-scopes' }, h('summary', {}, 'Exact permissions requested'), h('code', {}, (c.scopes_granted || c.scopes_requested.join(' ')))),
+    label('In conversations'),
+    h('p', { class: 'st-help' }, linked ? `Turned on in ${c.chats} conversation${c.chats === 1 ? '' : 's'}. Connectors are off by default: turn one on in a conversation from + → Connectors.` : 'Once connected, turn it on in a conversation from + → Connectors. It is never used in conversations where it is off.'),
+    ...(linked && c.tools.length ? toolLevels(c.id, c.tools) : c.tools.length ? [label('Tools'), h('ul', { class: 'cx-access' }, c.tools.map((t) => h('li', {}, h('strong', {}, t.name), ` — ${t.description}`)))] : []),
+    h('p', { class: 'st-help' }, 'Sign-in tokens are encrypted on the server and never sent to your browser.'));
+}
 // ------------------------------------------------------------------ Voice and dictation (screens 26–30)
 const VOICES = [['buttery', 'Buttery'], ['airy', 'Airy'], ['mellow', 'Mellow'], ['glassy', 'Glassy'], ['rounded', 'Rounded']];
 function voice() {
@@ -501,5 +564,5 @@ function voice() {
 // ------------------------------------------------------------------ router
 export const SETTINGS_X = {
   profile, billing, usage, notifications, reflect: () => reflect(), time: timeFocus, privacy, sharing, capabilities, code: codeSettings,
-  connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), voice,
+  connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), connector: connectorDetail, voice,
 };

@@ -10,7 +10,7 @@ import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js'
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
 import { BUILTIN_TOOLS } from '../connectors.js';
-import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant } from '../connectors.js';
+import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -96,17 +96,21 @@ export function registerConnectorRoutes(r) {
 
   r.get('/api/connectors', async (req, res, ctx) => {
     const u = requireUser(ctx);
-    const rows = await all('SELECT connector_id, status, account_label, created_at FROM connector_accounts WHERE user_id = ?', u.id);
+    const rows = await all('SELECT connector_id, status, account_label, scopes, expires_at, refresh_enc IS NOT NULL AS refreshable, last_checked_at, last_ok_at, last_error, created_at FROM connector_accounts WHERE user_id = ?', u.id);
+    const chats = new Map((await all('SELECT connector_key k, COUNT(*) n FROM chat_connectors WHERE user_id = ? GROUP BY connector_key', u.id)).map((x) => [x.k, Number(x.n)]));
     const ready = encryptionReady();
     sendJson(res, 200, {
       directory: CONNECTORS.map((c) => {
         const acc = rows.find((x) => x.connector_id === c.id);
-        return { id: c.id, name: c.name, description: c.description, icon: c.icon, status: acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
-          account_label: acc?.account_label || null, connected_at: acc?.created_at || null,
+        return { id: c.id, name: c.name, description: c.description, icon: c.icon, category: c.category || 'Other', access: c.access || [], scopes_requested: c.scopes,
+          status: acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
+          account_label: acc?.account_label || null, connected_at: acc?.created_at || null, scopes_granted: acc?.scopes || null,
+          token_expires_at: acc?.expires_at ?? null, refreshable: acc ? !!acc.refreshable : null,
+          last_checked_at: acc?.last_checked_at ?? null, last_ok_at: acc?.last_ok_at ?? null, last_error: acc?.last_error || null, chats: chats.get(c.id) || 0,
           tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description })) };
       }),
       custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
-        .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at })),
+        .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),
       custom_ready: true,
     });
   });
@@ -159,6 +163,36 @@ export function registerConnectorRoutes(r) {
       await audit(st.user_id, st.user_id, 'connector.connected', def.id, clientIp(req));
       done(`connected=${def.id}`);
     } catch { done(`connector_error=failed&id=${def.id}`); }
+  });
+
+  // Health check: a real, read-only call with the stored token (refreshed when it has expired). Only a successful call
+  // keeps the connection "connected"; a refused token marks it "expired" so the person is asked to reconnect.
+  r.post('/api/connectors/:id/check', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    await rateLimit(`conncheck:${u.id}`, 30, 3600_000);
+    const def = connectorDef(p.id); if (!def) throw notFound('Unknown connector');
+    const acc = await one('SELECT id, status FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, def.id);
+    if (!acc) throw notFound('Not connected');
+    const app = oauthApp(def);
+    const t = now();
+    const fail = async (status, code, message) => {
+      await run('UPDATE connector_accounts SET status = ?, last_checked_at = ?, last_error = ? WHERE id = ?', status, t, code, acc.id);
+      sendJson(res, 200, { ok: false, status, error: code, message, checked_at: t });
+    };
+    if (!app?.test) return fail(acc.status, 'needs_setup', `${def.name} is not set up on this server.`);
+    let token;
+    try { token = await connectorAccessToken(u.id, def.id); }
+    catch (e) { return fail(e.code === 'connector_reauth_required' ? 'expired' : acc.status, e.code || 'error', e.message); }
+    let r; let j = {};
+    try {
+      r = await fetch(app.test, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': 'Approx-AI' }, signal: AbortSignal.timeout(15_000) });
+      j = await r.json().catch(() => ({}));
+    } catch { return fail(acc.status, 'unreachable', `Could not reach ${def.name}. Try again later.`); }
+    if (r.status === 401 || r.status === 403 || j.ok === false) return fail('expired', 'refused', `${def.name} refused the stored access. Reconnect to continue.`);
+    if (!r.ok) return fail(acc.status, `http_${r.status}`, `${def.name} answered with an error (${r.status}). Try again later.`);
+    const label = def.test?.label ? String(def.test.label(j) || '').slice(0, 120) || null : null;
+    await run("UPDATE connector_accounts SET status = 'connected', last_checked_at = ?, last_ok_at = ?, last_error = NULL, account_label = COALESCE(?, account_label) WHERE id = ?", t, t, label, acc.id);
+    sendJson(res, 200, { ok: true, status: 'connected', account_label: label, checked_at: t });
   });
 
   r.delete('/api/connectors/:id', async (req, res, ctx, p) => {

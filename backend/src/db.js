@@ -828,6 +828,15 @@ async function migrate(c) {
     // SKILL.md skills: "use automatically when relevant" (progressive loading). Existing skills keep working as before (auto = 0).
     await apply('2027-02-skills-auto', [{ sql: 'ALTER TABLE skills ADD COLUMN auto INTEGER NOT NULL DEFAULT 0' }]);
   }
+  if (!applied.has('2027-03-connector-health')) {
+    // Connector health: when the connection was last checked with a real call, when it last worked, and the last
+    // error. Additive columns; existing connections keep their status.
+    await apply('2027-03-connector-health', [
+      { sql: 'ALTER TABLE connector_accounts ADD COLUMN last_checked_at INTEGER' },
+      { sql: 'ALTER TABLE connector_accounts ADD COLUMN last_ok_at INTEGER' },
+      { sql: 'ALTER TABLE connector_accounts ADD COLUMN last_error TEXT' },
+    ]);
+  }
   if (!applied.has('2027-02-tool-permissions')) {
     // Per-tool permission levels for connector tools (Always allow / Needs approval / Blocked) and the approvals a
     // "Needs approval" tool waits for. No row = Always allow (the behaviour before levels existed).

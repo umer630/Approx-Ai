@@ -116,6 +116,21 @@ test('connectors: directory with real statuses; OAuth connect → callback (stat
   const after1 = (await req('GET', '/api/connectors', { token: u.token })).data.directory.find((c) => c.id === 'github');
   assert.equal(after1.status, 'connected'); assert.equal(after1.account_label, 'octo-standin');
   assert.doesNotMatch(JSON.stringify(after1), /tok-/);
+  // Health check: a real call with the stored token; a token the provider no longer accepts → "expired", then reconnect.
+  const chk = (await req('POST', '/api/connectors/github/check', { token: u.token })).data;
+  assert.equal(chk.ok, true); assert.equal(chk.status, 'connected');
+  const h1 = (await req('GET', '/api/connectors', { token: u.token })).data.directory.find((c) => c.id === 'github');
+  assert.ok(h1.last_ok_at && h1.last_checked_at && !h1.last_error); assert.equal(h1.category, 'Development'); assert.ok(h1.access.length > 0);
+  const good = issuedToken; issuedToken = 'revoked-by-provider';
+  const chk2 = (await req('POST', '/api/connectors/github/check', { token: u.token })).data;
+  assert.equal(chk2.ok, false); assert.equal(chk2.status, 'expired');
+  const h2 = (await req('GET', '/api/connectors', { token: u.token })).data.directory.find((c) => c.id === 'github');
+  assert.equal(h2.status, 'expired', 'never shown as connected after a refused call'); assert.equal(h2.last_error, 'refused');
+  assert.equal((await req('POST', '/api/connectors/slack/check', { token: u.token })).status, 404, 'cannot check what is not connected');
+  const st2 = new URL((await req('POST', '/api/connectors/github/connect', { token: u.token })).data.authorize_url).searchParams.get('state');
+  assert.match((await fetch(`${BASE}/api/connectors/oauth/callback?code=good-code&state=${st2}`, { redirect: 'manual' })).headers.get('location'), /connected=github/, 'reconnect');
+  assert.notEqual(issuedToken, good);
+  assert.equal((await req('GET', '/api/connectors', { token: u.token })).data.directory.find((c) => c.id === 'github').status, 'connected');
   assert.equal((await req('DELETE', '/api/connectors/github', { token: u.token })).status, 200);
   assert.equal((await req('GET', '/api/connectors', { token: u.token })).data.directory.find((c) => c.id === 'github').status, 'available');
 });

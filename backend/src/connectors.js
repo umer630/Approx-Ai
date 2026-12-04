@@ -9,28 +9,28 @@ import { HttpError } from './http.js';
 // The registry. Adding a service = one entry here (+ its OAuth app credentials in the server environment).
 // env: prefix of <PREFIX>_CLIENT_ID / <PREFIX>_CLIENT_SECRET. test: a cheap authenticated call proving the token works.
 export const CONNECTORS = [
-  { id: 'google-drive', name: 'Google Drive', description: 'Search and read your Drive files', icon: 'folder', env: 'GOOGLE_OAUTH',
+  { id: 'google-drive', name: 'Google Drive', description: 'Search and read your Drive files', icon: 'folder', category: 'Productivity', access: ['See and download your Drive files (read only)'], env: 'GOOGLE_OAUTH',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
     scopes: ['https://www.googleapis.com/auth/drive.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://www.googleapis.com/drive/v3/about?fields=user', label: (j) => j.user?.emailAddress } },
-  { id: 'gmail', name: 'Gmail', description: 'Search and read your email', icon: 'mail', env: 'GOOGLE_OAUTH',
+  { id: 'gmail', name: 'Gmail', description: 'Search and read your email', icon: 'mail', category: 'Communication', access: ['Read your email messages and settings (read only)', 'Cannot send, delete or change email'], env: 'GOOGLE_OAUTH',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
     scopes: ['https://www.googleapis.com/auth/gmail.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile', label: (j) => j.emailAddress } },
-  { id: 'google-calendar', name: 'Google Calendar', description: 'See your events and availability', icon: 'calendar', env: 'GOOGLE_OAUTH',
+  { id: 'google-calendar', name: 'Google Calendar', description: 'See your events and availability', icon: 'calendar', category: 'Productivity', access: ['See your calendars and events (read only)', 'Cannot create or change events'], env: 'GOOGLE_OAUTH',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
     scopes: ['https://www.googleapis.com/auth/calendar.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1', label: () => 'Calendar' } },
   // Google Meet (Meet REST API v2): read-only access to the person's meeting spaces, conference records, participants
   // and transcripts. Only this scope is requested (plus the account's email to show which account is connected).
-  { id: 'google-meet', name: 'Google Meet', description: 'Meeting details, participants and transcripts', icon: 'meet', env: 'GOOGLE_OAUTH',
+  { id: 'google-meet', name: 'Google Meet', description: 'Meeting details, participants and transcripts', icon: 'meet', category: 'Communication', access: ['See your email address', 'Read meeting spaces, participants and transcripts (read only)'], env: 'GOOGLE_OAUTH',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
     scopes: ['openid', 'email', 'https://www.googleapis.com/auth/meetings.space.readonly'], extra: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false' },
     test: { url: 'https://openidconnect.googleapis.com/v1/userinfo', label: (j) => j.email } },
-  { id: 'github', name: 'GitHub', description: 'Repositories, issues and pull requests', icon: 'code', env: 'GITHUB_OAUTH',
+  { id: 'github', name: 'GitHub', description: 'Repositories, issues and pull requests', icon: 'code', category: 'Development', access: ['See your profile', 'Read and write your repositories, issues and pull requests (GitHub has no read-only repository scope)', 'Approx asks before any change when a tool is set to Needs approval'], env: 'GITHUB_OAUTH',
     authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', pkce: false,
     scopes: ['read:user', 'repo'], test: { url: 'https://api.github.com/user', label: (j) => j.login } },
-  { id: 'slack', name: 'Slack', description: 'Read channels and messages', icon: 'chat', env: 'SLACK_OAUTH',
+  { id: 'slack', name: 'Slack', description: 'Read channels and messages', icon: 'chat', category: 'Communication', access: ['List public channels', 'Read messages in public channels', 'See people in your workspace'], env: 'SLACK_OAUTH',
     authorize: 'https://slack.com/oauth/v2/authorize', token: 'https://slack.com/api/oauth.v2.access', pkce: false, scopeParam: 'user_scope',
     scopes: ['channels:read', 'channels:history', 'users:read'], test: { url: 'https://slack.com/api/auth.test', label: (j) => j.team } },
 ];
