@@ -60,6 +60,43 @@ for them at no cost to you. A cloud worker is only needed for people who have no
 plus the existing paired-device route for terminals. Expected cost: **under about $15/month**, no hosted browser
 account. Move to per-job micro-VMs or a hosted browser only if usage justifies it.
 
+## What changed since this was written (2026-12-04)
+
+**Tasks in Chat** now runs coding, browser-research, document and multi-step tasks **without a worker**: each request
+runs one real step (≤ 52 s) and the app requests the next one, with real timings recorded per step. This covers
+research, writing, GitHub reading and branch creation. A worker is still required for what that cannot do: driving a
+real browser (clicks, forms, JS-heavy pages), running code or tests, and jobs that must continue while no app is open.
+
+## Security comparison
+
+| Option | Isolation between jobs | Credentials exposure | Network control | Patching / ops burden | Notes |
+|---|---|---|---|---|---|
+| Paired device | The person's own machine; only their jobs | Device token only; OAuth tokens never leave the server | Person's own network | The person | Risk is limited to the person who paired it; already behind approvals |
+| Fly.io Machines | **Strong**: one Firecracker micro-VM per job possible | Fly secrets; per-machine env | Egress allow-list must be built (proxy or firewall rules) | Low (managed hosts, you maintain the image) | Best isolation for untrusted code |
+| Render worker | Weak by default: one container for all jobs → must sandbox inside (separate users, seccomp, no shared FS) | Render env vars | No built-in egress filter | Low | Simplest, but untrusted code shares a kernel and container |
+| Cloud Run jobs | Good: one container per task (gVisor sandbox) | Secret Manager | VPC egress controls available | Low | Per-task time limits; cold starts |
+| VPS | Only what you build (Docker/Firecracker yourself) | Files on the server | Full control (iptables) | **High**: OS patches, SSH hardening, monitoring | Cheapest; most responsibility |
+| Hosted browser | Provider isolates browsers | Session pages may contain user data at a third party | Provider's | None for the browser | Adds a data processor; check their DPA |
+
+Common rules for whichever is chosen: the worker never receives OAuth tokens in bulk (decrypts one per tool call),
+runs untrusted commands as an unprivileged user with CPU/memory/time limits, has an outbound allow-list, and every
+write action (form submit, git push) still waits for the person's approval in Approx.
+
+## Deployment plan (when you approve a provider — nothing is bought or created by me)
+
+1. **Migration**: additive `jobs` table (id, user_id, kind, status, step, heartbeat_at, attempt, parent_id, input, result, created_at).
+2. **Worker skeleton** in `worker/` (Node 22): poll → claim with a lease (`UPDATE … WHERE status='queued'`) → heartbeat
+   every 15 s → write results and `activity_events`. Tests: lease expiry → retry; cancel; crash/restart resumes.
+3. **Image**: Debian slim + Node 22 + Playwright Chromium; non-root user; read-only root FS; `/work` tmpfs per job.
+4. **Secrets** (set by you in the provider's secret store): `APPROX_DB_URL`, `APPROX_DB_TOKEN`, `APPROX_WORKER_KEY`,
+   `APPROX_CONNECTOR_KEY` (only if the worker must call connector tools).
+5. **Browser jobs**: Playwright against a local test site in CI first; screenshots as activity; form submits need approval.
+6. **Terminal jobs**: command allow-list + denied-command test; per-job timeout; no network unless the job's allow-list grants it.
+7. **App side**: "Background tasks are not available yet" until a worker heartbeat is seen; then Tasks in Chat offers
+   "Use cloud browser" / "Run tests" steps.
+8. **Rollout**: one machine, 2 concurrent jobs, your account only; then everyone. Rollback = stop the machine (the app
+   falls back to step-per-request tasks).
+
 ## What I need from you to start (nothing is done until you say so)
 
 1. Choose a provider (or "VPS" / "Fly.io" / "Render" / "Cloud Run") and create the account yourself; billing is your
