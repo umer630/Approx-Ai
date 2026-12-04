@@ -828,6 +828,16 @@ async function migrate(c) {
     // SKILL.md skills: "use automatically when relevant" (progressive loading). Existing skills keep working as before (auto = 0).
     await apply('2027-02-skills-auto', [{ sql: 'ALTER TABLE skills ADD COLUMN auto INTEGER NOT NULL DEFAULT 0' }]);
   }
+  if (!applied.has('2027-03-plugins')) {
+    // Plugins: installed packages (validated manifest, skills, commands, script inspection report) and the link from
+    // a skill to the plugin that provides it. Additive; existing skills keep plugin_id NULL.
+    await apply('2027-03-plugins', [
+      { sql: `CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, slug TEXT NOT NULL,
+        name TEXT NOT NULL, version TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', permissions TEXT NOT NULL DEFAULT '[]',
+        data TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (user_id, slug))` },
+      { sql: 'ALTER TABLE skills ADD COLUMN plugin_id TEXT' },
+    ]);
+  }
   if (!applied.has('2027-03-connector-health')) {
     // Connector health: when the connection was last checked with a real call, when it last worked, and the last
     // error. Additive columns; existing connections keep their status.

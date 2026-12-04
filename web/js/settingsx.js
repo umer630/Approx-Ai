@@ -101,7 +101,7 @@ export function settingsHome() {
       row({ ic: 'shield', title: 'Privacy', href: '#/settings/privacy' }), row({ ic: 'upload', title: 'Sharing', href: '#/settings/sharing' })),
     label('App'),
     group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
-      row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
+      row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
       tabRow, row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
     label('Agents'),
     group(row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' })),
@@ -561,8 +561,95 @@ function voice() {
   requestAnimationFrame(() => { const c = track.children[cur]; track.scrollLeft = c.offsetLeft - (track.clientWidth - c.offsetWidth) / 2; });
 }
 
+
+// ------------------------------------------------------------------ plugins (install from a file; no marketplace)
+const PERM_TEXT = (q) => q === 'skills' ? 'Add skills that Approx can use in your chats' : q === 'commands' ? 'Add /commands you can run in chat'
+  : q.startsWith('connector:') ? `Use your ${q.slice(10)} connector when you turn it on in a chat` : q;
+const RISK = { high: ['High risk', 'warn'], medium: ['Review', 'warn'], low: ['Low risk', ''], none: ['Nothing flagged', 'ok'] };
+const pickZip = () => new Promise((resolve) => {
+  const inp = h('input', { type: 'file', accept: '.zip,application/zip', hidden: true });
+  inp.addEventListener('change', () => { resolve(inp.files[0] || null); inp.remove(); }); document.body.append(inp); inp.click();
+});
+const sendZip = (path, file, method = 'POST') => api(path, { method, body: file, raw: true, headers: { 'Content-Type': 'application/zip' } });
+function scriptList(scripts, full = false) {
+  if (!scripts.length) return h('p', { class: 'muted' }, 'No scripts in this package.');
+  return group(scripts.map((x) => h('div', { class: 'st-row pl-script' }, h('span', { class: 'st-text' },
+    h('span', { class: 'st-title' }, x.path, ' ', h('span', { class: `cx-pill ${RISK[x.risk]?.[1] || ''}` }, RISK[x.risk]?.[0] || x.risk)),
+    x.findings.length ? h('ul', { class: 'pl-findings' }, x.findings.map((f) => h('li', {}, `${f.line ? `Line ${f.line}: ` : ''}${f.label}`))) : null,
+    full && x.source ? h('details', {}, h('summary', {}, 'View source'), h('pre', { class: 'pl-src' }, x.source)) : null))));
+}
+function pluginFailure(e) {
+  const errs = e.body?.error?.errors || [];
+  sheet('Package not accepted', (s) => s.append(...[h('p', {}, e.message), errs.length ? h('ul', { class: 'pl-findings' }, errs.map((x) => h('li', {}, x))) : null].filter(Boolean)));
+}
+async function installFlow(file) {
+  let r; try { r = await sendZip('/api/plugins/inspect', file); } catch (e) { pluginFailure(e); return; }
+  sheet(`Install ${r.manifest.name}?`, (s, close) => {
+    s.append(...[h('p', { class: 'muted' }, `Version ${r.manifest.version}${r.manifest.author ? ` · by ${r.manifest.author}` : ''}. ${r.manifest.description}`),
+      r.installed_version ? h('div', { class: 'alert' }, `Version ${r.installed_version} is already installed. Open it to update.`) : null,
+      label('It asks to'), group(r.manifest.permissions.map((q) => row({ ic: 'shield', title: PERM_TEXT(q) }))),
+      r.skills.length ? [label('Skills'), group(r.skills.map((x) => row({ ic: 'layers', title: x.name, sub: x.description })))] : null,
+      r.commands.length ? [label('Commands'), group(r.commands.map((c) => row({ ic: 'codebr', title: `/${c.name}`, sub: c.description })))] : null,
+      label('Scripts — inspected, never run'), scriptList(r.scripts),
+      r.warnings.length ? h('div', { class: 'alert' }, h('strong', {}, 'Check before enabling: '), r.warnings.join(' ')) : null,
+      h('p', { class: 'muted small' }, 'Installing stores the package switched off. Nothing in it is used until you review its permissions and enable it.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn grow', onclick: close }, 'Cancel'),
+        r.installed_version ? null : h('button', { class: 'btn primary grow', onclick: async (ev) => {
+          ev.currentTarget.disabled = true;
+          try { const x = await sendZip('/api/plugins', file); close(); toast(`${x.plugin.name} installed (off)`); go(`#/settings/plugin?id=${x.plugin.id}`); } catch (e) { close(); pluginFailure(e); }
+        } }, 'Install'))].flat().filter(Boolean));
+  });
+}
+async function plugins() {
+  sub('Plugins');
+  const list = h('div', {}, skel(2));
+  const install = async () => { const f = await pickZip(); if (f) installFlow(f); };
+  setMain(page('pl-page',
+    h('p', { class: 'muted' }, 'Plugins add skills and /commands to Approx. Install a package file (.zip with approx-plugin.json) that you trust. There is no public plugin marketplace.'),
+    h('button', { class: 'btn primary', onclick: install }, icon('upload'), ' Install from file'), list));
+  try {
+    const r = await api('/api/plugins');
+    list.replaceChildren(r.plugins.length ? group(r.plugins.map((x) => row({ ic: 'blocks', title: `${x.name} ${x.version}`, sub: x.description,
+      right: h('span', { class: `cx-pill ${x.enabled ? 'ok' : ''}` }, x.enabled ? 'On' : 'Off'), href: `#/settings/plugin?id=${x.id}` })))
+      : h('p', { class: 'muted' }, 'No plugins installed.'));
+  } catch (e) { list.replaceChildren(h('div', { class: 'alert' }, e.message, ' ', h('button', { class: 'btn', onclick: plugins }, 'Retry'))); }
+}
+async function pluginDetail() {
+  sub('Plugin', '#/settings/plugins');
+  const id = new URLSearchParams(location.hash.split('?')[1] || '').get('id');
+  setMain(page('pl-page', skel(3)));
+  let x; try { x = (await api(`/api/plugins/${encodeURIComponent(id)}`)).plugin; } catch (e) { setMain(page('pl-page', h('div', { class: 'alert' }, e.message))); return; }
+  setHeaderTitle(x.name);
+  const refresh = () => pluginDetail();
+  const enable = async () => {
+    const ok = await confirmDialog(`Enable ${x.name}?`, `${x.name} will be allowed to: ${x.permissions.map(PERM_TEXT).join('; ')}.`, 'Enable');
+    if (!ok) return;
+    try { await api(`/api/plugins/${x.id}/enable`, { method: 'POST', body: { accept_permissions: x.permissions } }); toast(`${x.name} enabled`); refresh(); } catch (e) { toast(e.message); }
+  };
+  const disable = async () => { try { await api(`/api/plugins/${x.id}/disable`, { method: 'POST' }); toast(`${x.name} disabled`); refresh(); } catch (e) { toast(e.message); } };
+  const update = async () => {
+    const f = await pickZip(); if (!f) return;
+    try { const r = await sendZip(`/api/plugins/${x.id}/package`, f, 'PUT'); toast(r.needs_approval ? `Updated to ${r.plugin.version}. It asks for new permissions, so it was switched off — review and enable it again.` : `Updated to ${r.plugin.version}`); refresh(); } catch (e) { pluginFailure(e); }
+  };
+  const remove = async () => {
+    if (!await confirmDialog(`Remove ${x.name}?`, 'Its skills and commands are removed from your account.', 'Remove', true)) return;
+    try { await api(`/api/plugins/${x.id}`, { method: 'DELETE' }); toast(`${x.name} removed`); go('#/settings/plugins'); } catch (e) { toast(e.message); }
+  };
+  setMain(page('pl-page pl-detail',
+    h('div', { class: 'cx-head' }, h('div', { class: 'grow' }, h('h2', {}, x.name), h('p', { class: 'muted' }, `Version ${x.version}${x.author ? ` · by ${x.author}` : ''}`)),
+      h('span', { class: `cx-pill ${x.enabled ? 'ok' : ''}` }, x.enabled ? 'On' : 'Off')),
+    h('p', {}, x.description),
+    h('div', { class: 'row wrap pl-actions' }, x.enabled ? h('button', { class: 'btn', onclick: disable }, 'Disable') : h('button', { class: 'btn primary', onclick: enable }, 'Review and enable'),
+      h('button', { class: 'btn', onclick: update }, 'Update from file'), h('button', { class: 'btn danger', onclick: remove }, 'Remove')),
+    label('Permissions'), group(x.permissions.map((q) => row({ ic: 'shield', title: PERM_TEXT(q) }))),
+    x.skills.length ? [label('Skills'), group(x.skills.map((sk) => row({ ic: 'layers', title: sk.name, sub: sk.description })))] : null,
+    x.commands.length ? [label('Commands'), group(x.commands.map((c) => row({ ic: 'codebr', title: `/${c.name}`, sub: c.description })))] : null,
+    label('Scripts — inspected, never run'), scriptList(x.scripts, true),
+    x.warnings.length ? h('div', { class: 'alert' }, x.warnings.join(' ')) : null));
+}
+
 // ------------------------------------------------------------------ router
 export const SETTINGS_X = {
   profile, billing, usage, notifications, reflect: () => reflect(), time: timeFocus, privacy, sharing, capabilities, code: codeSettings,
-  connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), connector: connectorDetail, voice,
+  connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), connector: connectorDetail, voice, plugins, plugin: pluginDetail,
 };

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "release-helper",
+  "name": "Release helper",
+  "version": "1.0.0",
+  "description": "A release checklist skill and a /release-notes command.",
+  "author": "Approx examples",
+  "permissions": ["skills", "commands"],
+  "skills": ["skills/checklist/SKILL.md"],
+  "commands": [{ "name": "release-notes", "description": "Draft release notes from what you paste", "prompt": "commands/release-notes.md" }]
+}

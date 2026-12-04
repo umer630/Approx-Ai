@@ -1,3 +1,4 @@
+import { pluginCommand } from './plugins.js';
 import { enforceRetention } from '../notify.js';
 import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, notFound, bad, forbidden, newId, startSse, HttpError, str, oneOf, clientIp } from '../http.js';
@@ -343,8 +344,12 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       const tools = !allowTools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
+      // A /command from an enabled plugin: its prompt template guides this one answer (shown as a status, never hidden).
+      const cmd = await pluginCommand(user.id, text);
+      if (cmd) emit('status', { stage: 'command', label: `Running /${cmd.name} from ${cmd.plugin}` });
+      const cmdSystem = cmd ? `The person ran the plugin command /${cmd.name} (from the plugin "${cmd.plugin}"). Follow these command instructions for this answer only:\n${cmd.prompt}${cmd.input ? '' : '\n(The person gave no extra input.)'}` : '';
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: [agent ? agentSystem(agent) : '', tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
+        systemExtra: [agent ? agentSystem(agent) : '', cmdSystem, tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
         onSkills: (sk) => { if (sk.loaded.length) emit('status', { stage: 'skills', label: `Using skill${sk.loaded.length > 1 ? 's' : ''}: ${sk.loaded.join(', ')}`, skills: sk.loaded }); }, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
     }

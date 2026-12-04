@@ -1,7 +1,7 @@
 // Workspace endpoints used by the Approx app shell: chat branching, app feedback, background tasks, usage details and
 // the signed-in person's own account activity. Every query is scoped to the caller (user_id = the session's user).
 import { one, all, run, now, tx, audit } from '../db.js';
-import { readJson, sendJson, bad, notFound, newId, str, clientIp } from '../http.js';
+import { readJson, sendJson, bad, notFound, newId, str, clientIp, HttpError } from '../http.js';
 import { requireUser, rateLimit } from '../security.js';
 import { usageSummary } from '../quota.js';
 import { parseSkillMd, toSkillMd, MAX_BODY } from '../skills.js';
@@ -11,7 +11,7 @@ const FEEDBACK_CATEGORIES = ['bug', 'idea', 'model_quality', 'billing', 'other']
 
 export function registerMeRoutes(r) {
   // ---- Skills: the person's own named instruction sets, switched on per chat ----
-  const skillView = (x) => ({ id: x.id, name: x.name, description: x.description, instructions: x.instructions, auto: !!x.auto, created_at: x.created_at, updated_at: x.updated_at });
+  const skillView = (x) => ({ id: x.id, name: x.name, description: x.description, instructions: x.instructions, auto: !!x.auto, plugin_id: x.plugin_id || null, created_at: x.created_at, updated_at: x.updated_at });
   r.get('/api/skills', async (req, res, ctx) => {
     const u = requireUser(ctx);
     sendJson(res, 200, { skills: (await all('SELECT * FROM skills WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', u.id)).map(skillView) });
@@ -52,6 +52,7 @@ export function registerMeRoutes(r) {
     const u = requireUser(ctx); const b = await readJson(req, 256 * 1024);
     const x = await one('SELECT * FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
     if (!x) throw notFound('Skill not found');
+    if (x.plugin_id) throw new HttpError(409, 'plugin_skill', 'This skill comes from a plugin. Manage it in Settings → Plugins.');
     const name = b.name !== undefined ? str(b.name, 'name', { min: 1, max: 60 }).trim() : x.name;
     const description = b.description !== undefined ? String(b.description).slice(0, 300).trim() : x.description;
     const instructions = b.instructions !== undefined ? str(b.instructions, 'instructions', { min: 3, max: MAX_BODY }).trim() : x.instructions;
@@ -62,8 +63,9 @@ export function registerMeRoutes(r) {
   });
   r.delete('/api/skills/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);
-    const x = await one('SELECT id FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
+    const x = await one('SELECT id, plugin_id FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
     if (!x) throw notFound('Skill not found');
+    if (x.plugin_id) throw new HttpError(409, 'plugin_skill', 'This skill comes from a plugin. Disable or remove the plugin in Settings → Plugins.');
     await run('DELETE FROM chat_skills WHERE skill_id = ? AND user_id = ?', p.id, u.id);
     await run('DELETE FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
     sendJson(res, 200, { ok: true });
