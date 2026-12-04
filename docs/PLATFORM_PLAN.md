@@ -5,7 +5,16 @@ Plugins / Team Assistant) and Approx Doc. Each of those prompts asks for **an au
 before building**, so nothing below has been built yet. Master Prompt 1 (voice, Android startup, animated logo, live
 activity) is implemented separately and reported in the final report.
 
-Status: **waiting for approval** (see "Decisions needed" at the end).
+Status (updated 2026-12-04):
+
+| Item | State |
+|---|---|
+| Approx Doc (sections, folders, upload/download/preview, editing, search, versions, archive/restore, sharing, save chats and replies, AI assistant with sources) | **Built and deployed** (libSQL in production; Supabase migration + RLS tested in Postgres, not applied to the live Supabase project) |
+| Sheets with a real formula engine | **Built and deployed** |
+| Per-tool permissions (Always allow / Needs approval / Blocked) | **Built and deployed** |
+| SKILL.md skills with progressive loading | **Built and deployed** |
+| Slides editor, connectors directory page, plugins | **Not built yet** (OAuth connectors themselves already exist) |
+| Phases C–D (long tasks, cloud browser, terminal) | **Waiting for your hosting decision** — see `docs/WORKER_PLAN.md` |
 
 ---
 
