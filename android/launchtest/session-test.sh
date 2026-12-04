@@ -16,7 +16,7 @@ EMAIL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['email'])
 PASS=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['password'])" "$ST/account.json")
 mode() { echo "$1" > "$ST/mode"; }
 dump() { adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml 2>/dev/null | tr -d '\r' > "$R/ui.xml"; }
-texts() { grep -oE '(text|content-desc)="[^"]+"' "$R/ui.xml" 2>/dev/null | sed -E 's/^[a-z-]+=//' | head -14 | tr '\n' ' '; }
+texts() { grep -oE '(text|content-desc)="[^"]+"' "$R/ui.xml" 2>/dev/null | sed -E 's/^[a-z-]+=//' | head -30 | tr '\n' ' '; }
 # wait_for <regex> <seconds>: poll the screen; prints the seconds it took; 1 if it never appeared.
 wait_for() { local re=$1 t=$2 s=$(date +%s)
   while [ $(( $(date +%s) - s )) -lt "$t" ]; do dump; if grep -qE "$re" "$R/ui.xml"; then echo $(( $(date +%s) - s )); return 0; fi; sleep 1; done; return 1; }
@@ -45,9 +45,21 @@ health() {   # <case>
   if grep -A3 "FATAL EXCEPTION" "$R/$c-logcat.txt" | grep -q "Process: $PKG"; then note "$c: FAIL — crash"; grep -A25 "FATAL EXCEPTION" "$R/$c-logcat.txt" | head -40; fail=1; fi
   grep -E "Skipped [0-9]{2,} frames" "$R/$c-logcat.txt" | head -3 | sed "s/^/[$LABEL session] $c: /"
 }
+fields() { python3 - "$R/ui.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+try: print(' | '.join('%s[%s]focused=%s' % (n.get('class').split('.')[-1], n.get('text'), n.get('focused')) for n in ET.parse(sys.argv[1]).iter('node') if 'EditText' in n.get('class', '')))
+except Exception as e: print('no dump', e)
+PY
+}
+diag() {   # what the server saw and what the app logged
+  echo "[$LABEL session] $1: local backend log (last 15):"; tail -15 "$ST/../local-backend.log" 2>/dev/null | sed "s/^/[$LABEL session] $1:   be: /"
+  local apid; apid=$(adb shell pidof $PKG | tr -d '\r')
+  [ -n "$apid" ] && adb logcat -d --pid="$apid" 2>/dev/null | grep -vE " (V|D) " | tail -20 | sed "s/^/[$LABEL session] $1:   app: /"
+  echo "[$LABEL session] $1: on screen: $(texts)"
+}
 cold() { adb shell am force-stop $PKG; adb logcat -c; note "$1: launch $(start)"; }
 expect() {   # <case> <regex> <seconds> <what>
-  local took; if took=$(wait_for "$2" "$3"); then note "$1: PASS — $4 after ${took}s"; else note "$1: FAIL — $4 not shown within $3s; on screen: $(texts)"; fail=1; return 1; fi
+  local took; if took=$(wait_for "$2" "$3"); then note "$1: PASS — $4 after ${took}s"; else note "$1: FAIL — $4 not shown within $3s; on screen: $(texts)"; fail=1; diag "$1"; return 1; fi
 }
 
 adb uninstall $PKG >/dev/null 2>&1
@@ -58,9 +70,12 @@ mode ok
 cold sign-in
 if expect sign-in 'text="Sign in"' 40 "sign-in screen (UI idle, inspectable)"; then
   tap class android.widget.EditText 0 && adb shell input text "$EMAIL"
-  dump; tap class android.widget.EditText 1 && adb shell input text "$PASS"
-  for i in 1 2 3 4; do dump; tap text 'Sign in' && break; adb shell input swipe 540 1400 540 500 300; done
-  expect sign-in 'Peace be upon you' 40 "home screen with the greeting"
+  dump; note "sign-in: after email: $(fields)"
+  tap class android.widget.EditText 1 && adb shell input text "$PASS"
+  dump; note "sign-in: after password: $(fields)"
+  for i in 1 2 3 4; do dump; if xy=$(center text 'Sign in'); then note "sign-in: tapping Sign in at $xy"; adb shell input tap $xy; break; fi; adb shell input swipe 540 1400 540 500 300; done
+  sleep 3; dump; note "sign-in: 3 s after tapping: $(texts)"
+  expect sign-in 'Peace be upon you' 40 "home screen with the greeting" || diag sign-in
 fi
 health sign-in
 
