@@ -14,6 +14,7 @@ import { runResearch } from '../research.js';
 import { generateImage, imageBackend, wantsImage } from '../imagegen.js';
 import { videoBackend, startVideo, checkVideo, downloadVideo, probeVideoModel } from '../videogen.js';
 import { recordCheck, claimCheck } from '../capchecks.js';
+import { mediaRoute, onlineWorkers, jobProgressView } from '../mediaworker.js';
 import { runChatTools } from '../chattools.js';
 import { readPrefs } from '../prefs.js';
 import { activity, bridge, normalizeUsage, providerLabel } from '../activity.js';
@@ -45,13 +46,17 @@ export function registerChatRoutes(r) {
     j = await advanceVideoJob(j);
     if (j.status === 'completed' && !j.file && j.file_id) {
       const f = await one('SELECT id, filename, size, mime FROM files WHERE id = ? AND user_id = ?', j.file_id, u.id);
-      if (f) j.file = { ...f, kind: 'video', generated: true, job_id: j.id };
+      if (f) j.file = { ...f, kind: j.kind || 'video', generated: true, job_id: j.id };
     }
     sendJson(res, 200, { job: jobView(j) });
   });
   // Free availability check (no generation is started — a video costs real money on a paid plan).
   r.get('/api/video/selftest', async (req, res) => {
-    if (!videoBackend()) { await recordCheck('video_generation', false, { error: 'video_generation_not_configured' }); return sendJson(res, 200, { ok: false, error: 'video_generation_not_configured' }); }
+    if (!videoBackend()) {
+      const w = await onlineWorkers('video');
+      if (w.length) { const done = await one("SELECT COUNT(*) n FROM video_jobs WHERE kind = 'video' AND provider = 'worker' AND status = 'completed'"); return sendJson(res, 200, { ok: true, provider: 'worker', workers_online: w.length, generation_verified: (done?.n || 0) > 0 }); }
+      await recordCheck('video_generation', false, { error: 'video_generation_not_configured' }); return sendJson(res, 200, { ok: false, error: 'video_generation_not_configured' });
+    }
     const c = await claimCheck('video_probe', 6 * 3600_000);
     if (!c.claimed) return sendJson(res, 200, { cached: true, ...(c.last?.detail || {}), ok: c.last?.ok ?? false });
     await rateLimit('video-selftest', 6, 3_600_000);
@@ -310,7 +315,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     let result;
     let asstAttachments = [];
     if (kind === 'image') {
-      result = await imageTurn({ user, chat, text, emit, signal: abort.signal });
+      result = await imageTurn({ user, chat, text, emit, signal: abort.signal, messageId: asstId });
       asstAttachments = result.images;
     } else if (kind === 'video') {
       result = await videoTurn({ user, chat, text, emit, messageId: asstId });
@@ -395,10 +400,24 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   }
 }
 
+/** Image or video made by the self-hosted media worker: queued here, picked up by the worker, followed by the app. */
+async function workerTurn({ user, chat, text, emit, messageId, kind }) {
+  const id = newId(kind === 'image' ? 'img_' : 'vid_'); const t = now();
+  await run(`INSERT INTO video_jobs (id,user_id,chat_id,message_id,prompt,model,operation,status,created_at,updated_at,checked_at,kind,provider,stage,progress,options)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, user.id, chat.id, messageId, text.slice(0, 2000), null, null, 'running', t, t, t, kind, 'worker', 'queued', null, '{}');
+  const att = { kind: `${kind}_job`, job_id: id, status: 'running', generated: true, started_at: t, provider: 'worker' };
+  emit(kind === 'image' ? 'image_job' : 'video', { job: att });
+  emit('status', { stage: kind, label: kind === 'image' ? 'Image queued on the Approx media worker' : 'Video queued on the Approx media worker' });
+  const what = kind === 'image' ? 'image' : 'video';
+  return { text: `Your ${what} is being made by the Approx media worker. Progress shows below${kind === 'video' ? '; a short video usually takes a few minutes on a free GPU' : ''}, and it appears here when it is ready.`,
+    route: null, usage: { prompt_tokens: 0, completion_tokens: 0 }, refused: false, attachments: [], memorySaved: null, images: [att] };
+}
 /** Video request: starts a real provider job; the reply carries the job, which the app follows until the video is ready. */
 async function videoTurn({ user, chat, text, emit, messageId }) {
-  if (!videoBackend()) throw new HttpError(503, 'video_generation_not_configured', 'Video generation is not set up on this server (no video service is configured).');
+  const route = await mediaRoute('video');
+  if (!route) throw new HttpError(503, 'video_generation_not_configured', 'Video generation is not set up on this server: no video service is configured and no Approx media worker is online.');
   await rateLimit(`videogen:${user.id}`, 10, 86_400_000);
+  if (route.provider === 'worker') return workerTurn({ user, chat, text, emit, messageId, kind: 'video' });
   emit('status', { stage: 'video', label: 'Starting video generation' });
   let started;
   try { started = await startVideo(text); }   // provider refusals (plan, quota, policy) surface here, before anything is saved
@@ -423,10 +442,14 @@ export async function advanceVideoJob(job) {
   if (!claim?.changes) return job;
   const fail = async (msg) => {
     await run("UPDATE video_jobs SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", msg, now(), job.id);
-    await setJobAttachment(job, { kind: 'video_job', job_id: job.id, status: 'failed', error: msg, generated: true });
-    if (!/content policy|declined|filtered/i.test(msg)) await recordCheck('video_generation', false, { error: 'video_generation_failed', message: msg });
+    await setJobAttachment(job, { kind: `${job.kind || 'video'}_job`, job_id: job.id, status: 'failed', error: msg, generated: true });
+    if (!/content policy|declined|filtered/i.test(msg)) await recordCheck(`${job.kind || 'video'}_generation`, false, { provider: job.provider || 'native', error: 'generation_failed', message: msg });
     return { ...job, status: 'failed', error: msg };
   };
+  if (job.provider === 'worker') {
+    if (t - job.created_at > 30 * 60_000) return fail(job.stage === 'queued' ? 'No Approx media worker picked this up within 30 minutes (the worker is offline).' : 'The media worker did not finish within 30 minutes.');
+    return job;   // the worker reports progress and uploads the result itself
+  }
   if (t - job.created_at > 30 * 60_000) return fail('The video took too long and was stopped (over 30 minutes).');
   let st;
   try { st = await checkVideo(job.operation); } catch (e) {
@@ -448,10 +471,10 @@ export async function advanceVideoJob(job) {
   await run("UPDATE video_jobs SET status = 'completed', file_id = ?, updated_at = ? WHERE id = ?", fid, now(), job.id);
   const att = { id: fid, filename, kind: 'video', size: data.length, mime: 'video/mp4', generated: true, job_id: job.id };
   await setJobAttachment(job, att);
-  await recordCheck('video_generation', true, { bytes: data.length, elapsed_ms: now() - job.created_at });   // real evidence: a video was made
+  await recordCheck('video_generation', true, { provider: 'native', bytes: data.length, elapsed_ms: now() - job.created_at });   // real evidence: a video was made
   return { ...job, status: 'completed', file_id: fid, file: att };
 }
-async function setJobAttachment(job, att) {
+export async function setJobAttachment(job, att) {
   if (!job.message_id) return;
   const m = await one('SELECT attachments FROM messages WHERE id = ? AND user_id = ?', job.message_id, job.user_id);
   if (!m) return;
@@ -460,12 +483,14 @@ async function setJobAttachment(job, att) {
   if (i >= 0) list[i] = att; else list.push(att);
   await run('UPDATE messages SET attachments = ? WHERE id = ?', JSON.stringify(list), job.message_id);
 }
-const jobView = (j) => ({ id: j.id, status: j.status, error: j.error || null, created_at: j.created_at, updated_at: j.updated_at, file: j.file || null, file_id: j.file_id || null });
+const jobView = (j) => ({ id: j.id, status: j.status, error: j.error || null, created_at: j.created_at, updated_at: j.updated_at, file: j.file || null, file_id: j.file_id || null, ...jobProgressView(j) });
 
 /** Image request: real generation, stored as the person's own file and attached to the reply. */
-async function imageTurn({ user, chat, text, emit, signal }) {
-  if (!imageBackend()) throw new HttpError(503, 'image_generation_not_configured', 'Image generation is not set up on this server (no image service is configured).');
+async function imageTurn({ user, chat, text, emit, signal, messageId }) {
+  const route = await mediaRoute('image');
+  if (!route) throw new HttpError(503, 'image_generation_not_configured', 'Image generation is not set up on this server: no image service is configured and no Approx media worker is online.');
   await rateLimit(`imagegen:${user.id}`, 30, 86_400_000);
+  if (route.provider === 'worker') return workerTurn({ user, chat, text, emit, messageId, kind: 'image' });
   emit('status', { stage: 'image', label: 'Generating image' });
   const t0 = Date.now();
   const img = await generateImage(text, { signal });

@@ -17,6 +17,18 @@ import { complete } from '../engine.js';
 import { config, VERSIONS } from '../config.js';
 
 const WORKER_ONLINE_MS = 120_000;
+/** Image/video capability status for the back end in use now, from real evidence made by THAT back end. */
+async function mediaStatus(kind, lastCheck, statusFrom) {
+  const { mediaRoute: route } = await import('../mediaworker.js');
+  const { providerLabel } = await import('../imagegen.js');
+  const r = await route(kind);
+  if (!r) return { status: 'not_available', provider: null, detail: kind === 'image' ? 'No image service is configured and no Approx media worker is online' : 'No video service is configured and no Approx media worker is online' };
+  const check = await lastCheck(`${kind}_generation`);
+  // A verdict about another back end (e.g. the old server model service) says nothing about this one.
+  const same = check && (check.detail?.provider || 'native') === r.provider;
+  const st = statusFrom(same ? check : null, kind === 'video' || r.provider === 'worker' ? 30 * 24 * 3600_000 : 24 * 3600_000);
+  return { ...st, provider: r.provider, provider_label: providerLabel(r.provider) };
+}
 const LOG_TAIL_BYTES = 64 * 1024;
 const JOB_ACTIVE = ['queued', 'running', 'stop_requested'];
 
@@ -103,9 +115,9 @@ export function registerPlatformRoutes(r) {
           connectors: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_connectors: true,
           status: {
             image_understanding: vision,
-            image_generation: imageBackend() ? statusFrom(await lastCheck('image_generation')) : { status: 'not_available', detail: 'No image service is configured' },
+            image_generation: await mediaStatus('image', lastCheck, statusFrom),
             research: statusFrom(await lastCheck('research')),
-            video_generation: (await import('../videogen.js')).videoBackend() ? statusFrom(await lastCheck('video_generation'), 30 * 24 * 3600_000) : video ? { status: 'available' } : { status: 'not_available', detail: 'No video generation service is configured' },
+            video_generation: await (async () => { const v = await mediaStatus('video', lastCheck, statusFrom); return v.status === 'not_available' && video ? { status: 'available' } : v; })(),
             connectors: { ...statusFrom(await lastCheck('connectors')), oauth_services: CONNECTORS.filter((c) => oauthApp(c) && encryptionReady()).length, custom_mcp: true },
           },
         };

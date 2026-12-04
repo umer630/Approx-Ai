@@ -34,6 +34,7 @@ import { registerMeetRoutes } from './routes/meet.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
+import { registerMediaWorkerRoutes } from './routes/mediaworker.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
@@ -67,6 +68,7 @@ export function buildRouter() {
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);
+  registerMediaWorkerRoutes(r);
   registerTaskRoutes(r);
   registerAccountRoutes(r);
   registerWorkspaceRoutes(r);

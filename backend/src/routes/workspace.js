@@ -157,7 +157,10 @@ export function registerWorkspaceRoutes(r) {
   // Image generation self-test (no sign-in): one fixed prompt through the real image service, at most every 6 hours
   // (the image itself is not returned). Its result is what the Capabilities page shows.
   r.get('/api/image/selftest', async (req, res, ctx) => {
-    if (!imageBackend()) { await recordCheck('image_generation', false, { error: 'image_generation_not_configured', message: 'No image service is configured' }); return sendJson(res, 200, { ok: false, error: 'image_generation_not_configured' }); }
+    const route = await (await import('../mediaworker.js')).mediaRoute('image');
+    if (!route) { await recordCheck('image_generation', false, { error: 'image_generation_not_configured', message: 'No image service is configured' }); return sendJson(res, 200, { ok: false, error: 'image_generation_not_configured' }); }
+    // The media worker is verified by the real images it makes for people (no unattended test job is queued on it).
+    if (route.provider === 'worker') return sendJson(res, 200, { ok: true, provider: 'worker', note: 'Images are made by the online Approx media worker.' });
     const c = await claimCheck('image_generation', 6 * 3600_000);
     if (!c.claimed) return sendJson(res, 200, { cached: true, ok: c.last?.ok ?? false, ...(c.last?.detail || {}) });
     await rateLimit('image-selftest', 6, 3_600_000);
@@ -167,8 +170,8 @@ export function registerWorkspaceRoutes(r) {
       const img = await generateImage('A simple flat illustration of a green leaf on a white background.');
       const png = img.data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
       const jpg = img.data[0] === 0xff && img.data[1] === 0xd8;
-      value = { ok: (png || jpg || img.mime === 'image/webp') && img.data.length > 1000, mime: img.mime, bytes: img.data.length, elapsed_ms: Date.now() - t0 };
-    } catch (e) { value = { ok: false, error: e.code || 'error', message: e.message, upstream_status: e.extra?.upstream_status, upstream_detail: e.extra?.upstream_detail, elapsed_ms: Date.now() - t0 }; }
+      value = { ok: (png || jpg || img.mime === 'image/webp') && img.data.length > 1000, provider: route.provider, mime: img.mime, bytes: img.data.length, elapsed_ms: Date.now() - t0 };
+    } catch (e) { value = { ok: false, provider: route.provider, error: e.code || 'error', message: e.message, upstream_status: e.extra?.upstream_status, upstream_detail: e.extra?.upstream_detail, elapsed_ms: Date.now() - t0 }; }
     await recordCheck('image_generation', value.ok, value);
     sendJson(res, 200, value);
   });

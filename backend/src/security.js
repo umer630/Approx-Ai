@@ -180,7 +180,7 @@ export function requireScope(ctx, scope) {
 
 // Privileged API-key scopes (training worker, artifact import): only admins may hold them, and the
 // owner's role is re-checked on every call so a demoted account loses the capability immediately.
-export const PRIVILEGED_SCOPES = ['training:worker', 'registry:import'];
+export const PRIVILEGED_SCOPES = ['training:worker', 'registry:import', 'media:worker'];
 export function requirePrivileged(ctx, scope) {
   // An admin session, or a scoped API key owned by an administrator (training worker / CI artifact import).
   if (ctx.admin) return ctx.admin.user;

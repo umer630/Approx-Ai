@@ -843,6 +843,16 @@ async function migrate(c) {
     // Conference start/end from the Meet API, for the meeting's date and duration. Additive, nullable.
     await apply('2027-03-meeting-times', [{ sql: 'ALTER TABLE meetings ADD COLUMN conference_start INTEGER' }, { sql: 'ALTER TABLE meetings ADD COLUMN conference_end INTEGER' }]);
   }
+  if (!applied.has('2027-03-reflections')) {
+    // Reflect: saved reflections (a headline and a few paragraphs written from the person's own chats in a period),
+    // so they can be reopened, read aloud and deleted. Additive.
+    await apply('2027-03-reflections', [
+      { sql: `CREATE TABLE IF NOT EXISTS reflections (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, range TEXT NOT NULL,
+        period_start INTEGER NOT NULL, period_end INTEGER NOT NULL, headline TEXT NOT NULL, body TEXT NOT NULL, themes TEXT NOT NULL DEFAULT '[]',
+        chats_considered INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_reflections_user ON reflections(user_id, created_at)' },
+    ]);
+  }
   if (!applied.has('2027-03-plugins')) {
     // Plugins: installed packages (validated manifest, skills, commands, script inspection report) and the link from
     // a skill to the plugin that provides it. Additive; existing skills keep plugin_id NULL.
@@ -851,6 +861,21 @@ async function migrate(c) {
         name TEXT NOT NULL, version TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', permissions TEXT NOT NULL DEFAULT '[]',
         data TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (user_id, slug))` },
       { sql: 'ALTER TABLE skills ADD COLUMN plugin_id TEXT' },
+    ]);
+  }
+  if (!applied.has('2027-03-media-jobs')) {
+    // Media jobs: video_jobs also carries images made by the self-hosted media worker (kind), the provider that runs
+    // it, the worker's reported progress/stage, and claim bookkeeping. Additive; existing rows are provider videos.
+    await apply('2027-03-media-jobs', [
+      { sql: "ALTER TABLE video_jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'video'" },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN provider TEXT' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN progress INTEGER' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN stage TEXT' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN worker_id TEXT' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN claimed_at INTEGER' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0' },
+      { sql: 'ALTER TABLE video_jobs ADD COLUMN options TEXT' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_video_jobs_queue ON video_jobs(provider, status, created_at)' },
     ]);
   }
   if (!applied.has('2027-03-connector-health')) {
