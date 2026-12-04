@@ -210,10 +210,19 @@ public class MainActivity extends Activity {
     void saveServer(String s) { store.put("server", s); store.put("server_for_build", bakedServer()); }
 
     @Override
+    protected void onPause() {
+        // Leaving the app ends a recording (the microphone is released) and transcribes what was said so far.
+        if (vrec != null) finishVoice();
+        if (listening) stopListening();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         // Stop every timer/callback of this activity (background checks, countdowns, polling) before the pool goes away.
         ui.removeCallbacksAndMessages(null);
         if (recognizer != null) recognizer.destroy();
+        if (vrec != null) { vrec.cancel(); vrec = null; }   // never keep the microphone after the screen is gone
         pool.shutdownNow();
         super.onDestroy();
     }
@@ -1414,9 +1423,9 @@ public class MainActivity extends Activity {
         micBtn.setContentDescription("Voice input");
         micBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { onMic(); } });
         // Hold to talk: press and hold the mic, release to stop (a short tap still toggles dictation).
-        micBtn.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { if (!listening) onMic(); return true; } });
+        micBtn.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) { if (!listening && vrec == null) onMic(); return true; } });
         micBtn.setOnTouchListener(new View.OnTouchListener() { public boolean onTouch(View v, android.view.MotionEvent e) {
-            if (e.getAction() == android.view.MotionEvent.ACTION_UP && e.getEventTime() - e.getDownTime() > 500 && listening) stopListening();
+            if (e.getAction() == android.view.MotionEvent.ACTION_UP && e.getEventTime() - e.getDownTime() > 500) { if (vrec != null) finishVoice(); else if (listening) stopListening(); }
             return false;
         } });
         LinearLayout.LayoutParams miclp = new LinearLayout.LayoutParams(-2, -2); miclp.rightMargin = dp(8);
@@ -1440,17 +1449,118 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ voice input (device speech → text)
+    // Tap the mic → record → tap again → the recording is transcribed on the server and the text is added to the composer
+    // (never sent automatically). The phone's own recognizer is used only when the server reports transcription is off.
+    VoiceRecorder vrec;               // non-null while recording
+    boolean transcribing;
+    byte[] lastWav;                   // kept after a failed transcription so Retry resends the same audio
+    Boolean serverStt;                // null = not known yet; false = server transcription is not configured
+    CharSequence noteBefore;
+    long voiceStarted;
+
     void onMic() {
+        if (transcribing) return;
+        if (vrec != null) { finishVoice(); return; }
         if (listening) { stopListening(); return; }
-        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
-            toast("No speech recognizer is available on this device. You can still type your message.");
-            return;
-        }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
             return;
         }
-        startListening();
+        beginVoice();
+    }
+
+    void beginVoice() {
+        if (prompt == null) return;
+        if (Boolean.FALSE.equals(serverStt)) {   // server transcription is not configured: the device recognizer, if any
+            if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { toast("Voice transcription is not available right now. You can still type your message."); return; }
+            startListening();
+            return;
+        }
+        final VoiceRecorder r = new VoiceRecorder();
+        boolean ok = r.start(new VoiceRecorder.Listener() { public void limitReached() {
+            ui.post(new Runnable() { public void run() { if (vrec == r) { toast("Recordings are limited to 100 seconds; transcribing what you said."); finishVoice(); } } });
+        } });
+        if (!ok) { toast("The microphone is not available. Another app may be using it."); return; }
+        vrec = r; voiceStarted = android.os.SystemClock.uptimeMillis();
+        if (usageNote != null) { noteBefore = usageNote.getText(); usageNote.setTextColor(0xFFB42318); }
+        setMicState("⏹", "Stop recording");
+        voiceTick();
+    }
+
+    void voiceTick() {
+        if (vrec == null || usageNote == null) return;
+        long s = (android.os.SystemClock.uptimeMillis() - voiceStarted) / 1000;
+        usageNote.setText("● Recording " + (s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) + " — tap ⏹ to stop");
+        ui.postDelayed(new Runnable() { public void run() { voiceTick(); } }, 500);
+    }
+
+    void restoreNote() {
+        if (usageNote != null && noteBefore != null) { usageNote.setText(noteBefore); usageNote.setTextColor(MUTED); }
+    }
+
+    /** Stop recording and transcribe what was said. */
+    void finishVoice() {
+        final VoiceRecorder r = vrec; if (r == null) return;
+        vrec = null;
+        final byte[] wav = r.stop();
+        long ms = r.durationMs();
+        if (ms < 600) { restoreNote(); setMicState("🎤", "Voice input"); toast("That recording was too short. Tap the microphone, speak, then tap stop."); return; }
+        if (r.peak() < 300) { restoreNote(); setMicState("🎤", "Voice input"); toast("No sound reached the microphone. Check that it isn't muted or blocked, then try again."); return; }
+        transcribe(wav);
+    }
+
+    void cancelVoice() {
+        if (vrec != null) { vrec.cancel(); vrec = null; restoreNote(); setMicState("🎤", "Voice input"); }
+    }
+
+    void transcribe(final byte[] wav) {
+        lastWav = wav; transcribing = true;
+        setMicState("…", "Transcribing");
+        if (usageNote != null) { usageNote.setTextColor(MUTED); usageNote.setText("Transcribing…"); }
+        pool.execute(new Runnable() { public void run() {
+            String text = null; Api.ApiException err = null;
+            try { text = api.transcribe(wav); } catch (Api.ApiException e) { err = e; }
+            final String t = text; final Api.ApiException x = err;
+            ui.post(new Runnable() { public void run() {
+                if (isDestroyed()) return;
+                transcribing = false; restoreNote(); setMicState("🎤", "Voice input");
+                if (t != null) { serverStt = true; lastWav = null; insertTranscript(t); return; }
+                voiceFailed(x);
+            } });
+        } });
+    }
+
+    /** The transcript goes after whatever is in the composer now (typed text is kept); the cursor ends after it. */
+    void insertTranscript(String t) {
+        if (prompt == null) return;
+        String cur = prompt.getText().toString();
+        String joined = cur.trim().isEmpty() ? t : cur.replaceAll("\\s+$", "") + " " + t;
+        prompt.setText(joined);
+        prompt.setSelection(joined.length());
+        prompt.requestFocus();
+    }
+
+    void voiceFailed(Api.ApiException e) {
+        if (e.status == 401 && user != null) { logoutLocal(); toast("Session expired. Please sign in again."); return; }
+        if (e.status == 503 && "voice_unavailable".equals(e.code)) {
+            serverStt = false; lastWav = null;
+            if (android.speech.SpeechRecognizer.isRecognitionAvailable(this)) toast("Server transcription is off. Tap the microphone again to use this phone's speech recognition.");
+            else toast("Voice transcription is not available right now. You can still type your message.");
+            return;
+        }
+        String msg = "no_speech".equals(e.code) ? "No speech was recognised in that recording. Try speaking a little closer to the microphone."
+                : e.getMessage();
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                .setTitle("Couldn't transcribe")
+                .setMessage(msg)
+                .setPositiveButton("Retry", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { if (lastWav != null) transcribe(lastWav); } })
+                .setNeutralButton("Record again", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { lastWav = null; onMic(); } })
+                .setNegativeButton("Close", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { lastWav = null; } })
+                .show();
+    }
+
+    void setMicState(final String glyph, final String desc) {
+        if (micBtn != null) { micBtn.setText(glyph); micBtn.setContentDescription(desc); }
     }
 
     SecureStore store() { return store; }
@@ -1486,7 +1596,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (req == REQ_MIC) {
-            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) startListening();
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) beginVoice();
             else toast("Microphone permission is needed for voice. You can still type.");
         }
     }
@@ -1787,7 +1897,7 @@ void helpFeedback() {
     String pendingTool = null;   // API 1.15: "research" or "image" for the next message
 
     void plusMenu() {
-        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research the web (next message)", "Create an image (next message)"};
+        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research the web (next message)", "Create an image (next message)", "Voice input"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
                 .setTitle("Add to message")
                 .setItems(items, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
@@ -1798,6 +1908,7 @@ void helpFeedback() {
                         case 3: pick("application/vnd.openxmlformats-officedocument.wordprocessingml.document"); break;
                         case 5: pick("text/*"); break;
                         case 6: pendingTool = "research"; toast("Research is on for your next message"); break;
+                        case 8: onMic(); break;
                         default: pendingTool = "image"; toast("Describe the image you want");
                     }
                 } }).show();

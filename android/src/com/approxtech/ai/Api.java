@@ -170,6 +170,32 @@ public class Api {
     public JSONObject patch(String path, JSONObject body) throws ApiException { return request("PATCH", path, body); }
     public JSONObject delete(String path) throws ApiException { return request("DELETE", path, null); }
 
+    /** Speech → text on the server (POST /api/voice/transcribe, raw WAV body). Returns the recognised text. */
+    public String transcribe(byte[] wav) throws ApiException {
+        HttpURLConnection c = null;
+        try {
+            c = open("POST", "/api/voice/transcribe");
+            c.setReadTimeout(60000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "audio/wav");   // buffered (≤ 3.2 MB) so error bodies stay readable
+            OutputStream os = c.getOutputStream();
+            os.write(wav);
+            os.close();
+            int status = c.getResponseCode();
+            String text = readAll(status >= 400 ? c.getErrorStream() : c.getInputStream());
+            if (status >= 400) throw toError(status, text);
+            String t = new JSONObject(text).optString("text", "").trim();
+            if (t.isEmpty()) throw new ApiException(422, "no_speech", "No speech was recognised.");
+            return t;
+        } catch (IOException e) {
+            throw networkError(e);
+        } catch (JSONException e) {
+            throw new ApiException(0, "bad_response", "Unexpected server response");
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     public JSONObject upload(String filename, byte[] data) throws ApiException { return upload(filename, data, null); }
 
     /** Upload; with a session ID the file belongs to that Work / Code / Education session (X-Session-Id). */

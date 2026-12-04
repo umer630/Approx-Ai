@@ -51,6 +51,14 @@ jobs:
           export PATH="$BT:$PATH"
           ANDROID_JAR="$ANDROID_JAR" APPROX_SERVER_URL=http://10.0.2.2:8787 bash build.sh
           cp build/ApproxAI-Online-debug.apk "$GITHUB_WORKSPACE/android/build/ApproxAI-LocalTest-debug.apk"
+      - name: Virtual microphone (PulseAudio null sink) + a speech recording to play into it
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq pulseaudio pulseaudio-utils espeak-ng >/dev/null
+          pulseaudio --start --exit-idle-time=-1 --daemonize=yes
+          pactl load-module module-null-sink sink_name=vmic rate=48000 >/dev/null
+          pactl set-default-sink vmic && pactl set-default-source vmic.monitor
+          espeak-ng -s 140 -w "$RUNNER_TEMP/speech.wav" "Please summarise the quarterly report for the board meeting on Thursday."
+          pactl info | grep -E "Default (Sink|Source)"; ls -l "$RUNNER_TEMP/speech.wav"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -62,8 +70,9 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash android/launchtest/run-all.sh android/build/ApproxAI-Online-debug.apk android/build/ApproxAI-LocalTest-debug.apk launch-out api${{ matrix.api }} ${{ runner.temp }}/lb
+          # Host audio on: the emulator microphone is the PulseAudio virtual microphone above.
+          emulator-options: -no-window -gpu swiftshader_indirect -allow-host-audio -no-boot-anim -no-snapshot
+          script: bash android/launchtest/run-all.sh android/build/ApproxAI-Online-debug.apk android/build/ApproxAI-LocalTest-debug.apk launch-out api${{ matrix.api }} ${{ runner.temp }}/lb ${{ runner.temp }}/speech.wav
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -71,3 +80,4 @@ jobs:
           path: |
             launch-out
             ${{ runner.temp }}/local-backend.log
+            ${{ runner.temp }}/lb/stt.jsonl

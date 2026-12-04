@@ -15,6 +15,29 @@ process.env.APPROX_DATA_DIR = path.join(state, 'data');
 process.env.APPROX_ENV = 'test';
 process.env.APPROX_DEV_PROVIDER = '1';
 
+// Speech-model stand-in for the voice test: it checks the audio the app really recorded on the emulator microphone
+// (a WAV, 16 kHz mono, with sound) and logs what it got to <state-dir>/stt.jsonl. Only recordings that contain sound
+// get the fixed sentence back; silence gets [[NO_SPEECH]] (the real server then answers 422 no_speech).
+const stt = http.createServer(async (q, s) => {
+  const c = []; for await (const x of q) c.push(x);
+  let info = {};
+  try {
+    const part = JSON.parse(Buffer.concat(c).toString()).contents[0].parts.find((p) => p.inline_data);
+    const a = Buffer.from(part.inline_data.data, 'base64');
+    info = { mime: part.inline_data.mime_type, riff: a.slice(0, 4).toString() === 'RIFF' && a.slice(8, 12).toString() === 'WAVE',
+      rate: a.readUInt32LE(24), channels: a.readUInt16LE(22), seconds: (a.length - 44) / 32000, peak: 0 };
+    for (let i = 44; i + 1 < a.length; i += 2) info.peak = Math.max(info.peak, Math.abs(a.readInt16LE(i)));
+  } catch (e) { info = { error: String(e) }; }
+  fs.appendFileSync(path.join(state, 'stt.jsonl'), JSON.stringify(info) + '\n');
+  const heard = info.riff && info.peak > 1000;
+  s.writeHead(200, { 'content-type': 'application/json' });
+  s.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: heard ? 'Please summarise the quarterly report.' : '[[NO_SPEECH]]' }] } }] }));
+});
+await new Promise((r) => stt.listen(0, '127.0.0.1', r));
+process.env.STT_URL = `http://127.0.0.1:${stt.address().port}/v1beta`;
+process.env.STT_KEY = 'stand-in-not-a-key';
+process.env.STT_MODEL = 'stand-in';
+
 const backend = new URL('../../backend/', import.meta.url);
 const { startFakeSupabase } = await import(new URL('test/fake-supabase.js', backend));
 const supabase = await startFakeSupabase();
