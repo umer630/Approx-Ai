@@ -344,7 +344,8 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: [agent ? agentSystem(agent) : '', tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
+        systemExtra: [agent ? agentSystem(agent) : '', tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
+        onSkills: (sk) => { if (sk.loaded.length) emit('status', { stage: 'skills', label: `Using skill${sk.loaded.length > 1 ? 's' : ''}: ${sk.loaded.join(', ')}`, skills: sk.loaded }); }, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
     }
     const t = now();

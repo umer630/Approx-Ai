@@ -4,12 +4,14 @@ import { one, all, run, now, tx, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, clientIp } from '../http.js';
 import { requireUser, rateLimit } from '../security.js';
 import { usageSummary } from '../quota.js';
+import { parseSkillMd, toSkillMd, MAX_BODY } from '../skills.js';
+import { securityHeaders } from '../http.js';
 
 const FEEDBACK_CATEGORIES = ['bug', 'idea', 'model_quality', 'billing', 'other'];
 
 export function registerMeRoutes(r) {
   // ---- Skills: the person's own named instruction sets, switched on per chat ----
-  const skillView = (x) => ({ id: x.id, name: x.name, description: x.description, instructions: x.instructions, created_at: x.created_at, updated_at: x.updated_at });
+  const skillView = (x) => ({ id: x.id, name: x.name, description: x.description, instructions: x.instructions, auto: !!x.auto, created_at: x.created_at, updated_at: x.updated_at });
   r.get('/api/skills', async (req, res, ctx) => {
     const u = requireUser(ctx);
     sendJson(res, 200, { skills: (await all('SELECT * FROM skills WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', u.id)).map(skillView) });
@@ -22,8 +24,41 @@ export function registerMeRoutes(r) {
     if ((n?.n || 0) >= 100) throw bad('You can keep up to 100 skills.');
     const id = newId('skl_'); const t = now();
     await run('INSERT INTO skills (id,user_id,name,description,instructions,created_at,updated_at) VALUES (?,?,?,?,?,?,?)', id, u.id,
-      str(b.name, 'name', { min: 1, max: 60 }).trim(), String(b.description ?? '').slice(0, 200).trim(), str(b.instructions, 'instructions', { min: 3, max: 4000 }).trim(), t, t);
+      str(b.name, 'name', { min: 1, max: 60 }).trim(), String(b.description ?? '').slice(0, 200).trim(), str(b.instructions, 'instructions', { min: 3, max: MAX_BODY }).trim(), t, t);
     sendJson(res, 201, { skill: skillView(await one('SELECT * FROM skills WHERE id = ?', id)) });
+  });
+  // SKILL.md import / export and editing (name, description, instructions, "use automatically when relevant").
+  r.post('/api/skills/import', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    await rateLimit(`skills:${u.id}`, 60, 3_600_000);
+    const b = await readJson(req, 256 * 1024);
+    let sk; try { sk = parseSkillMd(b.skill_md); } catch (e) { throw bad(e.message, 'invalid_skill_md'); }
+    const n = await one('SELECT COUNT(*) n FROM skills WHERE user_id = ?', u.id);
+    if ((n?.n || 0) >= 100) throw bad('You can keep up to 100 skills.');
+    const id = newId('skl_'); const t = now();
+    await run('INSERT INTO skills (id,user_id,name,description,instructions,auto,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)', id, u.id, sk.name, sk.description, sk.instructions, b.auto === false ? 0 : 1, t, t);
+    sendJson(res, 201, { skill: skillView(await one('SELECT * FROM skills WHERE id = ?', id)) });
+  });
+  r.get('/api/skills/:id/export', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const x = await one('SELECT * FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!x) throw notFound('Skill not found');
+    const body = Buffer.from(toSkillMd(x), 'utf8');
+    securityHeaders(res);
+    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': 'attachment; filename="SKILL.md"', 'Content-Length': body.length, 'Cache-Control': 'private, no-store' });
+    res.end(body);
+  });
+  r.patch('/api/skills/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); const b = await readJson(req, 256 * 1024);
+    const x = await one('SELECT * FROM skills WHERE id = ? AND user_id = ?', p.id, u.id);
+    if (!x) throw notFound('Skill not found');
+    const name = b.name !== undefined ? str(b.name, 'name', { min: 1, max: 60 }).trim() : x.name;
+    const description = b.description !== undefined ? String(b.description).slice(0, 300).trim() : x.description;
+    const instructions = b.instructions !== undefined ? str(b.instructions, 'instructions', { min: 3, max: MAX_BODY }).trim() : x.instructions;
+    const auto = b.auto !== undefined ? (b.auto ? 1 : 0) : x.auto;
+    if (auto && !description) throw bad('Add a description first: it decides when the skill is used automatically.');
+    await run('UPDATE skills SET name = ?, description = ?, instructions = ?, auto = ?, updated_at = ? WHERE id = ?', name, description, instructions, auto, now(), x.id);
+    sendJson(res, 200, { skill: skillView(await one('SELECT * FROM skills WHERE id = ?', x.id)) });
   });
   r.delete('/api/skills/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);

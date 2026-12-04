@@ -4,7 +4,8 @@
 //   3. executes them on the server with the person's own credentials (never exposed to the client),
 //   4. reports each step through `emit` (running / completed / failed) and returns the results for the answer.
 // Nothing runs for chats without enabled connectors.
-import { one, all } from './db.js';
+import { one, all, run, now } from './db.js';
+import crypto from 'node:crypto';
 import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customHeaders, mcpTools, mcpCall, unseal, connectorAccessToken } from './connectors.js';
 
 const MAX_CALLS = 3;
@@ -34,8 +35,12 @@ export async function chatTools(userId, chatId) {
     if (!token) { problems.push({ connector: def.name, error: 'Authorization required: reconnect this service in Settings → Connectors.' }); continue; }
     for (const t of BUILTIN_TOOLS[k] || []) tools.push({ key: k, connector: def.name, name: t.name, description: t.description, input_schema: t.input_schema, run: (args) => t.run(def, token, args || {}) });
   }
+  // Per-tool permission levels the person set (Settings → Connectors → a connector → Tool permissions).
+  const levels = new Map((await all('SELECT connector_key, tool, level FROM tool_permissions WHERE user_id = ?', userId).catch(() => [])).map((x) => [`${x.connector_key}/${x.tool}`, x.level]));
+  for (const t of tools) t.level = levels.get(`${t.key}/${t.name}`) || 'always';
   return { tools, problems };
 }
+export const APPROVAL_TTL = 60 * 60 * 1000;
 
 export function planPrompt(text, tools) {
   const list = tools.map((t, i) => `${i + 1}. ${t.connector} → ${t.name}: ${t.description}${t.input_schema ? `\n   arguments schema: ${JSON.stringify(t.input_schema).slice(0, 600)}` : ''}`).join('\n');
@@ -59,21 +64,40 @@ export function parsePlan(out, tools) {
  * block of real tool results for the answer (empty when nothing ran).
  */
 export async function runChatTools({ userId, chatId, text, ask, emit }) {
-  const { tools, problems } = await chatTools(userId, chatId);
+  const { tools: all0, problems } = await chatTools(userId, chatId);
+  const tools = all0.filter((t) => t.level !== 'blocked');   // Blocked tools are never offered to the model and never run
   for (const p of problems) emit('tool', { state: 'failed', connector: p.connector, tool: null, label: `${p.connector}: ${p.error}` });
   if (!tools.length) return { context: problems.length ? `CONNECTOR PROBLEMS (tell the user): ${problems.map((p) => `${p.connector}: ${p.error}`).join('; ')}` : '', calls: [] };
-  const calls = await planAndExecute({ tools, text, ask, emit });
+  const calls = await planAndExecute({ tools, text, ask, emit, userId, chatId });
   if (!calls.length && !problems.length) return { context: '', calls };
   const ctxBlock = calls.map((c) => `[${c.connector} → ${c.tool}(${JSON.stringify(c.args)})] ${c.ok ? `RESULT:\n${c.result}` : `FAILED: ${c.error}`}`).join('\n\n');
   return { calls, context: `CONNECTED TOOL RESULTS (real results of tool calls made just now for this message; base your answer on them and say which tool the information came from; if a call failed, say so):\n${ctxBlock}${problems.length ? `\n\nCONNECTOR PROBLEMS: ${problems.map((p) => `${p.connector}: ${p.error}`).join('; ')}` : ''}` };
 }
 /** Plan (model picks tool calls as JSON) and execute them; emits running / completed / failed. Returns the calls. */
-export async function planAndExecute({ tools, text, ask, emit }) {
+export async function planAndExecute({ tools, text, ask, emit, userId = null, chatId = null }) {
   emit('status', { stage: 'tools', label: `Checking ${[...new Set(tools.map((t) => t.connector))].join(', ')}` });
   const plan = parsePlan(await ask(planPrompt(text, tools)), tools);
   const calls = [];
   for (const c of plan) {
     const id = `${c.tool.key}/${c.tool.name}`;
+    if (c.tool.level === 'blocked') continue;
+    if (c.tool.level === 'ask') {
+      // Needs approval: runs only with an approval the person gave for this tool in this chat (used once, 1 hour).
+      const ok = userId ? await one("SELECT id FROM tool_approvals WHERE user_id = ? AND chat_id IS ? AND connector_key = ? AND tool = ? AND status = 'approved' AND created_at > ? ORDER BY decided_at DESC LIMIT 1",
+        userId, chatId, c.tool.key, c.tool.name, now() - APPROVAL_TTL) : null;
+      if (ok) await run("UPDATE tool_approvals SET status = 'used' WHERE id = ?", ok.id);
+      else {
+        let approvalId = null;
+        if (userId) {
+          approvalId = 'tap_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+          await run('INSERT INTO tool_approvals (id,user_id,chat_id,connector_key,connector_name,tool,args,status,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+            approvalId, userId, chatId, c.tool.key, c.tool.connector, c.tool.name, JSON.stringify(c.args).slice(0, 4000), 'pending', now());
+        }
+        calls.push({ connector: c.tool.connector, tool: c.tool.name, args: c.args, ok: false, approval: true, error: 'not run — this tool needs the user\'s approval first; tell the user to approve it and send the message again' });
+        emit('tool', { id, state: 'approval_required', approval_id: approvalId, connector: c.tool.connector, tool: c.tool.name, args: c.args, label: `${c.tool.name} needs your approval` });
+        continue;
+      }
+    }
     emit('tool', { id, state: 'running', connector: c.tool.connector, tool: c.tool.name, label: `Running ${c.tool.name} on ${c.tool.connector}` });
     try {
       const result = await c.tool.run(c.args);

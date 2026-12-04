@@ -9,6 +9,7 @@ import { claimCheck, recordCheck } from '../capchecks.js';
 import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js';
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
+import { BUILTIN_TOOLS } from '../connectors.js';
 import { CONNECTORS, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -38,7 +39,52 @@ async function connectorSelftest() {
   } catch (e) { return { ok: false, error: e.code || 'error', message: e.message, steps, elapsed_ms: Date.now() - t0 }; }
 }
 
+const LEVELS = ['always', 'ask', 'blocked'];
+/** The tools a connector key has for this person (built-in list, or the custom server's last discovered tools). */
+async function toolsOf(userId, key) {
+  if (key.startsWith('mcp:')) {
+    const c = await one('SELECT tools FROM custom_connectors WHERE id = ? AND user_id = ?', key.slice(4), userId);
+    return c ? JSON.parse(c.tools || '[]').map((t) => t.name) : null;
+  }
+  return connectorDef(key) ? (BUILTIN_TOOLS[key] || []).map((t) => t.name) : null;
+}
+
 export function registerConnectorRoutes(r) {
+  // ---- Per-tool permission levels: Always allow / Needs approval / Blocked ----
+  r.get('/api/tool-permissions', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    sendJson(res, 200, { levels: await all('SELECT connector_key, tool, level, updated_at FROM tool_permissions WHERE user_id = ?', u.id), default: 'always' });
+  });
+  r.put('/api/tool-permissions', async (req, res, ctx) => {
+    const u = requireUser(ctx); const b = await readJson(req);
+    const key = String(b.connector_key || ''); const tool = String(b.tool || '');
+    if (!LEVELS.includes(b.level)) throw bad('level must be always, ask or blocked');
+    const tools = await toolsOf(u.id, key);
+    if (!tools) throw notFound('Connector not found');
+    if (!tools.includes(tool)) throw notFound('Tool not found on this connector');
+    await run(`INSERT INTO tool_permissions (user_id, connector_key, tool, level, updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(user_id, connector_key, tool) DO UPDATE SET level = excluded.level, updated_at = excluded.updated_at`, u.id, key, tool, b.level, now());
+    await audit(u.id, 'user', 'tool_permission.set', `${key}/${tool}`, clientIp(req), { level: b.level });
+    sendJson(res, 200, { connector_key: key, tool, level: b.level });
+  });
+  r.get('/api/tool-approvals', async (req, res, ctx, p, url) => {
+    const u = requireUser(ctx);
+    const chat = url.searchParams.get('chat_id');
+    const rows = await all(`SELECT id, chat_id, connector_key, connector_name, tool, args, status, created_at FROM tool_approvals WHERE user_id = ? AND status = 'pending' AND created_at > ?${chat ? ' AND chat_id = ?' : ''} ORDER BY created_at DESC LIMIT 50`,
+      u.id, now() - 60 * 60 * 1000, ...(chat ? [chat] : []));
+    sendJson(res, 200, { approvals: rows.map((x) => ({ ...x, args: JSON.parse(x.args || '{}') })) });
+  });
+  r.post('/api/tool-approvals/:id', async (req, res, ctx, p) => {
+    const u = requireUser(ctx); const b = await readJson(req);
+    if (!['approve', 'reject'].includes(b.decision)) throw bad('decision must be approve or reject');
+    const up = await run(`UPDATE tool_approvals SET status = ?, decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND created_at > ?`,
+      b.decision === 'approve' ? 'approved' : 'rejected', now(), p.id, u.id, now() - 60 * 60 * 1000);
+    if (!up.changes) throw notFound('Approval request not found or expired');
+    const x = await one('SELECT connector_key, tool FROM tool_approvals WHERE id = ?', p.id);
+    await audit(u.id, 'user', `tool_approval.${b.decision}`, `${x.connector_key}/${x.tool}`, clientIp(req), {});
+    sendJson(res, 200, { status: b.decision === 'approve' ? 'approved' : 'rejected' });
+  });
+
   r.get('/api/connectors/selftest', async (req, res) => {
     const c = await claimCheck('connectors', 6 * 3600_000);
     if (!c.claimed) return sendJson(res, 200, { cached: true, ok: c.last?.ok ?? false, ...(c.last?.detail || {}) });
@@ -56,7 +102,8 @@ export function registerConnectorRoutes(r) {
       directory: CONNECTORS.map((c) => {
         const acc = rows.find((x) => x.connector_id === c.id);
         return { id: c.id, name: c.name, description: c.description, icon: c.icon, status: acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
-          account_label: acc?.account_label || null, connected_at: acc?.created_at || null };
+          account_label: acc?.account_label || null, connected_at: acc?.created_at || null,
+          tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description })) };
       }),
       custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
         .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at })),

@@ -46,8 +46,10 @@ const web = await serve(async (rq, rs) => {
   }
   rs.statusCode = 404; rs.end('');
 });
+let mcpCalls = 0;
 const mcp = await serve(async (rq, rs) => {   // stand-in remote MCP server with one tool
   const m = JSON.parse(await readBody(rq));
+  if (m.method === 'tools/call') mcpCalls++;
   if (m.id === undefined) { rs.statusCode = 202; return rs.end(); }
   const result = m.method === 'initialize' ? { protocolVersion: '2025-03-26', serverInfo: { name: 'weather' }, capabilities: { tools: {} } }
     : m.method === 'tools/list' ? { tools: [{ name: 'get_forecast', description: 'Weather forecast for a city', inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } }] }
@@ -113,6 +115,56 @@ test('connector tools: enabled MCP server → tools discovered, call planned by 
   const done = ev.find((e) => e.event === 'done').data;
   assert.equal(done.content, '[stand-in] Weather tool says: sunny in Lahore, 31°C');
   assert.deepEqual(done.tool_calls, [{ connector: 'Weather', tool: 'get_forecast', ok: true }]);
+});
+
+test('per-tool permissions: Blocked is never offered or called; Needs approval waits for an approval, which is used once', async () => {
+  const u = await makeUser(); const c = await newChat(u); const other = await makeUser();
+  const add = await req('POST', '/api/connectors/custom', { token: u.token, body: { name: 'Weather', url: `http://127.0.0.1:${mcp.address().port}/mcp`, auth_mode: 'none' } });
+  const key = `mcp:${add.data.connector.id}`;
+  await req('PUT', `/api/chats/${c.id}/connectors`, { token: u.token, body: { enabled: [key] } });
+  const set = (level, who = u, tool = 'get_forecast') => req('PUT', '/api/tool-permissions', { token: who.token, body: { connector_key: key, tool, level } });
+  assert.equal((await set('sometimes')).status, 400);
+  assert.equal((await set('blocked', u, 'no_such_tool')).status, 404);
+  assert.equal((await set('blocked', other)).status, 404, 'another account cannot set levels on my connector');
+  const send = async () => parseSse((await req('POST', `/api/chats/${c.id}/messages`, { token: u.token, body: { content: 'Weather in Lahore?' } })).data);
+
+  // Blocked: not offered to the planner and never executed.
+  assert.equal((await set('blocked')).status, 200);
+  let n0 = mcpCalls; lastMessages = null;
+  let ev = await send();
+  assert.equal(mcpCalls, n0, 'blocked tool was not called');
+  assert.ok(!ev.some((e) => e.event === 'tool' && e.data.tool === 'get_forecast'));
+  assert.equal(ev.find((e) => e.event === 'done').data.content, '[stand-in] plain answer');
+
+  // Needs approval: an approval request instead of a call.
+  await set('ask');
+  n0 = mcpCalls;
+  ev = await send();
+  assert.equal(mcpCalls, n0, 'not called before approval');
+  const pend = ev.find((e) => e.event === 'tool' && e.data.state === 'approval_required');
+  assert.ok(pend?.data.approval_id, JSON.stringify(ev.filter((e) => e.event === 'tool')));
+  assert.deepEqual(pend.data.args, { city: 'Lahore' });
+  const list = (await req('GET', `/api/tool-approvals?chat_id=${c.id}`, { token: u.token })).data.approvals;
+  assert.equal(list.length, 1); assert.equal(list[0].tool, 'get_forecast');
+  assert.equal((await req('POST', `/api/tool-approvals/${pend.data.approval_id}`, { token: other.token, body: { decision: 'approve' } })).status, 404, 'only the owner approves');
+  assert.equal((await req('POST', `/api/tool-approvals/${pend.data.approval_id}`, { token: u.token, body: { decision: 'approve' } })).status, 200);
+  ev = await send();
+  assert.equal(mcpCalls, n0 + 1, 'runs once after approval');
+  assert.deepEqual(ev.filter((e) => e.event === 'tool').map((e) => e.data.state), ['running', 'completed']);
+  ev = await send();
+  assert.equal(mcpCalls, n0 + 1, 'the approval is used once');
+  assert.ok(ev.some((e) => e.event === 'tool' && e.data.state === 'approval_required'));
+  // Rejected → still not called.
+  const p2 = ev.find((e) => e.event === 'tool' && e.data.state === 'approval_required').data.approval_id;
+  await req('POST', `/api/tool-approvals/${p2}`, { token: u.token, body: { decision: 'reject' } });
+  await send();
+  assert.equal(mcpCalls, n0 + 1, 'rejected → not called');
+
+  // Always allow: runs directly again.
+  await set('always'); n0 = mcpCalls;
+  ev = await send();
+  assert.equal(mcpCalls, n0 + 1);
+  assert.equal((await req('GET', '/api/tool-permissions', { token: u.token })).data.levels.find((x) => x.tool === 'get_forecast').level, 'always');
 });
 
 test('Office documents: text of a .docx reaches the model', async () => {

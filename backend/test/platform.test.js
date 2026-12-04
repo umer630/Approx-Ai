@@ -136,7 +136,7 @@ test('database migration: an old database (medium/high CHECK) accepts "low" afte
   assert.equal(r.kept.personalization, 'keep me', 'existing rows survive the table rebuild');
   assert.equal(r.hasVersion, true);
   assert.equal(r.models, 7);
-  assert.deepEqual(r.migrations, ['2026-11-admin-panel', '2026-11-devices-scheduled', '2026-11-fab500x-workspace', '2026-11-google-sub', '2026-11-lala-transform', '2026-11-lala-verify', '2026-11-light-theme-default', '2026-11-model-control', '2026-11-model-registry', '2026-11-model-version-columns', '2026-11-sessions', '2026-11-settings-low-mode', '2026-11-settings-v2', '2026-11-supabase-uid', '2026-11-workspace-sessions', '2026-11-workspace-shell', '2026-12-capability-checks', '2026-12-connectors', '2026-12-skills', '2026-12-temporary-chats', '2026-12-ui-prefs', '2026-12-video-jobs', '2027-01-activity', '2027-01-agents', '2027-01-meetings', '2027-02-approx-doc']);
+  assert.deepEqual(r.migrations, ['2026-11-admin-panel', '2026-11-devices-scheduled', '2026-11-fab500x-workspace', '2026-11-google-sub', '2026-11-lala-transform', '2026-11-lala-verify', '2026-11-light-theme-default', '2026-11-model-control', '2026-11-model-registry', '2026-11-model-version-columns', '2026-11-sessions', '2026-11-settings-low-mode', '2026-11-settings-v2', '2026-11-supabase-uid', '2026-11-workspace-sessions', '2026-11-workspace-shell', '2026-12-capability-checks', '2026-12-connectors', '2026-12-skills', '2026-12-temporary-chats', '2026-12-ui-prefs', '2026-12-video-jobs', '2027-01-activity', '2027-01-agents', '2027-01-meetings', '2027-02-approx-doc', '2027-02-skills-auto', '2027-02-tool-permissions']);
 });
 
 // ---------------------------------------------------------------- registry: happy path to real serving

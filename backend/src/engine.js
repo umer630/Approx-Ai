@@ -1,5 +1,6 @@
 // Shared completion engine used by the web/mobile chat and the public API.
 import { one, all, run, now } from './db.js';
+import { skillContext } from './skills.js';
 import { HttpError, forbidden, bad } from './http.js';
 import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel, visionModel } from './models.js';
 import { catalogModel } from './catalog.js';
@@ -82,7 +83,7 @@ async function imageParts(userId, images) {
 }
 const seesImages = (model) => ((catalogModel(model?.id)?.modalities?.input) || []).includes('image');
 
-export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images }) {
+export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images, onSkills }) {
   const s = await settingsOf(user.id);
   let system = identityPrompt(model, mode);
   if (s.personalization) system += `\n\nUser personalization preferences: ${s.personalization.slice(0, 1500)}`;
@@ -96,9 +97,11 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
     if (mem.length) system += '\n\nThings the user asked you to remember:\n' + mem.map((m) => `- ${m.content}`).join('\n');
   }
   // Skills switched on for this chat (Add to session → Skills): the person's own instruction sets.
+  // Automatic skills are matched against the message (progressive loading: index always, full body only when relevant).
   if (chat?.id) {
-    const sk = await all('SELECT s.name, s.instructions FROM chat_skills cs JOIN skills s ON s.id = cs.skill_id WHERE cs.chat_id = ? AND s.user_id = ? ORDER BY cs.created_at', chat.id, user.id).catch(() => []);
-    if (sk.length) system += '\n\nSkills the user turned on for this chat — follow them:\n' + sk.map((x) => `### ${x.name}\n${x.instructions.slice(0, 4000)}`).join('\n\n');
+    const sk = await skillContext(user.id, chat.id, text, { auto: model.family !== 'fab' }).catch(() => null);
+    if (sk?.text) system += sk.text;
+    if (sk && (sk.loaded.length || sk.enabled.length)) onSkills?.(sk);
   }
   if (chat?.project_id) system += await projectContext(user.id, chat.project_id, text);
   // A thread of a Work / Code / Education session: the session's notes, documents and tasks (never other sessions').
@@ -127,7 +130,7 @@ const REMEMBER = /^\s*(remember( that)?|yaad rakho( ke)?|یاد رکھو)\s*[:,]
  * Run one completion with full policy enforcement.
  * Returns { route, text, usage, refused, memorySaved }.
  */
-export async function complete({ user, chat, text, requestedModel, requestedMode, requestedVersion, attachments, source, requestId, onRoute, onDelta, history, systemExtra, skipMemoryCapture, signal }) {
+export async function complete({ user, chat, text, requestedModel, requestedMode, requestedVersion, attachments, source, requestId, onRoute, onDelta, history, systemExtra, skipMemoryCapture, signal, onSkills }) {
   if (typeof text !== 'string' || !text.trim()) throw bad('content is required');
   if (text.length > 100_000) throw bad('content is too long (max 100,000 characters)');
   const s = await settingsOf(user.id);
@@ -156,7 +159,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     if (vm) { r = { ...r, model: vm, version: await servingVersion(vm), reason: `image attached — answered by ${vm.name} (image understanding)` }; await onRoute?.(r); }
   }
   await consumeQuota(user, { source, modelId: r.model.id, mode: r.mode, requestId });
-  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images });
+  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images, onSkills });
   let out;
   let started = false;
   const tracked = (d) => { started = true; onDelta?.(d); };

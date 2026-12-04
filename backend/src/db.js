@@ -824,6 +824,22 @@ async function migrate(c) {
         consent_at INTEGER, error TEXT, checked_at INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
     { sql: 'CREATE INDEX IF NOT EXISTS idx_meetings_user ON meetings(user_id, created_at)' }]);
   }
+  if (!applied.has('2027-02-skills-auto')) {
+    // SKILL.md skills: "use automatically when relevant" (progressive loading). Existing skills keep working as before (auto = 0).
+    await apply('2027-02-skills-auto', [{ sql: 'ALTER TABLE skills ADD COLUMN auto INTEGER NOT NULL DEFAULT 0' }]);
+  }
+  if (!applied.has('2027-02-tool-permissions')) {
+    // Per-tool permission levels for connector tools (Always allow / Needs approval / Blocked) and the approvals a
+    // "Needs approval" tool waits for. No row = Always allow (the behaviour before levels existed).
+    await apply('2027-02-tool-permissions', [
+      { sql: `CREATE TABLE IF NOT EXISTS tool_permissions (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, connector_key TEXT NOT NULL, tool TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('always','ask','blocked')), updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, connector_key, tool))` },
+      { sql: `CREATE TABLE IF NOT EXISTS tool_approvals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, chat_id TEXT, connector_key TEXT NOT NULL,
+        connector_name TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL, args TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','used')),
+        created_at INTEGER NOT NULL, decided_at INTEGER)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_tool_approvals_user ON tool_approvals(user_id, status, created_at)' },
+    ]);
+  }
   if (!applied.has('2027-02-approx-doc')) {
     // Approx Doc: documents (notes, uploaded files via `files`, saved AI answers, chat records, reports), nested folders,
     // full version history, per-user favorites and per-user sharing. Additive only: no existing table changes.

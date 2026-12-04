@@ -178,15 +178,26 @@ function skillsSheet() {
   sheet('Skills', async (s) => {
     const list = h('div', { class: 'list' }, h('div', { class: 'skeleton line' }));
     const name = h('input', { class: 'input', placeholder: 'Skill name (e.g. Formal Urdu letters)', maxlength: '60', 'aria-label': 'Skill name' });
-    const ins = h('textarea', { class: 'input', rows: '3', maxlength: '4000', placeholder: 'Instructions Approx should follow when this skill is on', 'aria-label': 'Skill instructions' });
-    const form = h('details', { class: 'as-new-skill' }, h('summary', {}, icon('plus'), 'New skill'), name, ins,
+    const desc = h('input', { class: 'input', placeholder: 'When to use it (e.g. letters to government offices)', maxlength: '300', 'aria-label': 'Skill description' });
+    const ins = h('textarea', { class: 'input', rows: '3', maxlength: '12000', placeholder: 'Instructions Approx should follow when this skill is on', 'aria-label': 'Skill instructions' });
+    const form = h('details', { class: 'as-new-skill' }, h('summary', {}, icon('plus'), 'New skill'), name, desc, ins,
       h('button', { class: 'btn primary block', onclick: async (e) => {
         if (!name.value.trim() || ins.value.trim().length < 3) { toast('Give the skill a name and instructions.'); return; }
         const b = e.currentTarget; b.disabled = true; b.textContent = 'Saving…';
-        try { await api('/api/skills', { method: 'POST', body: { name: name.value.trim(), instructions: ins.value.trim() } }); name.value = ''; ins.value = ''; form.open = false; await load(); toast('Skill created'); }
+        try { await api('/api/skills', { method: 'POST', body: { name: name.value.trim(), description: desc.value.trim(), instructions: ins.value.trim() } }); name.value = ''; desc.value = ''; ins.value = ''; form.open = false; await load(); toast('Skill created'); }
         catch (err) { toast(err.message); } finally { b.disabled = false; b.textContent = 'Create skill'; }
       } }, 'Create skill'));
-    s.append(h('p', { class: 'muted small' }, 'Skills are instructions you write once and switch on per chat. Approx follows the skills that are on.'), list, form);
+    // Import a SKILL.md file (front matter: name, description; body: instructions). Imported skills are used automatically when relevant.
+    const importBtn = h('button', { class: 'btn small', onclick: () => {
+      const inp = h('input', { type: 'file', accept: '.md,text/markdown,text/plain', class: 'hidden' });
+      inp.addEventListener('change', async () => {
+        const f = inp.files[0]; inp.remove(); if (!f) return;
+        if (f.size > 200_000) { toast('SKILL.md files up to 200 KB can be imported'); return; }
+        try { const r = await api('/api/skills/import', { method: 'POST', body: { skill_md: await f.text() } }); toast(`Imported “${r.skill.name}”`); await load(); } catch (e) { toast(e.message, 4500); }
+      });
+      document.body.append(inp); inp.click();
+    } }, icon('upload'), 'Import SKILL.md');
+    s.append(h('p', { class: 'muted small' }, 'Skills are instructions you write once. Switch one on for this chat, or mark it Auto: Approx then keeps only its name and description in mind and loads the full skill when a message needs it.'), list, h('div', { class: 'row' }, importBtn), form);
     let enabled = [];
     const save = async (id, on, inp) => {
       const prev = enabled; enabled = on ? [...new Set([...enabled, id])] : enabled.filter((x) => x !== id);
@@ -199,7 +210,14 @@ function skillsSheet() {
         enabled = cur.enabled;
         list.replaceChildren(...(r.skills.length ? r.skills.map((k) => {
           const inp = sw(enabled.includes(k.id), (on) => save(k.id, on, inp), k.name);
-          return h('div', { class: 'list-item' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, k.name), h('span', { class: 'sub' }, k.instructions.slice(0, 90))), inp,
+          const autoBtn = h('button', { class: `chip skill-auto${k.auto ? ' on' : ''}`, 'aria-pressed': String(!!k.auto), title: 'Use automatically when relevant', onclick: async () => {
+            try { const r = await api(`/api/skills/${k.id}`, { method: 'PATCH', body: { auto: !k.auto } }); k.auto = r.skill.auto; autoBtn.classList.toggle('on', k.auto); autoBtn.setAttribute('aria-pressed', String(k.auto)); toast(k.auto ? `“${k.name}” is used automatically when relevant` : `“${k.name}”: only when switched on`); }
+            catch (e) { toast(e.message, 4000); }
+          } }, 'Auto');
+          const exportBtn = h('button', { class: 'icon-btn', 'aria-label': `Export ${k.name} as SKILL.md`, title: 'Export SKILL.md', onclick: async () => {
+            try { const r = await fetch(`/api/skills/${k.id}/export`, { credentials: 'same-origin' }); if (!r.ok) throw new Error('Export failed'); const a = h('a', { href: URL.createObjectURL(await r.blob()), download: 'SKILL.md' }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { toast(e.message); }
+          } }, icon('download'));
+          return h('div', { class: 'list-item' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, k.name), h('span', { class: 'sub' }, (k.description || k.instructions).slice(0, 90))), autoBtn, exportBtn, inp,
             h('button', { class: 'icon-btn', 'aria-label': `Delete ${k.name}`, onclick: async () => { if (await confirmDialog(`Delete “${k.name}”?`, 'It is removed from every chat.', 'Delete', true)) { try { await api(`/api/skills/${k.id}`, { method: 'DELETE' }); await load(); } catch (e) { toast(e.message); } } } }, icon('trash')));
         }) : [h('p', { class: 'muted' }, 'No skills yet. Create one below.')]));
         if (!r.skills.length) form.open = true;

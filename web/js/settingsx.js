@@ -380,14 +380,32 @@ async function connectors() {
       h('p', { class: 'st-help' }, 'Connectors are used only in conversations where you turn them on (chat menu → Connectors). Sign-in tokens stay on the server, encrypted.'));
   } catch (e) { list.replaceChildren(errLine(e)); }
 }
+// Per-tool permission levels: Always allow / Needs approval / Blocked (enforced on the server for every chat).
+const LEVELS = [['always', 'Always allow'], ['ask', 'Needs approval'], ['blocked', 'Blocked']];
+function toolLevels(key, tools) {
+  const box = h('div', { class: 'list tool-levels' }, h('p', { class: 'muted small' }, 'Loading tool permissions…'));
+  api('/api/tool-permissions').then((r) => {
+    const cur = new Map(r.levels.filter((x) => x.connector_key === key).map((x) => [x.tool, x.level]));
+    box.replaceChildren(...tools.map((t) => {
+      const sel = h('select', { class: 'st-input tool-level', 'aria-label': `Permission for ${t.name}` }, LEVELS.map(([v, l]) => h('option', { value: v, selected: (cur.get(t.name) || 'always') === v || undefined }, l)));
+      sel.addEventListener('change', async () => {
+        const prev = cur.get(t.name) || 'always';
+        try { await api('/api/tool-permissions', { method: 'PUT', body: { connector_key: key, tool: t.name, level: sel.value } }); cur.set(t.name, sel.value); toast(`${t.name}: ${LEVELS.find((x) => x[0] === sel.value)[1]}`); }
+        catch (e) { sel.value = prev; toast(e.message); }
+      });
+      return h('div', { class: 'list-item static' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, t.description || '')), sel);
+    }));
+  }).catch((e) => box.replaceChildren(errLine(e)));
+  return [h('h3', { class: 'tool-levels-h' }, 'Tool permissions'), h('p', { class: 'muted small' }, 'Always allow: runs when needed. Needs approval: Approx asks you first, every time. Blocked: never used.'), box];
+}
 function connectorSheet(c, reload) {
   sheet(c.name, (s, close) => s.append(h('p', {}, c.description), h('p', { class: 'muted' }, `Connected${c.account_label ? ` as ${c.account_label}` : ''}.`),
+    ...(c.tools?.length ? toolLevels(c.id, c.tools) : []),
     h('button', { class: 'btn danger block', onclick: async () => { if (await confirmDialog(`Disconnect ${c.name}?`, 'Approx will no longer have access. You can connect again any time.', 'Disconnect', true)) { await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); close(); reload(); } } }, 'Disconnect')));
 }
 function customSheet(c, reload) {
   sheet(c.name, (s, close) => {
-    const tools = h('div', { class: 'list' }, c.tools.map((t) => h('div', { class: 'list-item static' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, t.description || '')))));
-    s.append(h('p', { class: 'muted' }, `${c.host} · ${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`), tools,
+    s.append(h('p', { class: 'muted' }, `${c.host} · ${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`), ...toolLevels(`mcp:${c.id}`, c.tools),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Refreshing…'; try { const r = await api(`/api/connectors/custom/${c.id}/refresh`, { method: 'POST' }); c.tools = r.tools; toast(`${r.tools.length} tools`); close(); reload(); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'Refresh tools'; } } }, 'Refresh tools'),
         h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog(`Remove ${c.name}?`, 'Its saved credentials are deleted.', 'Remove', true)) { await api(`/api/connectors/custom/${c.id}`, { method: 'DELETE' }); close(); reload(); } } }, 'Remove')));
   });

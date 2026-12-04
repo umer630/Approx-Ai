@@ -808,7 +808,7 @@ function scrollDown(force = false) {
  * is really doing right now — browsing, which pages it opened or could not open, connector tools running, an image
  * being generated. Nothing here is simulated.
  */
-const STAGE_ICON = { browsing: 'globe', searching: 'globe', found: 'globe', reading: 'globe', writing: 'edit', complete: 'check', image: 'wand', saving: 'wand', tools: 'tool' };
+const STAGE_ICON = { browsing: 'globe', searching: 'globe', found: 'globe', reading: 'globe', writing: 'edit', complete: 'check', image: 'wand', saving: 'wand', tools: 'tool', skills: 'skills' };
 function activityPanel(initial) {
   const ic = h('span', { class: 'act-icon' });
   const label = h('span', { class: 'act-label' });
@@ -835,6 +835,15 @@ function activityPanel(initial) {
         d.state === 'failed' ? h('span', { class: 'src-title' }, `${d.title} — could not be opened (${d.error})`) : h('a', { class: 'src-title', href: d.url, target: '_blank', rel: 'noopener noreferrer' }, d.title)]);
     },
     tool(d) {
+      if (d.state === 'approval_required') {
+        // "Needs approval" tool: nothing ran. Approve (used once, for this chat) or reject, then send again.
+        const btns = d.approval_id ? h('span', { class: 'tool-approve' },
+          h('button', { class: 'btn small', onclick: (e) => decideTool(d.approval_id, 'reject', e.currentTarget.parentNode) }, 'Reject'),
+          h('button', { class: 'btn small primary', onclick: (e) => decideTool(d.approval_id, 'approve', e.currentTarget.parentNode) }, 'Approve')) : null;
+        row(d.id || `${d.connector}:${d.label}`, 'src approval', [h('span', { class: 'src-state', 'aria-hidden': 'true' }, icon('shield')),
+          h('span', { class: 'src-site' }, d.connector || 'Tool'), h('span', { class: 'src-title' }, `${d.label}${d.args && Object.keys(d.args).length ? ` — ${JSON.stringify(d.args).slice(0, 120)}` : ''}`), btns]);
+        return;
+      }
       row(d.id || `${d.connector}:${d.label}`, `src ${d.state === 'running' ? 'opening' : d.state === 'completed' ? 'read' : 'failed'}`,
         [h('span', { class: 'src-state', 'aria-hidden': 'true' }, d.state === 'completed' ? icon('check') : d.state === 'failed' ? icon('close') : h('i', { class: 'mini-spin' })),
           h('span', { class: 'src-site' }, d.connector || 'Tool'), h('span', { class: 'src-title' }, d.label)]);
@@ -843,6 +852,12 @@ function activityPanel(initial) {
     summary() { return { label: label.textContent.replace(/…$/, ''), stage: el.dataset.stage, pages, failed, html: list.innerHTML }; },
     finish() { el.classList.remove('running'); if (!el.classList.contains('done')) el.classList.add('done'); },
   };
+}
+async function decideTool(id, decision, box) {
+  try {
+    await api(`/api/tool-approvals/${id}`, { method: 'POST', body: { decision } });
+    box.replaceChildren(h('span', { class: 'muted small' }, decision === 'approve' ? 'Approved — send your message again to run it' : 'Rejected'));
+  } catch (e) { toast(e.message); }
 }
 /** A finished reply's activity, collapsed (open to see the pages / tools it used). */
 function activitySummary(a) {
