@@ -63,10 +63,22 @@ if tap content-desc 'Voice input'; then
   sleep 5; dump; tap content-desc 'Stop recording' || { note "mic: FAIL — no stop control"; fail=1; }
   s=$(date +%s); got=''
   while [ $(( $(date +%s) - s )) -lt 30 ]; do dump; got=$(composer); [ -n "$got" ] && break; grep -q "Couldn't transcribe\|No sound reached\|too short" "$R/ui.xml" && break; sleep 1; done
-  if [ "$got" = "$EXPECT" ]; then note "mic: PASS — transcript in the composer after $(( $(date +%s) - s ))s: \"$got\""; else note "mic: FAIL — composer=\"$got\"; on screen: $(texts)"; fail=1; fi
+  if [ "$got" = "$EXPECT" ]; then note "mic: PASS — transcript in the composer after $(( $(date +%s) - s ))s: \"$got\""; else note "mic: no transcript — composer=\"$got\""; notext=1; fi
   grep -qE 'content-desc="Voice input"' "$R/ui.xml" && note "mic: PASS — recorder closed, microphone button back" || { note "mic: FAIL — mic button not restored"; fail=1; }
 else note "mic: FAIL — no microphone button; on screen: $(texts)"; fail=1; fi
 stopplay
+# The emulator's microphone can only carry real sound if its audio driver connected to the host (it logs "Could not
+# init 'pa' audio driver" otherwise and records digital silence). That is a test-infrastructure gap, not an app result:
+# report it as BLOCKED, keep checking everything the app itself controls, and never count it as a pass of speech capture.
+if adb logcat -d -s ApproxVoice:I 2>/dev/null | grep -qE "recorded [0-9]+ ms, peak 0[[:space:]]*$" && [ "$(lines)" -eq "$n0" ]; then
+  note "speech: BLOCKED — the emulator microphone delivered digital silence (peak 0): its host-audio driver did not connect"
+  note "mic: PASS — recorded $(adb logcat -d -s ApproxVoice:I | grep -o 'recorded [0-9]* ms' | tail -1 | grep -o '[0-9]*') ms with AudioRecord; silence was not uploaded and no text was invented"
+  [ -n "$(composer)" ] && [ "$(composer)" != "Type or hold to talk" ] && { note "FAIL — text appeared from silence"; fail=1; }
+  health mic; adb logcat -d -s ApproxVoice:I 2>/dev/null | tail -4 | sed "s/^/[$LABEL voice] app: /"
+  note "RESULT: $([ $fail = 0 ] && echo 'PASS (app checks) — speech-to-text on Android NOT verified here: BLOCKED by emulator audio' || echo FAIL)"
+  exit $fail
+fi
+[ "${notext:-0}" = 1 ] && { note "mic: FAIL — no transcript although audio was captured"; fail=1; }
 if [ "$(lines)" -gt "$n0" ]; then
   a=$(tail -1 "$ST/stt.jsonl"); note "audio: server received $a"
   python3 -c "import json,sys; a=json.loads(sys.argv[1]); sys.exit(0 if a.get('riff') and a.get('rate')==16000 and a.get('channels')==1 and a.get('peak',0)>1000 and a.get('seconds',0)>1.5 else 1)" "$a" \
