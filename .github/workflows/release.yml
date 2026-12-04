@@ -48,8 +48,17 @@ jobs:
         id: keys
         env: { KS: "${{ secrets.ANDROID_KEYSTORE_BASE64 }}", KP: "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}", KA: "${{ secrets.ANDROID_KEY_ALIAS }}" }
         run: |
-          if [ -z "$KS" ] || [ -z "$KP" ] || [ -z "$KA" ]; then
-            MSG="ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS secrets are missing. A release APK must be signed with the permanent release key (docs/RELEASES.md)."
+          # Names only — never values. Each secret is reported separately; the keystore must also decode.
+          MISSING=""
+          [ -z "$KS" ] && MISSING="$MISSING ANDROID_KEYSTORE_BASE64"
+          [ -z "$KP" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KA" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          for n in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do case " $MISSING " in *" $n "*) echo "secret $n: MISSING";; *) echo "secret $n: present";; esac; done
+          if [ -n "$KS" ] && ! printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/ks-check.jks" 2>/dev/null; then MISSING="$MISSING ANDROID_KEYSTORE_BASE64(not-valid-base64)"; fi
+          if [ -n "$KS" ] && [ -f "$RUNNER_TEMP/ks-check.jks" ] && [ "$(stat -c %s "$RUNNER_TEMP/ks-check.jks")" -lt 1000 ]; then MISSING="$MISSING ANDROID_KEYSTORE_BASE64(too-small-to-be-a-keystore)"; fi
+          rm -f "$RUNNER_TEMP/ks-check.jks"
+          if [ -n "$MISSING" ]; then
+            MSG="Release signing secrets missing or invalid:${MISSING}. A release APK must be signed with the permanent release key (docs/RELEASES.md)."
             if [ "$GITHUB_EVENT_NAME" = "push" ]; then echo "::warning::Release skipped: $MSG"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
             echo "::error::$MSG"; exit 1
           fi

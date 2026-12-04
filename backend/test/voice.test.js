@@ -82,3 +82,17 @@ test('status reports whether transcription is configured; without a key the endp
     if (saved.GAGA) process.env.GAGA_API_KEY = saved.GAGA; if (saved.GEM) process.env.GEMINI_API_KEY = saved.GEM;
   }
 });
+
+test('speech self-test: the bundled recording goes through transcribe(); pass needs the known sentence; no auth, no secrets', async () => {
+  const { wordMatch, SELFTEST_SENTENCE } = await import('../src/routes/voice.js');
+  assert.equal(wordMatch(SELFTEST_SENTENCE, 'Please summarize the quarterly report for the board meeting on Thursday'), 1);
+  assert.ok(wordMatch(SELFTEST_SENTENCE, 'Hello there') < 0.2);
+  seen.length = 0;
+  answer = () => ({ status: 200, body: { candidates: [{ content: { parts: [{ text: 'Please summarize the quarterly report for the board meeting on Thursday.' }] } }] } });
+  const r = await req('GET', '/api/voice/selftest');
+  assert.equal(r.status, 200); assert.equal(r.data.status, 'pass', JSON.stringify(r.data)); assert.ok(r.data.audio_seconds > 3);
+  const sent = Buffer.from(seen[0].body.contents[0].parts.find((p) => p.inline_data).inline_data.data, 'base64');
+  assert.equal(sent.slice(0, 4).toString(), 'RIFF'); assert.equal(sent.readUInt32LE(24), 16000);
+  assert.ok(!JSON.stringify(r.data).includes('stt-test-key'));
+  assert.equal((await req('GET', '/api/voice/selftest')).data.cached, true, 'reused for 10 minutes');
+});
