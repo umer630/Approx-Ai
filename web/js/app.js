@@ -1,4 +1,4 @@
-import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache } from './api.js';
+import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache, onSessionEnded } from './api.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
 import { firstName } from './greeting.js';
@@ -94,7 +94,10 @@ async function render() {
   closeDrawer();
   if (!state.user && !PUBLIC.test(hash)) {
     // One session check per page load: a returning user goes straight to the workspace (no login screen).
-    try { const me = await api('/api/auth/me'); state.user = me.user; setCsrf(me.csrf_token); await bootstrap(); } catch { hideSplash(); return go('#/login'); }
+    // Only a 401 means "signed out". A network error or a server error must not send a signed-in person to the sign-in
+    // screen (their cookie is still valid): show the connection problem with Retry instead.
+    try { const me = await api('/api/auth/me'); state.user = me.user; setCsrf(me.csrf_token); await bootstrap(); }
+    catch (e) { hideSplash(); if (e.status === 401 || e.status === 403) return go('#/login'); state.user = null; return connectionProblem(e); }
     const TAB = { projects: '#/projects', code: '#/w/code', artifacts: '#/artifacts' }[state.settings?.prefs?.default_tab];
     const startTo = TAB || START[state.settings?.default_workspace];
     if (!startApplied && (hash === '#/' || !location.hash) && startTo) { startApplied = true; return go(startTo); }
@@ -200,6 +203,17 @@ function authFrame(title, subtitle, ...content) {
     ...content,
     h('p', { class: 'muted small', }, '© Approx Technology')))));
 }
+/** Startup could not check the session (offline, timeout, server error): say so and retry — never a fake sign-out. */
+function connectionProblem(e) {
+  const retry = h('button', { class: 'btn primary block', onclick: () => { retry.disabled = true; retry.textContent = 'Connecting…'; render(); } }, 'Try again');
+  authFrame('Can’t reach Approx AI', null, h('div', { class: 'alert error', role: 'alert' }, e?.status === 0 ? e.message : 'Approx AI is having trouble right now. Your session is kept — please try again in a moment.'), retry);
+}
+// The server ended the session (expired or signed out elsewhere) while the app was open.
+onSessionEnded(() => {
+  if (!state.user) return;
+  signOutLocal(); toast('Your session ended. Please sign in again.');
+  if (!PUBLIC.test(location.hash)) go('#/login');
+});
 function formMsg() { return h('div', { class: 'hidden', role: 'alert' }); }
 function showMsg(el, text, kind = 'error') { el.className = `alert ${kind}`; el.textContent = text; }
 

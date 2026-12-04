@@ -117,6 +117,10 @@ async function sessionResponse(res, req, user, client) {
   const first = !(await one('SELECT 1 FROM sessions WHERE user_id = ? LIMIT 1', user.id));
   await run('UPDATE users SET last_login_at = ?, country = COALESCE(?, country) WHERE id = ?', now(), country, user.id);
   if (!known && !first) await notify(user.id, { kind: 'security', title: 'New sign-in', body: `Your account was signed in on a new device (${client === 'mobile' ? 'Android app' : 'web browser'}${country ? `, ${country}` : ''}).`, link: '#/settings/security' });
+  // Signing in again in a browser that still carries an older session cookie replaces that session: the old one is
+  // revoked (not left valid behind the new cookie).
+  const prevCookie = /(?:^|;\s*)approx_session=([^;]+)/.exec(String(req.headers.cookie || ''))?.[1];
+  if (prevCookie) await run('UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', now(), sha256(prevCookie));
   const s = await createSession(user.id, req, client);
   const body = { user: await publicUser(user), csrf_token: s.csrf };
   if (client === 'mobile') body.token = s.token; // Android stores this in app-private storage

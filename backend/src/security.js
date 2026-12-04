@@ -113,10 +113,39 @@ async function sessionFromToken(token, via) {
   const user = await one("SELECT * FROM users WHERE id = ? AND status = 'active'", s.user_id);
   if (!user) return null;
   if (now() - s.last_seen_at > 60_000) await run('UPDATE sessions SET last_seen_at = ? WHERE id = ?', now(), s.id);
-  return { user, kind: via === 'cookie' ? 'cookie' : 'session_bearer', session: s };
+  // Sliding expiry: a session in use is renewed once less than half of its lifetime is left, so active people are
+  // never signed out mid-work; an unused session still ends after SESSION_DAYS.
+  const life = config.auth.sessionDays * 86400_000;
+  let renewed = null;
+  if (s.expires_at - now() < life / 2) {
+    const exp = now() + life;
+    await run('UPDATE sessions SET expires_at = ? WHERE id = ?', exp, s.id);
+    s.expires_at = exp;
+    if (via === 'cookie') renewed = sessionCookie(token, Math.floor(life / 1000));
+  }
+  return { user, kind: via === 'cookie' ? 'cookie' : 'session_bearer', session: s, renewCookie: renewed };
 }
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/**
+ * Sign-in, sign-up and sign-out are authorised by the credentials in the request body (or end the caller's own
+ * session), not by the ambient session cookie — so they must not depend on that cookie's CSRF token. A browser that
+ * still holds a valid cookie but lost its in-memory token (reload while /api/auth/me failed, a second tab, a stale
+ * page) would otherwise be unable to sign in or out at all. They are protected against cross-site forgery (login
+ * CSRF) by the browser's own origin signals instead: a cross-site Origin or Sec-Fetch-Site is refused.
+ */
+export function enforceSameOrigin(req) {
+  if (!UNSAFE.has(req.method)) return;
+  const origin = req.headers.origin;
+  const site = String(req.headers['sec-fetch-site'] || '');
+  const own = (() => { try { return new URL(config.publicUrl).origin; } catch { return null; } })();
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const sameHost = (o) => { try { return new URL(o).host === host; } catch { return false; } };
+  if (origin && origin !== 'null' && origin !== own && !config.corsOrigins.includes(origin) && !sameHost(origin)) {
+    throw forbidden('This request came from another website and was refused.', 'origin_rejected');
+  }
+  if (origin === 'null' || site === 'cross-site') throw forbidden('This request came from another website and was refused.', 'origin_rejected');
+}
 export async function enforceCsrf(req, auth) {
   if (auth?.kind !== 'cookie' || !UNSAFE.has(req.method)) return;
   const sent = String(req.headers['x-csrf-token'] || '');

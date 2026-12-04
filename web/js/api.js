@@ -9,7 +9,31 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, headers = {}, raw } = {}) {
+// Called when the server says the session is gone (401 on an account endpoint): the app signs out locally.
+let sessionEnded = null;
+export const onSessionEnded = (fn) => { sessionEnded = fn; };
+const isAuthPath = (p) => p.startsWith('/api/auth/');
+/**
+ * The CSRF token belongs to the session in the cookie. If another tab signed in again (new cookie) or the page kept an
+ * old token, the server answers csrf_failed: fetch the current session's token (same-origin GET — unreadable to other
+ * sites) and send the request once more. → true (resynced), false (no session any more), null (could not check).
+ */
+async function resyncCsrf() {
+  try {
+    const r = await fetch('/api/auth/me', { credentials: 'same-origin', signal: AbortSignal.timeout(15_000) });
+    if (r.status === 401) return false;
+    if (!r.ok) return null;
+    const j = await r.json(); csrf = j.csrf_token || ''; return !!csrf;
+  } catch { return null; }
+}
+async function csrfRecovery(res, data, retried) {
+  if (retried || res.status !== 403 || data?.error?.code !== 'csrf_failed') return null;
+  const ok = await resyncCsrf();
+  if (ok === false) { sessionEnded?.(); throw new ApiError(401, { error: { code: 'session_expired', message: 'Your session ended. Please sign in again.' } }); }
+  return ok ? 'retry' : null;
+}
+
+export async function api(path, { method = 'GET', body, headers = {}, raw, _retried = false } = {}) {
   const h = { ...headers };
   if (method !== 'GET' && csrf) h['X-CSRF-Token'] = csrf;
   let payload = body;
@@ -25,6 +49,8 @@ export async function api(path, { method = 'GET', body, headers = {}, raw } = {}
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
+    if (await csrfRecovery(res, data, _retried) === 'retry') return api(path, { method, body, headers, raw, _retried: true });
+    if (res.status === 401 && !isAuthPath(path)) sessionEnded?.();
     const friendly = res.status >= 500 && !(typeof data === 'object' && data?.error?.message)
       ? 'Approx AI is having trouble right now. Please try again in a moment.' : String(data).slice(0, 200);
     throw new ApiError(res.status, typeof data === 'object' ? data : { error: { message: friendly } });
@@ -33,7 +59,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw } = {}
 }
 
 /** POST that returns an SSE stream. handlers: {route, delta, done, error} */
-export async function stream(path, body, handlers, signal) {
+export async function stream(path, body, handlers, signal, _retried = false) {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, Accept: 'text/event-stream' },
@@ -41,6 +67,8 @@ export async function stream(path, body, handlers, signal) {
   });
   if (!res.ok || !(res.headers.get('content-type') || '').includes('text/event-stream')) {
     let data = null; try { data = await res.json(); } catch { /* ignore */ }
+    if (await csrfRecovery(res, data, _retried) === 'retry') return stream(path, body, handlers, signal, true);
+    if (res.status === 401) sessionEnded?.();
     throw new ApiError(res.status, data);
   }
   const reader = res.body.getReader();
