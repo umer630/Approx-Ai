@@ -867,6 +867,10 @@ async function migrate(c) {
         document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, document_id))` },
     ]);
   }
+  if (!applied.has('2027-02-doc-format')) {
+    // Approx Doc sheets: a document's format ('markdown' or 'sheet'). Additive column; existing documents stay Markdown.
+    await apply('2027-02-doc-format', [{ sql: "ALTER TABLE documents ADD COLUMN format TEXT NOT NULL DEFAULT 'markdown'" }]);
+  }
   if (!applied.has('2026-11-lala-verify')) {
     // Evidence of the last real Lala 3.5 check (exact-reply prompt answered by the gateway's Ollama).
     const stmts = [];

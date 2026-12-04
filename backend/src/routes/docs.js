@@ -6,6 +6,7 @@ import { readJson, sendJson, bad, notFound, newId, HttpError, securityHeaders, i
 import { requireUser, rateLimit } from '../security.js';
 import { complete, selectPassages } from '../engine.js';
 import * as storage from '../storage.js';
+import { normalizeSheet, sheetToCsv } from '../../../web/js/formula.js';
 
 const KINDS = ['note', 'file', 'ai_response', 'chat_record', 'report'];
 const CATEGORIES = ['general', 'technical', 'business'];
@@ -52,7 +53,7 @@ async function ownProject(userId, id) {
 
 function view(d, access, extra = {}) {
   return {
-    id: d.id, title: d.title, kind: d.kind, category: d.category, folder_id: d.folder_id, project_id: d.project_id,
+    id: d.id, title: d.title, kind: d.kind, format: d.format || 'markdown', category: d.category, folder_id: d.folder_id, project_id: d.project_id,
     file_id: d.file_id, source_type: d.source_type, source_id: d.source_id, knowledge: !!d.knowledge, version: d.version,
     archived: !!d.archived_at, archived_at: d.archived_at, last_opened_at: d.last_opened_at, created_at: d.created_at, updated_at: d.updated_at,
     access, owner: access === 'owner', ...extra,
@@ -61,6 +62,7 @@ function view(d, access, extra = {}) {
 
 /** Text the assistant and search can read: the document body, or the extracted text of its file. */
 async function readable(d) {
+  if (d.format === 'sheet') { try { const csv = sheetToCsv(d.content); return csv ? `Spreadsheet "${d.title}" (computed values, CSV):\n${csv}` : ''; } catch { return ''; } }
   if (d.content) return d.content;
   if (d.file_id) {
     const f = await one("SELECT extracted_text FROM files WHERE id = ? AND user_id = ? AND scan_status = 'clean'", d.file_id, d.user_id);
@@ -69,11 +71,18 @@ async function readable(d) {
   return '';
 }
 
+/** Content for storage: Markdown as given; a sheet validated and normalised (JSON). */
+function storedContent(format, content) {
+  if (format !== 'sheet') return typeof content === 'string' ? content : '';
+  try { return JSON.stringify(normalizeSheet(content ?? '')); } catch (e) { throw bad(e.message, 'invalid_sheet'); }
+}
+
 async function createDoc(u, b, extra = {}) {
   const title = s(b.title, 'title', 200, { required: true });
   const kind = extra.kind || (KINDS.includes(b.kind) ? b.kind : 'note');
   const category = b.category === undefined ? 'general' : CATEGORIES.includes(b.category) ? b.category : (() => { throw bad('category must be general, technical or business'); })();
-  const content = typeof b.content === 'string' ? b.content : '';
+  const format = b.format === 'sheet' ? 'sheet' : 'markdown';
+  const content = storedContent(format, b.content);
   if (content.length > MAX_CONTENT) throw bad('Document is too large (max 2,000,000 characters)');
   let fileId = null;
   if (b.file_id) {
@@ -83,9 +92,10 @@ async function createDoc(u, b, extra = {}) {
     fileId = f.id;
   }
   const id = newId('doc_'); const t = now();
-  await run(`INSERT INTO documents (id,user_id,folder_id,project_id,title,kind,category,content,file_id,source_type,source_id,knowledge,version,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`, id, u.id, await ownFolder(u.id, b.folder_id), await ownProject(u.id, b.project_id), title,
-  fileId && !extra.kind ? 'file' : kind, category, content, fileId, extra.source_type || null, extra.source_id || null, b.knowledge ? 1 : 0, t, t);
+  if (format === 'sheet' && fileId) throw bad('A sheet cannot be attached to an uploaded file');
+  await run(`INSERT INTO documents (id,user_id,folder_id,project_id,title,kind,format,category,content,file_id,source_type,source_id,knowledge,version,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`, id, u.id, await ownFolder(u.id, b.folder_id), await ownProject(u.id, b.project_id), title,
+  fileId && !extra.kind ? 'file' : kind, format, category, content, fileId, extra.source_type || null, extra.source_id || null, b.knowledge ? 1 : 0, t, t);
   await run('INSERT INTO document_versions (document_id,version,title,content,author_id,note,created_at) VALUES (?,?,?,?,?,?,?)', id, 1, title, content, u.id, extra.note || 'Created', t);
   return one('SELECT * FROM documents WHERE id = ?', id);
 }
@@ -184,7 +194,7 @@ export function registerDocRoutes(r) {
       const access = d.user_id === u.id ? 'owner' : (await docAccess(u.id, d.id)).access;
       let snip = '';
       if (q) snip = snippet(d.content || '', q) || (d.file_id ? snippet(await readable(d), q) : '') || '';
-      docs.push(view(d, access, { favorite: !!d.fav, filename: d.filename || null, file_size: d.file_size ?? null, project_name: d.project_name || null, snippet: snip, preview: (d.content || '').slice(0, 160) }));
+      docs.push(view(d, access, { favorite: !!d.fav, filename: d.filename || null, file_size: d.file_size ?? null, project_name: d.project_name || null, snippet: snip, preview: d.format === 'sheet' ? '' : (d.content || '').slice(0, 160) }));
     }
     sendJson(res, 200, { section, docs });
   });
@@ -215,7 +225,8 @@ export function registerDocRoutes(r) {
     const ownerOnly = ['folder_id', 'project_id', 'category', 'knowledge', 'archived'].some((k) => b[k] !== undefined);
     const { doc: d } = await need(u.id, p.id, ownerOnly ? 'owner' : 'edit');
     const title = b.title !== undefined ? s(b.title, 'title', 200, { required: true }) : d.title;
-    const content = b.content !== undefined ? (typeof b.content === 'string' ? b.content : (() => { throw bad('content must be text'); })()) : d.content;
+    const content = b.content === undefined ? d.content : d.format === 'sheet' ? storedContent('sheet', b.content)
+      : typeof b.content === 'string' ? b.content : (() => { throw bad('content must be text'); })();
     if (content.length > MAX_CONTENT) throw bad('Document is too large (max 2,000,000 characters)');
     const changed = title !== d.title || content !== d.content;
     if (changed && b.base_version !== undefined && Number(b.base_version) !== d.version) {
@@ -322,9 +333,10 @@ export function registerDocRoutes(r) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename)}`, 'Content-Length': data.length, 'Cache-Control': 'private, no-store' });
       return res.end(data);
     }
-    const body = Buffer.from(`# ${d.title}\n\n${d.content}`, 'utf8');
-    const name = (d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').slice(0, 100) || 'document') + '.md';
-    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'Content-Length': body.length, 'Cache-Control': 'private, no-store' });
+    const sheet = d.format === 'sheet';
+    const body = Buffer.from(sheet ? '\uFEFF' + sheetToCsv(d.content) : `# ${d.title}\n\n${d.content}`, 'utf8');
+    const name = (d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv)$/i, '').slice(0, 100) || 'document') + (sheet ? '.csv' : '.md');
+    res.writeHead(200, { 'Content-Type': sheet ? 'text/csv; charset=utf-8' : 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'Content-Length': body.length, 'Cache-Control': 'private, no-store' });
     res.end(body);
   });
 

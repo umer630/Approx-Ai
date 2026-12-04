@@ -4,6 +4,7 @@ import { api, upload } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
 import { markdown } from './md.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
+import { evaluateSheet, parseRef, refName, colName, sheetToCsv, csvToSheet, FUNCTIONS, MAX_ROWS, MAX_COLS } from './formula.js';
 
 export const SECTIONS = [
   ['all', 'All Documents', 'doc'], ['files', 'My Files', 'file'], ['recent', 'Recent', 'clock'], ['favorites', 'Favorites', 'skills'],
@@ -47,14 +48,37 @@ function pickAndUpload({ folderId, after } = {}) {
 }
 
 async function newNote(folderId) {
-  const title = await promptDialog('New document', 'Title'); if (!title) return;
-  try { const r = await api('/api/docs', { method: 'POST', body: { title, folder_id: folderId || null } }); go(`#/docs/${r.doc.id}?edit`); }
-  catch (e) { toast(e.message); }
+  sheet('Create', (s, close) => {
+    const make = async (format) => {
+      close();
+      const title = await promptDialog(format === 'sheet' ? 'New sheet' : 'New document', 'Title'); if (!title) return;
+      try { const r = await api('/api/docs', { method: 'POST', body: { title, format, folder_id: folderId || null } }); go(`#/docs/${r.doc.id}${format === 'sheet' ? '' : '?edit'}`); }
+      catch (e) { toast(e.message); }
+    };
+    const importCsv = () => {
+      close();
+      const inp = h('input', { type: 'file', accept: '.csv,.tsv,text/csv', class: 'hidden' });
+      inp.addEventListener('change', async () => {
+        const f = inp.files[0]; inp.remove(); if (!f) return;
+        try {
+          if (f.size > 2_000_000) throw new Error('CSV files up to 2 MB can be imported');
+          const content = csvToSheet(await f.text());
+          const r = await api('/api/docs', { method: 'POST', body: { title: f.name.replace(/\.(csv|tsv)$/i, ''), format: 'sheet', content, folder_id: folderId || null } });
+          toast(`${f.name} imported`); go(`#/docs/${r.doc.id}`);
+        } catch (e) { toast(e.message, 4000); }
+      });
+      document.body.append(inp); inp.click();
+    };
+    s.append(h('div', { class: 'list' },
+      h('button', { class: 'list-item', onclick: () => make('markdown') }, icon('doc'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Document'), h('span', { class: 'sub' }, 'Text with headings, lists and tables'))),
+      h('button', { class: 'list-item', onclick: () => make('sheet') }, icon('data'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Sheet'), h('span', { class: 'sub' }, 'A spreadsheet with formulas: SUM, IF, VLOOKUP and more'))),
+      h('button', { class: 'list-item', onclick: importCsv }, icon('upload'), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Import CSV as sheet'), h('span', { class: 'sub' }, 'Comma- or tab-separated values')))));
+  });
 }
 
 function docRow(d, { selectable, selected, onSelect } = {}) {
-  const sub = [KIND[d.kind] || d.kind, d.filename && d.file_size != null ? fmtBytes(d.file_size) : null, d.project_name, d.access !== 'owner' ? (d.access === 'edit' ? 'Shared · can edit' : 'Shared · view only') : null, fmtTime(d.updated_at)].filter(Boolean).join(' · ');
-  const body = [icon(d.kind === 'file' ? 'file' : d.kind === 'chat_record' ? 'chat' : d.kind === 'report' ? 'chart' : 'doc'),
+  const sub = [d.format === 'sheet' ? 'Sheet' : KIND[d.kind] || d.kind, d.filename && d.file_size != null ? fmtBytes(d.file_size) : null, d.project_name, d.access !== 'owner' ? (d.access === 'edit' ? 'Shared · can edit' : 'Shared · view only') : null, fmtTime(d.updated_at)].filter(Boolean).join(' · ');
+  const body = [icon(d.format === 'sheet' ? 'data' : d.kind === 'file' ? 'file' : d.kind === 'chat_record' ? 'chat' : d.kind === 'report' ? 'chart' : 'doc'),
     h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, d.title, d.favorite ? h('span', { class: 'doc-fav', title: 'Favorite' }, ' ★') : null),
       h('span', { class: 'st-sub' }, sub), d.snippet ? h('span', { class: 'st-sub doc-snippet' }, d.snippet) : null)];
   if (selectable) {
@@ -149,6 +173,8 @@ export async function docPage(id, { edit = false } = {}) {
   setHeaderTitle(d.title);
   if (d.folder_id && d.owner) setHeaderBack(`#/docs/f/${d.folder_id}`);
   const canEdit = d.access === 'owner' || d.access === 'edit';
+  const isSheet = d.format === 'sheet';
+  let sheetEd = null;
   let editing = edit && canEdit && d.kind !== 'file';
   let dirty = false;
   const titleIn = h('input', { class: 'input doc-title-in', value: d.title, 'aria-label': 'Title', maxlength: '200' });
@@ -175,6 +201,11 @@ export async function docPage(id, { edit = false } = {}) {
   area.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); save(); } });
 
   const renderBody = () => {
+    if (isSheet) {
+      sheetEd ||= sheetEditor(d, canEdit, (nd) => { d = { ...d, ...nd }; });
+      body.replaceChildren(h('div', { class: 'doc-meta muted small' }, ['Sheet', d.owner_email ? `Shared by ${d.owner_email} · ${d.access === 'edit' ? 'you can edit' : 'view only'}` : null, d.archived ? 'Archived' : null].filter(Boolean).join(' · ')), sheetEd.el);
+      return;
+    }
     if (editing) { body.replaceChildren(titleIn, area, h('div', { class: 'row' }, status, h('span', { class: 'grow' }), h('button', { class: 'btn', onclick: () => { if (dirty && !confirm('Discard unsaved changes?')) return; dirty = false; area.value = d.content; titleIn.value = d.title; editing = false; renderBody(); } }, 'Done'), h('button', { class: 'btn primary', onclick: save }, icon('save'), 'Save'))); setTimeout(() => area.focus(), 30); return; }
     const kids = [];
     if (d.file) {
@@ -196,7 +227,7 @@ export async function docPage(id, { edit = false } = {}) {
       item('skills', d.favorite ? 'Remove from favorites' : 'Add to favorites', async () => { const r = await api(`/api/docs/${d.id}/favorite`, { method: 'POST', body: { favorite: !d.favorite } }); d.favorite = r.favorite; toast(r.favorite ? 'Added to favorites' : 'Removed from favorites'); }),
       item('spark', 'Ask the assistant about this document', () => go(`#/docs-ai?doc=${d.id}`)),
       item('history', 'Version history', () => versionsSheet(d, () => docPage(d.id))),
-      item('download', 'Download', () => download(d.id, d.file?.filename || `${d.title}.md`)),
+      item('download', isSheet ? 'Download CSV' : 'Download', () => download(d.id, d.file?.filename || `${d.title}.${isSheet ? 'csv' : 'md'}`)),
       d.owner ? item('share', 'Share', () => shareSheet(d)) : null,
       d.owner ? item('folder', 'Move to folder', () => moveSheet(d, (fid) => patch({ folder_id: fid }, 'Moved'))) : null,
       d.owner ? item('projects', 'Link to project', () => projectSheet(d, (pid) => patch({ project_id: pid }, pid ? 'Linked to project' : 'Unlinked'))) : null,
@@ -211,13 +242,99 @@ export async function docPage(id, { edit = false } = {}) {
   });
 
   setHeaderActions(
-    canEdit && d.kind !== 'file' ? h('button', { class: 'icon-btn', 'aria-label': 'Edit', title: 'Edit', onclick: () => { editing = true; renderBody(); } }, icon('edit')) : null,
+    canEdit && d.kind !== 'file' && !isSheet ? h('button', { class: 'icon-btn', 'aria-label': 'Edit', title: 'Edit', onclick: () => { editing = true; renderBody(); } }, icon('edit')) : null,
     d.owner ? h('button', { class: 'icon-btn', 'aria-label': 'Share', title: 'Share', onclick: () => shareSheet(d) }, icon('share')) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'More', title: 'More', onclick: more }, icon('more')));
   renderBody();
   setMain(page(body));
-  const leave = () => { if (location.hash !== here) { window.removeEventListener('hashchange', leave); if (dirty) toast('Unsaved changes were not saved'); } };
+  const leave = () => { if (location.hash !== here) { window.removeEventListener('hashchange', leave); if (dirty || sheetEd?.dirty()) toast('Unsaved changes were not saved'); } };
   window.addEventListener('hashchange', leave);
+}
+
+// ================================================================== Sheet editor (formulas computed by formula.js)
+function sheetEditor(doc, canEdit, onSaved) {
+  let data = { rows: 20, cols: 8, cells: {} };
+  try { data = { ...data, ...JSON.parse(doc.content || '{}') }; } catch { /* empty sheet */ }
+  let cells = { ...data.cells }; let rows = data.rows; let cols = data.cols;
+  let version = doc.version; let dirty = false; let sel = 'A1';
+  const nameBox = h('span', { class: 'sheet-name', 'aria-live': 'polite' }, 'A1');
+  const bar = h('input', { class: 'input sheet-bar', 'aria-label': 'Cell contents or formula', placeholder: canEdit ? 'Type a value or a formula like =SUM(A1:A5)' : '', readonly: !canEdit || undefined, spellcheck: 'false', autocomplete: 'off' });
+  const status = h('span', { class: 'muted small' }, `Version ${version}`);
+  const grid = h('div', { class: 'sheet-grid', role: 'grid', 'aria-label': 'Sheet', tabindex: '0' });
+  let ev = evaluateSheet(cells);
+
+  const td = (ref) => grid.querySelector(`[data-ref="${ref}"]`);
+  const paintCell = (el, ref) => {
+    const v = ev.get(ref); const txt = ev.display(ref);
+    el.textContent = txt; el.title = cells[ref]?.startsWith('=') ? `${cells[ref]}` : '';
+    el.classList.toggle('is-num', typeof v === 'number'); el.classList.toggle('is-err', !!(v && v.code));
+    el.classList.toggle('is-fx', !!cells[ref]?.startsWith('='));
+  };
+  const build = () => {
+    const table = h('table', { class: 'sheet-table' });
+    table.append(h('thead', {}, h('tr', {}, h('th', { class: 'corner' }), Array.from({ length: cols }, (_, c) => h('th', { scope: 'col' }, colName(c))))));
+    const tb = h('tbody');
+    for (let r = 0; r < rows; r++) {
+      const tr = h('tr', {}, h('th', { scope: 'row' }, String(r + 1)));
+      for (let c = 0; c < cols; c++) { const ref = refName(c, r); const cell = h('td', { 'data-ref': ref, role: 'gridcell' }); paintCell(cell, ref); tr.append(cell); }
+      tb.append(tr);
+    }
+    table.append(tb); grid.replaceChildren(table); select(sel, false);
+  };
+  const repaint = () => { ev = evaluateSheet(cells); for (const el of grid.querySelectorAll('td[data-ref]')) paintCell(el, el.dataset.ref); };
+  function select(ref, focusBar = false) {
+    grid.querySelector('td.sel')?.classList.remove('sel');
+    sel = ref; nameBox.textContent = ref; bar.value = cells[ref] ?? '';
+    const el = td(ref); if (el) { el.classList.add('sel'); el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }
+    if (focusBar && canEdit) bar.focus();
+  }
+  const move = (dc, dr) => { const p = parseRef(sel); select(refName(Math.min(cols - 1, Math.max(0, p.c + dc)), Math.min(rows - 1, Math.max(0, p.r + dr)))); };
+  const commit = () => {
+    if (!canEdit) return;
+    const v = bar.value; const old = cells[sel] ?? '';
+    if (v === old) return;
+    if (v === '') delete cells[sel]; else cells[sel] = v;
+    dirty = true; status.textContent = 'Unsaved changes'; repaint();
+  };
+  grid.addEventListener('click', (e) => { const el = e.target.closest('td[data-ref]'); if (el) { commit(); select(el.dataset.ref, true); } });
+  grid.addEventListener('keydown', (e) => {
+    const k = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+    if (k) { e.preventDefault(); move(...k); return; }
+    if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); select(sel, true); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit) { e.preventDefault(); bar.value = ''; commit(); select(sel); return; }
+    if (canEdit && e.key.length === 1 && !e.ctrlKey && !e.metaKey) { bar.value = ''; bar.focus(); }
+  });
+  bar.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); commit(); move(0, 1); grid.focus(); }
+    else if (e.key === 'Tab') { e.preventDefault(); commit(); move(e.shiftKey ? -1 : 1, 0); grid.focus(); }
+    else if (e.key === 'Escape') { bar.value = cells[sel] ?? ''; grid.focus(); }
+  });
+  bar.addEventListener('blur', () => commit());
+
+  const save = async () => {
+    commit();
+    if (!dirty) { toast('No changes to save'); return; }
+    try {
+      const r = await api(`/api/docs/${doc.id}`, { method: 'PATCH', body: { content: { rows, cols, cells }, base_version: version } });
+      version = r.doc.version; dirty = false; status.textContent = `Version ${version} · saved just now`; onSaved(r.doc); toast('Saved');
+    } catch (e) {
+      if (e.status === 409) { status.textContent = 'Not saved — changed elsewhere'; if (await confirmDialog('Newer version exists', 'Someone saved this sheet after you opened it. Reload to see it?', 'Reload')) docPage(doc.id); }
+      else toast(e.message);
+    }
+  };
+  const addRows = () => { if (rows >= MAX_ROWS) { toast(`Sheets have at most ${MAX_ROWS} rows`); return; } rows = Math.min(MAX_ROWS, rows + 10); dirty = true; status.textContent = 'Unsaved changes'; build(); };
+  const addCol = () => { if (cols >= MAX_COLS) { toast(`Sheets have at most ${MAX_COLS} columns`); return; } cols += 1; dirty = true; status.textContent = 'Unsaved changes'; build(); };
+  const help = () => sheet('Formulas', (s) => s.append(h('p', { class: 'muted small' }, 'Start with = . Use cell references (A1, $B$2), ranges (A1:B5) and + - * / ^ & % = <> < > <= >=.'),
+    h('p', {}, FUNCTIONS.join(', ')), h('p', { class: 'muted small' }, 'Examples: =SUM(B2:B10) · =IF(C2>100,"high","low") · =VLOOKUP("Tea",A2:C9,3,FALSE) · =SUMIF(A2:A9,"Tea",C2:C9)')));
+  const tools = h('div', { class: 'row sheet-tools' },
+    canEdit ? h('button', { class: 'btn small', onclick: addRows }, icon('plus'), 'Rows') : null,
+    canEdit ? h('button', { class: 'btn small', onclick: addCol }, icon('plus'), 'Column') : null,
+    h('button', { class: 'btn small', onclick: help }, icon('help'), 'Functions'),
+    h('span', { class: 'grow' }), status,
+    canEdit ? h('button', { class: 'btn small primary', onclick: save }, icon('save'), 'Save') : null);
+  build();
+  const el = h('div', { class: 'sheet-doc' }, h('div', { class: 'sheet-fx' }, nameBox, h('span', { class: 'sheet-fx-label', 'aria-hidden': 'true' }, 'fx'), bar), grid, tools);
+  return { el, dirty: () => dirty };
 }
 
 async function versionsSheet(d, reload) {
@@ -227,7 +344,7 @@ async function versionsSheet(d, reload) {
     s.append(h('div', { class: 'list' }, r.versions.map((v) => h('div', { class: 'list-item doc-version' }, icon('history'),
       h('span', { class: 'grow' }, h('strong', {}, `Version ${v.version}${v.version === r.current ? ' (current)' : ''}`), h('span', { class: 'muted small' }, ` · ${fmtTime(v.created_at)} · ${v.author || 'unknown'}${v.note ? ' · ' + v.note : ''}`)),
       h('button', { class: 'btn small', onclick: async () => {
-        try { const x = (await api(`/api/docs/${d.id}/versions/${v.version}`)).version; sheet(`Version ${v.version}`, (s2) => s2.append(h('h3', {}, x.title), h('div', { class: 'md doc-md', html: markdown(x.content || '*(empty)*') }))); } catch (e) { toast(e.message); }
+        try { const x = (await api(`/api/docs/${d.id}/versions/${v.version}`)).version; sheet(`Version ${v.version}`, (s2) => s2.append(h('h3', {}, x.title), d.format === 'sheet' ? h('pre', { class: 'doc-filetext' }, sheetToCsv(x.content) || '(empty)') : h('div', { class: 'md doc-md', html: markdown(x.content || '*(empty)*') }))); } catch (e) { toast(e.message); }
       } }, 'View'),
       v.version !== r.current && (d.access === 'owner' || d.access === 'edit') ? h('button', { class: 'btn small primary', onclick: async () => {
         if (!(await confirmDialog(`Restore version ${v.version}?`, 'This adds a new version with that content. Nothing in the history is removed.', 'Restore'))) return;

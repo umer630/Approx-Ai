@@ -144,3 +144,23 @@ test('assistant: grounded in the chosen documents only, numbered sources, no ans
   const empty = (await req('POST', '/api/docs', { ...as(fresh), body: { title: 'Empty' } })).data.doc;
   assert.equal((await req('POST', '/api/docs/ai', { ...as(fresh), body: { action: 'summarize', document_ids: [empty.id] } })).status, 422);
 });
+
+test('sheets: formulas validated and stored, computed values in search, the assistant and CSV download', async () => {
+  const bad = await req('POST', '/api/docs', { ...as(A), body: { title: 'Bad', format: 'sheet', content: '{"cells":{"A0":"1"}}' } });
+  assert.equal(bad.status, 400); assert.equal(bad.data.error.code, 'invalid_sheet');
+  const cells = { A1: 'Month', B1: 'Revenue', A2: 'Jan', B2: '1000', A3: 'Feb', B3: '1500', A4: 'Total', B4: '=SUM(B2:B3)' };
+  const d = (await req('POST', '/api/docs', { ...as(A), body: { title: 'Revenue', format: 'sheet', content: { cells } } })).data.doc;
+  assert.equal(d.format, 'sheet');
+  const got = (await req('GET', `/api/docs/${d.id}`, as(A))).data.doc;
+  assert.deepEqual(JSON.parse(got.content).cells, cells, 'raw formulas are stored');
+  const csv = await req('GET', `/api/docs/${d.id}/download`, as(A));
+  assert.match(csv.headers.get('content-type'), /text\/csv/); assert.match(csv.headers.get('content-disposition'), /Revenue\.csv/);
+  assert.equal(csv.data.replace(/^\uFEFF/, ''), 'Month,Revenue\nJan,1000\nFeb,1500\nTotal,2500', 'computed values, not formulas');
+  const e = await req('PATCH', `/api/docs/${d.id}`, { ...as(A), body: { content: { cells: { ...cells, B3: '2000' } }, base_version: 1 } });
+  assert.equal(e.status, 200); assert.equal(e.data.doc.version, 2);
+  assert.equal((await req('PATCH', `/api/docs/${d.id}`, { ...as(A), body: { content: 'not json' } })).status, 400);
+  const ai = await req('POST', '/api/docs/ai', { ...as(A), body: { action: 'analyze', document_ids: [d.id] } });
+  assert.equal(ai.status, 200); assert.equal(ai.data.sources[0].title, 'Revenue');
+  const v = (await req('GET', `/api/docs?section=all&q=Revenue`, as(A))).data.docs.find((x) => x.id === d.id);
+  assert.equal(v.preview, '', 'no raw JSON in list previews');
+});

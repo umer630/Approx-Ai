@@ -56,6 +56,7 @@ const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' :
   await pa.locator('.st-row', { hasText: 'Board' }).click();
   await pa.waitForURL(/#\/docs\/f\/dfl_/);
   await pa.locator('[aria-label="New document"]').click();
+  await pa.locator('.sheet .list-item', { hasText: 'Document' }).first().click();
   await pa.locator('.sheet input').fill('Q3 plan'); await pa.locator('.sheet button', { hasText: 'Save' }).click();
   await pa.waitForSelector('.doc-editor');
   await pa.locator('.doc-editor').fill('# Q3 plan\n\nThe **marketing budget** is 120000.\n\n- hire two engineers');
@@ -156,7 +157,35 @@ const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' :
   await pa.goto(BASE + '/#/docs'); await pa.waitForSelector('.doc-row');
   ok('restore: document is back', await pa.locator('.doc-row', { hasText: 'Q3 plan' }).count() === 1);
 
-  // 10. Desktop layout + no console errors.
+  // 10. Sheet: values + formulas computed live, saved, reloaded, CSV of computed values.
+  await pa.goto(BASE + '/#/docs'); await pa.waitForSelector('.doc-sections');
+  await pa.locator('[aria-label="New document"]').click();
+  await pa.locator('.sheet .list-item', { hasText: 'Sheet' }).first().click();
+  await pa.locator('.sheet input').fill('Budget'); await pa.locator('.sheet button', { hasText: 'Save' }).click();
+  await pa.waitForSelector('.sheet-grid td[data-ref="A1"]');
+  const type = async (ref, v) => { await pa.locator(`td[data-ref="${ref}"]`).click(); await pa.locator('.sheet-bar').fill(v); await pa.locator('.sheet-bar').press('Enter'); };
+  await type('A1', 'Item'); await type('B1', 'Cost');
+  await type('A2', 'Rent'); await type('B2', '1200');
+  await type('A3', 'Food'); await type('B3', '450.5');
+  await type('A4', 'Total'); await type('B4', '=SUM(B2:B3)');
+  await type('C4', '=IF(B4>1500,"over","ok")'); await type('D4', '=B2/0');
+  const cell = (r) => pa.locator(`td[data-ref="${r}"]`).textContent();
+  ok('sheet: SUM computed live', (await cell('B4')) === '1650.5', await cell('B4'));
+  ok('sheet: IF computed', (await cell('C4')) === 'over', await cell('C4'));
+  ok('sheet: errors shown as spreadsheet codes', (await cell('D4')) === '#DIV/0!', await cell('D4'));
+  await type('B3', '200');
+  ok('sheet: dependent cells recalculate', (await cell('B4')) === '1400' && (await cell('C4')) === 'ok', `${await cell('B4')} ${await cell('C4')}`);
+  await pa.locator('td[data-ref="B4"]').click();
+  ok('sheet: formula bar shows the formula of the selected cell', (await pa.locator('.sheet-bar').inputValue()) === '=SUM(B2:B3)');
+  await shot(pa, '6-sheet');
+  await pa.locator('.sheet-tools button', { hasText: 'Save' }).click(); await pa.waitForSelector('.toast:has-text("Saved")');
+  await pa.reload(); await pa.waitForSelector('td[data-ref="B4"]');
+  ok('sheet: saved and reloaded with the same values', (await cell('B4')) === '1400' && (await cell('A2')) === 'Rent');
+  const sheetId = /doc_\w+/.exec(pa.url())[0];
+  const csvOut = await pa.evaluate(async (id) => (await (await fetch(`/api/docs/${id}/download`)).text()).replace(/^\uFEFF/, ''), sheetId);
+  ok('sheet: CSV download has computed values', csvOut === 'Item,Cost,,\nRent,1200,,\nFood,200,,\nTotal,1400,ok,#DIV/0!', JSON.stringify(csvOut));
+
+  // 11. Desktop layout + no console errors.
   await pa.setViewportSize({ width: 1280, height: 820 }); await pa.goto(BASE + '/#/docs'); await pa.waitForSelector('.doc-row');
   ok('desktop: no horizontal overflow', await pa.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await shot(pa, '5-desktop');
