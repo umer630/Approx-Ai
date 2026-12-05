@@ -846,6 +846,7 @@ public class MainActivity extends Activity {
     }
 
     void logoutLocal() {
+        cancelVoice();                       // signing out ends any recording and releases the microphone
         store.setTokenAsync(null);
         if (api != null) api.setToken(null);
         user = null;
@@ -1441,6 +1442,8 @@ public class MainActivity extends Activity {
         } });
         bar.addView(sendBtn);
         inner.addView(bar);
+        composerBar = bar;
+        inner.addView(recordingRow());
         box.addView(inner);
         usageNote = text("Approx AI is not a human. Please double-check important answers.", 11.5f, MUTED, false);
         usageNote.setGravity(Gravity.CENTER);
@@ -1452,6 +1455,10 @@ public class MainActivity extends Activity {
     // Tap the mic → record → tap again → the recording is transcribed on the server and the text is added to the composer
     // (never sent automatically). The phone's own recognizer is used only when the server reports transcription is off.
     VoiceRecorder vrec;               // non-null while recording
+    LinearLayout composerBar, recRow; // the composer's tool row, and the recording bar that replaces it while recording
+    WaveformView recWave;
+    TextView recClock, recState, recPause;
+    boolean sendAfterVoice;           // "send" was tapped while recording: send the transcript as the message
     boolean transcribing;
     byte[] lastWav;                   // kept after a failed transcription so Retry resends the same audio
     Boolean serverStt;                // null = not known yet; false = server transcription is not configured
@@ -1482,17 +1489,87 @@ public class MainActivity extends Activity {
         } });
         if (!ok) { android.util.Log.i("ApproxVoice", "microphone could not be opened"); toast("The microphone is not available. Another app may be using it."); return; }
         android.util.Log.i("ApproxVoice", "recording started");
-        vrec = r; voiceStarted = android.os.SystemClock.uptimeMillis();
-        if (usageNote != null) { noteBefore = usageNote.getText(); usageNote.setTextColor(0xFFB42318); }
-        setMicState("⏹", "Stop recording");
+        vrec = r; voiceStarted = android.os.SystemClock.uptimeMillis(); sendAfterVoice = false;
+        setMicState("■", "Stop recording");
+        showRecording(true);
         voiceTick();
     }
 
+    /** ✕ cancel · ● · live waveform · state + timer · ⏸ pause/resume · ⏹ stop (transcript into the composer) · ➤ send. */
+    View recordingRow() {
+        recRow = hbox();
+        recRow.setGravity(Gravity.CENTER_VERTICAL);
+        recRow.setVisibility(View.GONE);
+        recRow.setContentDescription("Voice recording");
+        TextView cancel = round("✕", false);
+        cancel.setContentDescription("Cancel recording");
+        cancel.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { cancelVoice(); toast("Recording discarded"); } });
+        recRow.addView(cancel);
+        View dot = new View(this);
+        GradientDrawable dg = new GradientDrawable(); dg.setShape(GradientDrawable.OVAL); dg.setColor(0xFFD93025);
+        dot.setBackground(dg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8)); dlp.leftMargin = dp(10); dlp.rightMargin = dp(6);
+        recRow.addView(dot, dlp);
+        android.view.animation.AlphaAnimation blink = new android.view.animation.AlphaAnimation(1f, 0.25f);
+        blink.setDuration(600); blink.setRepeatMode(android.view.animation.Animation.REVERSE); blink.setRepeatCount(android.view.animation.Animation.INFINITE);
+        dot.setTag(blink);
+        recWave = new WaveformView(this, GREEN);
+        recRow.addView(recWave, new LinearLayout.LayoutParams(0, dp(32), 1));
+        LinearLayout meta = vbox();
+        meta.setGravity(Gravity.END);
+        recState = text("Recording", 11, MUTED, false);
+        recClock = text("0:00", 15, TEXT, true);
+        recClock.setContentDescription("Recording time");
+        meta.addView(recState); meta.addView(recClock);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2); mlp.leftMargin = dp(8); mlp.rightMargin = dp(6);
+        recRow.addView(meta, mlp);
+        recPause = round("Ⅱ", false);
+        recPause.setContentDescription("Pause recording");
+        recPause.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { toggleVoicePause(); } });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(40), dp(40)); blp.rightMargin = dp(6);
+        recRow.addView(recPause, blp);
+        TextView stop = round("■", false);
+        stop.setContentDescription("Stop recording");
+        stop.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sendAfterVoice = false; finishVoice(); } });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(40), dp(40)); slp.rightMargin = dp(6);
+        recRow.addView(stop, slp);
+        TextView send = round("➤", true);
+        send.setContentDescription("Send voice message");
+        send.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sendAfterVoice = true; finishVoice(); } });
+        recRow.addView(send);
+        return recRow;
+    }
+
+    void showRecording(boolean on) {
+        if (recRow == null || composerBar == null) return;
+        recRow.setVisibility(on ? View.VISIBLE : View.GONE);
+        composerBar.setVisibility(on ? View.GONE : View.VISIBLE);
+        View dot = recRow.getChildAt(1);
+        if (on) { recWave.clear(); recWave.setPaused(false); recState.setText("Recording"); recClock.setText("0:00");
+            recPause.setText("Ⅱ"); recPause.setContentDescription("Pause recording");
+            if (dot.getTag() instanceof android.view.animation.Animation) dot.startAnimation((android.view.animation.Animation) dot.getTag()); }
+        else dot.clearAnimation();
+    }
+
+    void toggleVoicePause() {
+        if (vrec == null) return;
+        boolean p = !vrec.isPaused();
+        if (p) vrec.pause(); else vrec.resume();
+        recWave.setPaused(p);
+        recState.setText(p ? "Paused" : "Recording");
+        recPause.setText(p ? "▶" : "Ⅱ");
+        recPause.setContentDescription(p ? "Resume recording" : "Pause recording");
+        View dot = recRow.getChildAt(1);
+        if (p) dot.clearAnimation(); else if (dot.getTag() instanceof android.view.animation.Animation) dot.startAnimation((android.view.animation.Animation) dot.getTag());
+    }
+
+    /** Every 60 ms: the newest real microphone level → waveform; the timer counts recorded audio only (pauses excluded). */
     void voiceTick() {
-        if (vrec == null || usageNote == null) return;
-        long s = (android.os.SystemClock.uptimeMillis() - voiceStarted) / 1000;
-        usageNote.setText("● Recording " + (s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60) + " — tap ⏹ to stop");
-        ui.postDelayed(new Runnable() { public void run() { voiceTick(); } }, 1000);
+        if (vrec == null) return;
+        if (!vrec.isPaused()) recWave.push(vrec.level());
+        long s = vrec.durationMs() / 1000;
+        recClock.setText((s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60));
+        ui.postDelayed(new Runnable() { public void run() { voiceTick(); } }, 60);
     }
 
     void restoreNote() {
@@ -1503,6 +1580,7 @@ public class MainActivity extends Activity {
     void finishVoice() {
         final VoiceRecorder r = vrec; if (r == null) return;
         vrec = null;
+        showRecording(false);
         final byte[] wav = r.stop();
         long ms = r.durationMs();
         android.util.Log.i("ApproxVoice", "recorded " + ms + " ms, peak " + r.peak());   // length + level only, never audio
@@ -1512,7 +1590,7 @@ public class MainActivity extends Activity {
     }
 
     void cancelVoice() {
-        if (vrec != null) { vrec.cancel(); vrec = null; restoreNote(); setMicState("🎤", "Voice input"); }
+        if (vrec != null) { vrec.cancel(); vrec = null; sendAfterVoice = false; showRecording(false); restoreNote(); setMicState("🎤", "Voice input"); }
     }
 
     void transcribe(final byte[] wav) {
@@ -1526,7 +1604,12 @@ public class MainActivity extends Activity {
             ui.post(new Runnable() { public void run() {
                 if (isDestroyed()) return;
                 transcribing = false; restoreNote(); setMicState("🎤", "Voice input");
-                if (t != null) { serverStt = true; lastWav = null; insertTranscript(t); return; }
+                if (t != null) {
+                    serverStt = true; lastWav = null; insertTranscript(t);
+                    if (sendAfterVoice) { sendAfterVoice = false; String msg = prompt.getText().toString().trim(); if (msg.length() > 0 && !streaming) { prompt.setText(""); send(msg); } }
+                    return;
+                }
+                sendAfterVoice = false;
                 voiceFailed(x);
             } });
         } });
@@ -1599,6 +1682,8 @@ public class MainActivity extends Activity {
         }
         if (req == REQ_MIC) {
             if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) beginVoice();
+            else if (!shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO))
+                toast("Microphone access is turned off for Approx. Allow it in Android Settings → Apps → Approx → Permissions → Microphone.");
             else toast("Microphone permission is needed for voice. You can still type.");
         }
     }

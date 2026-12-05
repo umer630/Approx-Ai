@@ -22,6 +22,7 @@ final class VoiceRecorder {
     private volatile boolean running;
     private volatile boolean paused;
     private volatile int peak;
+    private volatile float level;                    // RMS of the newest 100 ms of microphone input, 0…1
     private final ByteArrayOutputStream pcm = new ByteArrayOutputStream(RATE * 2 * 10);
 
     /** Opens the microphone and starts recording. false: the microphone could not be opened (busy, missing, no permission). */
@@ -41,15 +42,18 @@ final class VoiceRecorder {
             while (running) {
                 int n = rec.read(buf, 0, buf.length);
                 if (n <= 0) { if (n < 0) break; continue; }
-                if (paused) continue;
+                if (paused) { level = 0f; continue; }
                 int p = peak;
+                double sq = 0;
                 for (int i = 0; i < n; i++) {
                     short s = buf[i];
+                    sq += (double) s * s;
                     out[2 * i] = (byte) (s & 0xff); out[2 * i + 1] = (byte) ((s >> 8) & 0xff);
                     int a = s == Short.MIN_VALUE ? Short.MAX_VALUE : Math.abs(s);
                     if (a > p) p = a;
                 }
                 peak = p;
+                level = (float) (Math.sqrt(sq / n) / 32768.0);
                 synchronized (pcm) { pcm.write(out, 0, n * 2); if (pcm.size() >= MAX_BYTES) { running = false; if (listener != null) listener.limitReached(); } }
             }
         } }, "approx-voice");
@@ -82,6 +86,8 @@ final class VoiceRecorder {
     long durationMs() { synchronized (pcm) { return pcm.size() * 1000L / (RATE * 2); } }
     /** Loudest sample so far (0…32767): near 0 means the microphone delivered silence. */
     int peak() { return peak; }
+    /** Loudness of the newest 100 ms block (RMS, 0…1); 0 while paused. Drives the live waveform. */
+    float level() { return level; }
 
     private void halt() {
         running = false;

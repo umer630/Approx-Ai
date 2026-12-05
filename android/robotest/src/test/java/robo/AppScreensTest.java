@@ -60,6 +60,17 @@ public class AppScreensTest {
         root.draw(new Canvas(b));
         try (FileOutputStream o = new FileOutputStream(new File(dir, name))) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
     }
+    /** Screenshot of one view at phone width (the composer), independent of what screen the activity shows. */
+    static void shotView(View v, String name) throws Exception {
+        String dir = System.getProperty("shots");
+        if (dir == null || dir.isEmpty()) return;
+        v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        v.layout(0, 0, 1080, v.getMeasuredHeight());
+        Bitmap b = Bitmap.createBitmap(1080, Math.max(1, v.getMeasuredHeight()), Bitmap.Config.ARGB_8888);
+        b.eraseColor(android.graphics.Color.WHITE);
+        v.draw(new Canvas(b));
+        try (FileOutputStream o = new FileOutputStream(new File(dir, name))) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
+    }
     static void idle() { shadowOf(Looper.getMainLooper()).idleFor(1100, TimeUnit.MILLISECONDS); }   // past the 0.9 s splash
     static Object get(Object o, String f) throws Exception { java.lang.reflect.Field x = MainActivity.class.getDeclaredField(f); x.setAccessible(true); return x.get(o); }
     static void set(Object o, String f, Object v) throws Exception { java.lang.reflect.Field x = MainActivity.class.getDeclaredField(f); x.setAccessible(true); x.set(o, v); }
@@ -483,5 +494,71 @@ public class AppScreensTest {
         assertNull("no session from a forged link", ((Api) get(a, "api")).getToken());
         assertEquals("That sign-in link isn't valid. Please try again.", org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
         shot(root, "android-00-login-chooser.png");
+    }
+
+    // Voice recorder: the waveform follows the REAL AudioRecord input (Robolectric's microphone source plays silence,
+    // then a loud 440 Hz tone); pause freezes timer and bars; cancel restores the composer.
+    static volatile double micAmp = 0;
+    @Test
+    public void voiceRecorder_liveWaveform_followsMicrophone() throws Exception {
+        org.robolectric.shadows.ShadowAudioRecord.setSource(new org.robolectric.shadows.ShadowAudioRecord.AudioRecordSource() {
+            double ph = 0;
+            @Override public int readInShortArray(short[] buf, int off, int n, boolean blocking) {
+                try { Thread.sleep(n * 1000L / 16000); } catch (InterruptedException e) { return 0; }   // real-time pace
+                for (int i = 0; i < n; i++) { buf[off + i] = (short) (micAmp * 32000 * Math.sin(ph)); ph += 2 * Math.PI * 440 / 16000; }
+                return n;
+            }
+        });
+        MainActivity a = signedIn();
+        shadowOf(a.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        set(a, "serverStt", Boolean.TRUE);
+        // No backend in this test: background network work is dropped so nothing signs the user out mid-recording.
+        java.util.concurrent.ThreadPoolExecutor drop = new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<Runnable>(), new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+        drop.shutdown();
+        set(a, "pool", drop);
+        a.showChat(null);
+        View root = a.findViewById(android.R.id.content);
+        a.onMic();
+        View rec = (View) get(a, "recRow"), bar = (View) get(a, "composerBar");
+        assertEquals("recording bar shown", View.VISIBLE, rec.getVisibility());
+        assertEquals("tool row hidden while recording", View.GONE, bar.getVisibility());
+        for (String d : new String[]{"Cancel recording", "Pause recording", "Stop recording", "Send voice message", "Recording time"}) {
+            boolean f = false; for (View v : all(root)) if (d.contentEquals(String.valueOf(v.getContentDescription()))) f = true;
+            assertTrue("control: " + d, f);
+        }
+        WaveformView w = (WaveformView) get(a, "recWave");
+        micAmp = 0; run(1200);
+        float silent = w.last();
+        assertTrue("bars collected from the microphone: " + w.samples(), w.samples() > 8);
+        assertTrue("silence → flat bars: " + silent, silent < 0.05f);
+        micAmp = 0.9; run(1200);
+        float loud = w.last();
+        assertTrue("loud input → tall bars: " + loud, loud > 0.6f);
+        shotView((View) rec.getParent(), "android-19-recording.png");
+        micAmp = 0.02; run(1200);
+        float quiet = w.last();
+        assertTrue("quiet input → short bars: " + quiet, quiet > 0f && quiet < loud / 2);
+        TextView clock = (TextView) get(a, "recClock");
+        assertTrue("timer runs: " + clock.getText(), clock.getText().toString().matches("0:0[3-4]"));
+        a.toggleVoicePause();
+        assertEquals("Paused", ((TextView) get(a, "recState")).getText().toString());
+        int n0 = w.samples(); String t0 = clock.getText().toString();
+        micAmp = 0.9; run(1500);
+        assertEquals("paused: no new bars", n0, w.samples());
+        assertEquals("paused: timer stopped", t0, clock.getText().toString());
+        shotView((View) rec.getParent(), "android-20-recording-paused.png");
+        a.toggleVoicePause();
+        run(600);
+        assertTrue("resumed: bars move again", w.samples() > n0);
+        a.cancelVoice();
+        assertEquals("cancel: recording bar gone", View.GONE, rec.getVisibility());
+        assertEquals("cancel: tool row back", View.VISIBLE, bar.getVisibility());
+        assertNull("microphone released", get(a, "vrec"));
+        org.robolectric.shadows.ShadowAudioRecord.clearSource();
+    }
+    /** Real time passes for the recorder thread while the main looper runs the 60 ms waveform ticks. */
+    static void run(long ms) throws Exception {
+        for (long t = 0; t < ms; t += 60) { Thread.sleep(60); shadowOf(Looper.getMainLooper()).idleFor(60, TimeUnit.MILLISECONDS); }
     }
 }

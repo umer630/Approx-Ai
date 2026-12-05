@@ -1271,8 +1271,8 @@ function micButton(ta, sync) {
     for (let i = 0; i < n; i++) {
       const lv = shown[i - (n - shown.length)];
       const bh = lv == null ? 2 : Math.max(2, lv * (hh - 4));
-      g.globalAlpha = lv == null ? 0.35 : 1;
-      g.fillRect(i * step, (hh - bh) / 2, 3, bh);
+      g.globalAlpha = lv == null ? 0.3 : 1;
+      if (g.roundRect) { g.beginPath(); g.roundRect(i * step, (hh - bh) / 2, 3, bh, 1.5); g.fill(); } else g.fillRect(i * step, (hh - bh) / 2, 3, bh);
     }
     g.globalAlpha = 1;
   };
