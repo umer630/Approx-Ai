@@ -49,6 +49,18 @@ STALL_MINUTES = 40
 CKPT_RX = re.compile(r"(?:^|/)train_output/checkpoint-(\d+)/([^/]+)$")
 
 
+def retrying(fn, *args, tries: int = 4, wait: int = 45):
+    """Kaggle answers bursts with 429 and occasionally 5xx: back off and retry instead of failing the tick."""
+    for i in range(tries):
+        try:
+            return fn(*args)
+        except requests.HTTPError as e:
+            code = e.response.status_code if e.response is not None else 0
+            if code != 429 and code < 500 or i == tries - 1:
+                raise
+            time.sleep(wait * (i + 1))
+
+
 def say(kind: str, **kw) -> None:
     print(f"{kind} " + json.dumps(kw, default=str), flush=True)
 
@@ -205,18 +217,18 @@ def quota() -> tuple[int, str | None]:
 
 
 def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
-    runs = last_runs()
+    runs = retrying(last_runs)
     if not runs:
         say("ALERT", reason="no Nick 4.8 Kaggle notebook found for this account")
         return 1
     latest = max(runs, key=runs.get)
     other = nk.SLUGS[1] if latest == nk.SLUGS[0] else nk.SLUGS[0]
-    st = kr.status(f"{nk.USER}/{latest}")
+    st = retrying(kr.status, f"{nk.USER}/{latest}")
     say("STATE", latest=latest, last_run=runs[latest], kaggle_status=st["status"], failure=st["failure_message"] or None)
     if st["status"] in ACTIVE:
         return watch(latest, runs[latest], log_seconds)
 
-    files = output_files(latest)
+    files = retrying(output_files, latest)
     if "progress.json" not in files:          # output not published yet, or lost: never treat that as "no checkpoint"
         age_h = (now() - runs[latest]).total_seconds() / 3600
         if age_h > 15:                        # started > 15 h ago (12 h session limit + 3 h for Kaggle to publish)
@@ -247,11 +259,11 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
     source, cks = latest, output_checkpoints(files)
     valid = [c for c in cks if c["ok"]]
     if not valid and other in runs:
-        ost = kr.status(f"{nk.USER}/{other}")
+        ost = retrying(kr.status, f"{nk.USER}/{other}")
         if ost["status"] in ACTIVE:
             say("ALERT", reason=f"{other} is {ost['status']} while {latest} is the newest run — not launching")
             return 1
-        source, ocks = other, output_checkpoints(output_files(other))
+        source, ocks = other, output_checkpoints(retrying(output_files, other))
         cks += ocks
         valid = [c for c in ocks if c["ok"]]
     say("CHECKPOINTS", source=source, found=[{k: c.get(k) for k in ("step", "ok", "sealed", "missing", "error")} for c in cks])
@@ -272,11 +284,11 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
     expect = valid[0]["step"] if valid else None
     target = other if source == latest else latest
 
-    minutes, refresh = quota()
+    minutes, refresh = retrying(quota)
     if minutes < 60:
         say("WAIT", detail=f"weekly GPU quota too low ({minutes + 45} min left); next refresh {refresh}")
         return 0
-    runs2 = last_runs()                     # another scheduler may have launched meanwhile
+    runs2 = retrying(last_runs)                     # another scheduler may have launched meanwhile
     if runs2.get(target) and runs2[target] > runs[latest]:
         say("SKIP", detail=f"{target} was already launched at {runs2[target]:%H:%M}Z by another scheduler")
         return 0
@@ -295,7 +307,7 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
         kr.push(a)
     for _ in range(20):                     # confirm Kaggle accepted and started it; training is verified on later ticks
         time.sleep(30)
-        s2 = kr.status(f"{nk.USER}/{target}")
+        s2 = retrying(kr.status, f"{nk.USER}/{target}")
         if s2["status"] in ACTIVE or s2["status"] in kr.TERMINAL:
             break
     say("LAUNCHED", slug=target, kaggle_status=s2["status"], failure=s2["failure_message"] or None)

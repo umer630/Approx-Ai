@@ -257,3 +257,17 @@ def test_lost_checkpoint_after_progress_is_not_a_fresh_start(monkeypatch):
     fk = FakeKaggle({A: T0}, {A: "ERROR"}, {A: out({"status": "failed", "resume_step": 470})})
     fk.install(monkeypatch)
     assert adv.tick(False, 0, 1) == 1 and fk.pushed == []
+
+
+def test_rate_limit_is_retried(monkeypatch):
+    import requests
+    monkeypatch.setattr(adv.time, "sleep", lambda s: None)
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            r = requests.Response(); r.status_code = 429
+            raise requests.HTTPError(response=r)
+        return "ok"
+    assert adv.retrying(flaky) == "ok" and len(calls) == 3
