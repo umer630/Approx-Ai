@@ -296,8 +296,24 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
             "session_no": int(prog.get("session_no") or 1) + 1, "attempt": attempt, "minutes": minutes}
     say("PLAN", **plan)
     if dry_run:
+        if expect is not None:
+            import nick48_backup as nb
+            say("BACKUP", step=expect, exists=nb.dataset_exists(f"{nb.PREFIX}{expect}"),
+                detail="a real run backs it up (private Kaggle dataset, SHA-256 verified) before launching")
         say("DRY_RUN", detail="nothing pushed")
         return 0
+    if expect is not None:            # durable private copy of the handed-over checkpoint first; no launch without it
+        import nick48_backup as nb
+        try:
+            rc = nb.backup(source, expect)
+        except Exception as e:  # noqa: BLE001
+            rc, why = 1, f"{type(e).__name__}: {e}"[:300]
+        else:
+            why = "backup returned an error"
+        if rc != 0:
+            say("ALERT", reason=f"checkpoint-{expect} could not be backed up and verified ({why}) — not launching; "
+                                f"the next run retries")
+            return 1
     with tempfile.TemporaryDirectory() as td:
         nb = Path(td) / "s.ipynb"
         nk.build(nb, {}, minutes, fresh=fresh, session_no=plan["session_no"], attempt=attempt, expect_step=expect,

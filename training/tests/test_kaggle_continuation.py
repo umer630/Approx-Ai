@@ -137,8 +137,9 @@ T0 = datetime(2026, 12, 5, 8, 27, tzinfo=timezone.utc)
 
 
 class FakeKaggle:
-    def __init__(self, runs, status, outputs, quota=600):
+    def __init__(self, runs, status, outputs, quota=600, backup_rc=0):
         self.runs, self.status, self.outputs, self.quota_min, self.pushed = runs, status, outputs, quota, []
+        self.backup_rc, self.backups = backup_rc, []
 
     def install(self, mp):
         mp.setattr(adv, "last_runs", lambda: dict(self.runs))
@@ -149,6 +150,14 @@ class FakeKaggle:
         mp.setattr(adv.time, "sleep", lambda s: None)
         mp.setattr(adv.kr, "push", self.push)
         mp.setattr(adv.nk, "build", lambda nb, seed, minutes, **kw: self.pushed.append(dict(kw, minutes=minutes)))
+        import nick48_backup
+        mp.setattr(nick48_backup, "backup", self.backup)
+
+    def backup(self, slug, step):
+        self.backups.append((slug, step))
+        if isinstance(self.backup_rc, Exception):
+            raise self.backup_rc
+        return self.backup_rc
 
     def fetch(self, url):
         return json.loads(url[len("json:"):])
@@ -271,3 +280,18 @@ def test_rate_limit_is_retried(monkeypatch):
             raise requests.HTTPError(response=r)
         return "ok"
     assert adv.retrying(flaky) == "ok" and len(calls) == 3
+
+
+def test_checkpoint_is_backed_up_before_launch(monkeypatch):
+    fk = FakeKaggle({A: T0}, {A: "COMPLETE"}, {A: out(PAUSED, [470])})
+    fk.install(monkeypatch)
+    assert adv.tick(False, 0, 1) == 0
+    assert fk.backups == [(A, 470)] and len(fk.pushed) == 1
+
+
+@pytest.mark.parametrize("rc", [1, RuntimeError("upload refused")])
+def test_no_launch_without_a_verified_backup(monkeypatch, rc):
+    fk = FakeKaggle({A: T0}, {A: "COMPLETE"}, {A: out(PAUSED, [470])}, backup_rc=rc)
+    fk.install(monkeypatch)
+    assert adv.tick(False, 0, 1) == 1
+    assert fk.backups == [(A, 470)] and fk.pushed == []
