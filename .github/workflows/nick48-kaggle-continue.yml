@@ -1,5 +1,5 @@
 # Nick 4.8: continue the Kaggle training run without any interactive session.
-# Every 30 minutes one stateless "tick" reads the run's state from Kaggle and does the next safe action:
+# Each manual run is one stateless "tick" that reads the run's state from Kaggle and does the next safe action:
 # verify the running session from its live log, or hand the newest valid checkpoint to the next session after the
 # 600-minute pause. It never starts at step 0 when a checkpoint exists and never marks Nick 4.8 Ready.
 # A failed run (exit 1 = alert: stalled / blocked / refused) makes GitHub e-mail the repository owner.
@@ -8,8 +8,8 @@
 name: nick48-kaggle-continue
 
 on:
-  schedule:
-    - cron: "11,41 * * * *"
+  # No automatic schedule: the single automatic scheduler is the owner's Claude scheduled task
+  # (every 3 h). Run this workflow by hand only (Actions → nick48-kaggle-continue → Run workflow).
   workflow_dispatch:
     inputs:
       dry_run:
