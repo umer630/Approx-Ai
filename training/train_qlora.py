@@ -161,6 +161,38 @@ def validate_dataset(ddir: Path) -> tuple[list[dict], list[dict], dict]:
     return train, ev, manifest
 
 
+def apply_eval_override(eval_rows: list[dict]) -> tuple[list[dict], list[dict], dict]:
+    """Optionally evaluate on a decontaminated eval file instead of the dataset's own eval split.
+
+    Only evaluation changes: the train split, its SHA-256 stamp (resume check), the loss and every hyper-parameter stay the same.
+      APPROX_EVAL_FILE     path to a JSONL eval set (e.g. datasets/dist/nick-4.8-clean-eval/eval.jsonl)
+      APPROX_EVAL_SHA256   its expected SHA-256 (required with APPROX_EVAL_FILE; a mismatch stops the run)
+      APPROX_EVAL_MAX      cap for the periodic in-training eval (fixed, seeded sample); the final eval uses the whole file
+    """
+    path, want = os.environ.get("APPROX_EVAL_FILE"), os.environ.get("APPROX_EVAL_SHA256")
+    cap = int(os.environ.get("APPROX_EVAL_MAX", "0") or 0)
+    source = {"eval_file": "dataset eval split", "records": len(eval_rows)}
+    rows = eval_rows
+    if path:
+        f = Path(path)
+        if not want or not f.exists() or sha256_file(f) != want:
+            print(f"BAD DATA: APPROX_EVAL_FILE {path} is missing or does not match APPROX_EVAL_SHA256", file=sys.stderr)
+            sys.exit(EXIT_BAD_DATA)
+        rows = load_jsonl(f)
+        if not rows or any(r["messages"][-1]["role"] != "assistant" for r in rows):
+            print("BAD DATA: override eval set is empty or a record does not end with an assistant turn", file=sys.stderr)
+            sys.exit(EXIT_BAD_DATA)
+        source = {"eval_file": str(f), "sha256": want, "records": len(rows)}
+    periodic = rows
+    if cap and len(rows) > cap:
+        import random
+        periodic = random.Random(4848).sample(rows, cap)
+        source["periodic_eval_records"] = cap
+    if path or cap:
+        print(f"eval override: {source}")
+    return periodic, rows, source
+
+
 def git_commit() -> str | None:
     if os.environ.get("APPROX_GIT_COMMIT"):
         return os.environ["APPROX_GIT_COMMIT"]
@@ -227,6 +259,7 @@ def _main(argv=None):
     cfg = json.loads(Path(a.config).read_text())
     ddir = dataset_dir(cfg, a.dataset_dir)
     train_rows, eval_rows, ds_manifest = validate_dataset(ddir)
+    eval_rows, final_eval_rows, eval_source = apply_eval_override(eval_rows)
     T = cfg["train"]
     plan = schedule(len(train_rows), T)
     print(f"dataset OK: {len(train_rows)} train / {len(eval_rows)} eval · plan: {plan}")
@@ -351,6 +384,7 @@ def _main(argv=None):
 
     train_ds, dropped_train = to_ds(train_rows)
     eval_ds, dropped_eval = to_ds(eval_rows) if eval_rows else (None, 0)
+    final_eval_ds = eval_ds if final_eval_rows is eval_rows else (to_ds(final_eval_rows)[0] if final_eval_rows else None)
     if prefix_mismatch:
         print(f"WARNING: chat-template prefix mismatch in {prefix_mismatch} records (masking may be off)", file=sys.stderr)
     if train_ds is None:
@@ -463,9 +497,10 @@ def _main(argv=None):
 
     # Evaluation + metrics are NON-FATAL: a crash here (e.g. eval OOM) must not lose the finalized adapter.
     metrics = {"train": result.metrics, "train_seconds": round(time.time() - t0, 1), "global_step": trainer.state.global_step}
-    if eval_ds is not None:
+    if final_eval_ds is not None:
         try:
-            metrics["eval"] = trainer.evaluate()
+            metrics["eval"] = trainer.evaluate(eval_dataset=final_eval_ds)
+            metrics["eval_source"] = eval_source
         except Exception as e:  # noqa: BLE001 — recorded, never fatal to finalization
             metrics["eval_error"] = f"{type(e).__name__}: {e}"
             phase("eval_failed", error=metrics["eval_error"])

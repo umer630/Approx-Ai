@@ -1,0 +1,156 @@
+{
+ "schema": "approx.clean-eval/v1",
+ "model_id": "nick-4.8",
+ "derived_from": "nick-4.8-datahub-1.1-df7a0440e5",
+ "source_files_sha256": {
+  "train.000.jsonl.gz": "e617a68439e00b7ef59db57af17a92ccf22d752176763cf7c32d7f01393c104d",
+  "eval.000.jsonl.gz": "e750815db3f030099c4447f52b4c9b8ac76bf557b2b9fa741a3aba939e23377b",
+  "test.000.jsonl.gz": "2e2f23a1bbb07fc04a0ddb35f8707a2ff4c5dcf4a5629c01e01296389d45660a"
+ },
+ "train_jsonl_sha256_unchanged": "9db7a9b1e3c5f72a928ee40f52916392a669f4b84f8aa587d8c1b5b09af92433",
+ "method": {
+  "normalisation": "NFKC, lower-case, collapse whitespace, strip edge punctuation",
+  "near_ngram": 8,
+  "near_threshold": 0.5
+ },
+ "files": {
+  "eval.jsonl": {
+   "records": 491,
+   "sha256": "de8b85cee70314cb44d52d4d2714af6ba61b5ea7332e87a13ff1361421607998"
+  },
+  "test.jsonl": {
+   "records": 460,
+   "sha256": "ce100359b04daa337366c702d976d86b85a174f1f04e88cbb8b0e2bdf60e38f2"
+  }
+ },
+ "report": {
+  "eval": {
+   "original": 881,
+   "kept": 491,
+   "removed": 390,
+   "removed_by_reason": {
+    "exact_prompt_in_train": 374,
+    "near_duplicate_prompt_in_train": 9,
+    "answer_in_train": 7
+   },
+   "removed_by_source": {
+    "oasst2": 280,
+    "oasst1": 94,
+    "wikipedia-ur": 6,
+    "aya-dataset": 6,
+    "approx-curriculum": 2,
+    "tydiqa-goldp": 1,
+    "dolly-15k": 1
+   },
+   "kept_by_source": {
+    "gsm8k": 109,
+    "oasst2": 101,
+    "aya-dataset": 65,
+    "oasst1": 64,
+    "dolly-15k": 60,
+    "tydiqa-goldp": 38,
+    "wikipedia-ur": 29,
+    "approx-curriculum": 7,
+    "wikipedia-ko": 7,
+    "strategyqa": 4,
+    "mbpp": 4,
+    "nemotron-math": 2,
+    "wikipedia-hi": 1
+   },
+   "kept_by_lang": {
+    "en": 240,
+    "es": 67,
+    "ur": 44,
+    "ar": 23,
+    "pt": 16,
+    "ru": 14,
+    "ja": 10,
+    "id": 9,
+    "tr": 8,
+    "ko": 8,
+    "roman_ur": 7,
+    "fr": 7,
+    "bn": 7,
+    "fa": 7,
+    "zh": 6,
+    "hi": 6,
+    "th": 4,
+    "it": 2,
+    "de": 2,
+    "ca": 1,
+    "vi": 1,
+    "te": 1,
+    "pl": 1
+   }
+  },
+  "test": {
+   "original": 869,
+   "kept": 460,
+   "removed": 409,
+   "removed_by_reason": {
+    "exact_prompt_in_train": 392,
+    "prompt_in_clean_eval": 4,
+    "near_duplicate_prompt_in_train": 10,
+    "answer_in_train": 3
+   },
+   "removed_by_source": {
+    "oasst2": 286,
+    "oasst1": 112,
+    "aya-dataset": 3,
+    "wikipedia-ur": 3,
+    "approx-curriculum": 2,
+    "wikipedia-hi": 1,
+    "dolly-15k": 1,
+    "tydiqa-goldp": 1
+   },
+   "kept_by_source": {
+    "oasst2": 106,
+    "gsm8k": 92,
+    "oasst1": 66,
+    "dolly-15k": 62,
+    "aya-dataset": 49,
+    "tydiqa-goldp": 35,
+    "wikipedia-ur": 29,
+    "wikipedia-ko": 6,
+    "wikipedia-hi": 4,
+    "mbpp": 4,
+    "approx-seed-v0.1": 2,
+    "nemotron-math": 2,
+    "strategyqa": 1,
+    "roman-urdu-parl": 1,
+    "approx-curriculum": 1
+   },
+   "kept_by_lang": {
+    "en": 214,
+    "es": 83,
+    "ur": 37,
+    "ar": 15,
+    "pt": 14,
+    "hi": 10,
+    "ru": 9,
+    "id": 9,
+    "ko": 8,
+    "ja": 8,
+    "bn": 8,
+    "de": 7,
+    "zh": 6,
+    "fr": 6,
+    "fa": 6,
+    "tr": 6,
+    "roman_ur": 4,
+    "th": 3,
+    "it": 2,
+    "te": 2,
+    "vi": 2,
+    "pl": 1
+   }
+  },
+  "train_duplicate_opening_prompts": {
+   "train_records": 28250,
+   "distinct_prompts_repeated": 5188,
+   "records_beyond_first_occurrence": 6979,
+   "note": "Reported only. The train split is unchanged so the step-200 checkpoint stays resumable (its train SHA-256 stamp must match)."
+  }
+ },
+ "created_at": "2026-12-05T06:53:42+00:00"
+}
