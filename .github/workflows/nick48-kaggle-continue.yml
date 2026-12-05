@@ -1,0 +1,60 @@
+# Nick 4.8: continue the Kaggle training run without any interactive session.
+# Every 30 minutes one stateless "tick" reads the run's state from Kaggle and does the next safe action:
+# verify the running session from its live log, or hand the newest valid checkpoint to the next session after the
+# 600-minute pause. It never starts at step 0 when a checkpoint exists and never marks Nick 4.8 Ready.
+# A failed run (exit 1 = alert: stalled / blocked / refused) makes GitHub e-mail the repository owner.
+# Needs one repository secret: KAGGLE_API_TOKEN (kaggle.com → Settings → API → Generate New Token).
+# Free: this repository is public, so GitHub-hosted runner minutes are not billed.
+name: nick48-kaggle-continue
+
+on:
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Decide and report only (push nothing to Kaggle)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nick48-kaggle-continue
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check the Kaggle credential is configured
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          if [ -z "$KAGGLE_API_TOKEN" ]; then
+            echo "::error::Repository secret KAGGLE_API_TOKEN is not set — nothing can be checked or launched."
+            exit 2
+          fi
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: training/kaggle
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the Kaggle SDK (same version as the tested tooling)
+        run: python -m pip install --quiet "kagglesdk==0.1.38" "requests>=2.31"
+      - name: Tick
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          args="tick --log-seconds 150"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then args="$args --dry-run"; fi
+          python training/kaggle/nick48_advance.py $args | tee tick.log
+          exit ${PIPESTATUS[0]}
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Nick 4.8 Kaggle tick'; echo '```'; cat tick.log 2>/dev/null | cut -c1-600; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

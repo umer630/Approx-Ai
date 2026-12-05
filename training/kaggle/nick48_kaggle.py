@@ -6,6 +6,10 @@ one Kaggle session after another, each continuing from the newest checkpoint of 
     python nick48_kaggle.py progress                   # download the latest session's progress.json + log tail
     python nick48_kaggle.py loop    [--max-sessions N] # launch → wait → check → repeat until 5,286 steps or a blocker
 
+Session-to-session continuation is done by nick48_advance.py (stateless; run by the GitHub Actions workflow
+nick48-kaggle-continue and by a Claude scheduled task as fallback). `launch`/`loop` above keep local state and are
+only for manual use from one machine.
+
 Credentials: the Kaggle token is injected by this environment's proxy (KAGGLE_API_TOKEN holds only a placeholder).
 Kaggle needs a phone-verified account for GPU and Internet; without it Kaggle silently runs the session on CPU — the
 session script detects that and stops at once (status "no_gpu"), so no CPU "training" can ever be reported.
@@ -38,14 +42,16 @@ SESSION = r'''
 import os, sys, json, glob, shutil, subprocess, time, hashlib, urllib.request, urllib.error
 BRANCH, RUN_ID, MAX_STEPS, MINUTES, FRESH = %(branch)r, %(run_id)r, %(max_steps)d, %(minutes)d, %(fresh)r
 SEED = %(seed)s                      # {file name: [url, size]} for checkpoint-200 (session 1 only), or {}
+SESSION_NO, ATTEMPT, EXPECT_STEP, SOURCE = %(session_no)d, %(attempt)d, %(expect_step)r, %(source)r
 W = "/kaggle/working"; WORK = f"{W}/pipeline"; OUT = f"{WORK}/nick-4.8/runs/{RUN_ID}/train_output"
 STATE = f"{WORK}/runs/{RUN_ID}/state.json"; REPO = "/kaggle/tmp/Approx-Ai"; T = f"{REPO}/training"
 os.makedirs("/kaggle/tmp", exist_ok=True)
-P = {"started": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ", time.gmtime()), "status": "starting"}
+NOW = lambda: time.strftime("%%Y-%%m-%%dT%%H:%%M:%%SZ", time.gmtime())
+P = {"started": NOW(), "status": "starting", "session_no": SESSION_NO, "attempt": ATTEMPT, "source": SOURCE, "expect_step": EXPECT_STEP}
 def save(**kw):
     P.update(kw); json.dump(P, open(f"{W}/progress.json", "w"), indent=1); print("PROGRESS", json.dumps(kw), flush=True)
 def stop(status, why):
-    save(status=status, reason=why); raise SystemExit(0)
+    save(status=status, reason=why, ended=NOW()); raise SystemExit(0)
 sh = lambda c: subprocess.run(c, shell=True, check=True)
 
 # 0 · real GPU or nothing
@@ -69,20 +75,30 @@ save(commit=subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_out
 sh(f"cd {T} && {sys.executable} -m datahub.dist restore --models nick-4.8 && {sys.executable} -m datahub.dist verify --models nick-4.8")
 sh(f"cd {T} && {sys.executable} -m datahub approve --models nick-4.8")
 
-# 2 · checkpoint: previous session's output first, else the Drive seed (checkpoint-200)
+# 2 · checkpoint: the newest *valid* checkpoint of the previous session's output (never step 0 when one exists)
 def ckpts(root):
-    return sorted((p for p in glob.glob(f"{root}/**/train_output/checkpoint-*", recursive=True) if os.path.exists(f"{p}/trainer_state.json")),
-                  key=lambda p: int(p.rsplit("-", 1)[1]))
-prev = ckpts("/kaggle/input")
-if prev:
+    return ckpt_dirs(root)
+prev_all = ckpt_dirs("/kaggle/input")
+src, checked = newest_valid("/kaggle/input")
+if prev_all:
+    save(input_checkpoints=[{"step": r["step"], "ok": r["ok"], "sealed": r["sealed"], "problems": r["problems"]} for r in checked])
+    if not src:
+        stop("no_valid_checkpoint", "the previous session's output has checkpoints but none passes verification")
+    if EXPECT_STEP is not None and ckpt_step(src) != EXPECT_STEP:
+        stop("unexpected_checkpoint", f"orchestrator expected checkpoint-{EXPECT_STEP}, newest valid input is {os.path.basename(src)}")
     os.makedirs(OUT, exist_ok=True)
-    src = prev[-1]; shutil.copytree(src, f"{OUT}/{os.path.basename(src)}", dirs_exist_ok=True)
+    dst = f"{OUT}/{os.path.basename(src)}"; shutil.copytree(src, dst, dirs_exist_ok=True)
+    man = ckpt_seal(dst) if not os.path.exists(f"{src}/{CKPT_MANIFEST}") else json.load(open(f"{dst}/{CKPT_MANIFEST}"))
+    rv = ckpt_verify(dst)
+    if not rv["ok"]:
+        stop("no_valid_checkpoint", f"copy of {os.path.basename(src)} failed verification: {rv['problems']}")
     pst = glob.glob(f"/kaggle/input/**/pipeline/runs/{RUN_ID}/state.json", recursive=True)
     if pst:
         os.makedirs(os.path.dirname(STATE), exist_ok=True); shutil.copy(pst[0], STATE)
     for f in glob.glob(os.path.dirname(src) + "/train_phases.jsonl"):
         shutil.copy(f, OUT)
-    save(seeded_from="previous Kaggle session", checkpoint=os.path.basename(src))
+    save(seeded_from="previous Kaggle session", checkpoint=os.path.basename(src),
+         checkpoint_sha256={k: v["sha256"][:16] for k, v in man["files"].items() if k.endswith((".safetensors", ".pt"))})
 elif SEED:
     d = f"{OUT}/checkpoint-200"; os.makedirs(d, exist_ok=True)
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
@@ -93,7 +109,7 @@ elif SEED:
         if os.path.getsize(f"{d}/{name}") != size:
             stop("seed_failed", f"{name}: downloaded {os.path.getsize(f'{d}/{name}')} bytes, expected {size} (link not shared?)")
     save(seeded_from="Google Drive checkpoint-200")
-elif FRESH:
+elif FRESH and not prev_all:
     if os.path.exists(f"{WORK}/nick-4.8/runs/{RUN_ID}"):
         stop("refused", "run directory already exists in this session but no checkpoint was handed over")
     save(seeded_from="fresh start at step 0 (owner decision; checkpoint-200 could not be transferred privately)")
@@ -128,20 +144,44 @@ save(status="training", command=" ".join(cmd))
 log = open(f"{W}/train_session.log", "w")
 p = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT)
 sys.path.insert(0, f"{T}/colab"); import monitor_run
+sealed = {}
+def seal_settled(final=False):
+    for d in ckpt_dirs(WORK):
+        n = ckpt_step(d)
+        if n in sealed or not (final or ckpt_settled(d)):
+            continue
+        try:
+            if not os.path.exists(f"{d}/{CKPT_MANIFEST}"):
+                ckpt_seal(d)
+            r = ckpt_verify(d)
+            sealed[n] = {"ok": r["ok"], "problems": r["problems"], "at": NOW()}
+            save(checkpoint_verified={"step": n, **sealed[n]})
+        except FileNotFoundError:
+            pass                                   # rotated away by save_total_limit while hashing
 while p.poll() is None:
     time.sleep(120)
     try:
+        seal_settled()
         save(**{"live": monitor_run.snapshot(__import__("pathlib").Path(OUT))})
     except Exception as e:
         save(monitor_error=str(e))
 rc = p.wait()
+seal_settled(final=True)
 snap = monitor_run.snapshot(__import__("pathlib").Path(OUT))
-# keep only the newest checkpoint in the output (the next session resumes from it); the adapter dir is kept if present
-cks = ckpts(WORK)
-for old in cks[:-1]:
-    shutil.rmtree(old, ignore_errors=True)
+# keep only the newest VALID checkpoint in the output (the next session resumes from it); the adapter dir is kept
+keep, results = newest_valid(WORK)
+for d in ckpt_dirs(WORK):
+    if d != keep:
+        shutil.rmtree(d, ignore_errors=True)
+handover = {"step": ckpt_step(keep), "manifest": json.load(open(f"{keep}/{CKPT_MANIFEST}"))} if keep else None
 tail = open(f"{W}/train_session.log").read()[-6000:]
-save(status={0: "completed", 3: "paused"}.get(rc, "failed"), exit_code=rc, live=snap, log_tail=tail,
+status = {0: "completed", 3: "paused"}.get(rc, "failed")
+if status == "paused" and not keep:
+    status = "failed"                        # a pause must hand over a valid checkpoint
+save(status=status, exit_code=rc, live=snap, log_tail=tail, ended=NOW(),
+     handover_step=handover and handover["step"],
+     handover_files={k: v for k, v in (handover or {"manifest": {"files": {}}})["manifest"]["files"].items()},
+     rejected_checkpoints=[{"step": r["step"], "problems": r["problems"]} for r in results if not r["ok"]],
      final_adapter=os.path.exists(f"{OUT}/adapter/adapter_model.safetensors"))
 shutil.rmtree(f"{WORK}/nick-4.8/runs/{RUN_ID}/dataset", ignore_errors=True)   # restored from the repo each session
 '''
@@ -157,8 +197,12 @@ def quota_minutes() -> int:
     return int(min(SESSION_MINUTES, left - 45))
 
 
-def build(out: Path, seed: dict, minutes: int = SESSION_MINUTES, fresh: bool = False) -> None:
-    src = SESSION % {"branch": BRANCH, "run_id": RUN_ID, "max_steps": MAX_STEPS, "minutes": minutes, "seed": json.dumps(seed), "fresh": fresh}
+def build(out: Path, seed: dict, minutes: int = SESSION_MINUTES, fresh: bool = False, session_no: int = 1,
+          attempt: int = 1, expect_step: int | None = None, source: str | None = None) -> None:
+    tools = (HERE / "ckpt_tools.py").read_text()          # checkpoint seal/verify, embedded verbatim
+    src = tools + "\n" + SESSION % {"branch": BRANCH, "run_id": RUN_ID, "max_steps": MAX_STEPS, "minutes": minutes,
+                                    "seed": json.dumps(seed), "fresh": fresh, "session_no": session_no,
+                                    "attempt": attempt, "expect_step": expect_step, "source": source}
     compile(src, "session", "exec")
     nb = {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": src}],
           "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"}, "language_info": {"name": "python"}},

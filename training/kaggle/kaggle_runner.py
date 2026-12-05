@@ -33,9 +33,11 @@ TERMINAL = {"COMPLETE", "ERROR", "CANCEL_ACKNOWLEDGED", "CANCELLED"}
 
 def client() -> KaggleClient:
     token = os.environ.get("KAGGLE_API_TOKEN")
-    if not token:
-        sys.exit("KAGGLE_API_TOKEN is not set (use a placeholder when a proxy injects the real token)")
-    return KaggleClient(env=KaggleEnv.PROD, api_token=token)
+    if token:
+        return KaggleClient(env=KaggleEnv.PROD, api_token=token)
+    if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):   # legacy kaggle.json credentials
+        return KaggleClient(env=KaggleEnv.PROD, username=os.environ["KAGGLE_USERNAME"], password=os.environ["KAGGLE_KEY"])
+    sys.exit("KAGGLE_API_TOKEN is not set (use a placeholder when a proxy injects the real token)")
 
 
 def split(slug: str) -> tuple[str, str]:
