@@ -6,7 +6,7 @@
 // slow work shows its own progress and errors.
 import { api, upload, invalidate, cached } from './api.js';
 import { h, icon, toast, sheet, confirmDialog } from './ui.js';
-import { state } from './app.js';
+import { state, go } from './app.js';
 import { addDevice } from './workspaces.js';
 
 const coarse = () => window.matchMedia('(pointer: coarse)').matches;
@@ -87,7 +87,9 @@ export function openAddToSession(ctx) {
       group(toolRow('research', 'globe', 'Research', 'Search, open and read web pages; answer with sources', 'cap_research'),
         toolRow('image', 'wand', 'Create image', 'Generate an image from your description', 'cap_image'),
         toolRow('video', 'film', 'Create video', 'Generate a short video (takes a few minutes)', 'cap_video'),
-        conRow, skillRow, memoryRow()));
+        conRow, skillRow, memoryRow()),
+      // Approx Work's background tasks and saved artifacts live here now (no separate Work destination).
+      group(row({ ic: 'tasks', title: 'Background tasks & activity', sub: 'Running tasks, agent reviews, GPU jobs and recent artifacts', right: 'chevron', onclick: () => { close(); go('#/work'); } })));
   });
 }
 

@@ -158,7 +158,8 @@ public class AppScreensTest {
         assertTrue("composer input present: " + hints(root), prompt);
         for (String m : new String[]{"Low", "Medium", "High", "Memory"}) assertNull("no extra bar in the chat (" + m + ")", textView(root, m));
         assertNotNull("composer: attach", textView(root, "+")); assertNotNull("composer: mic", textView(root, "🎤")); assertNotNull("composer: send", textView(root, "➤"));
-        for (String b : new String[]{"Approx Code", "Approx Work", "Education"}) assertNotNull("primary action " + b, textView(root, b));
+        for (String b : new String[]{"Approx Code", "Education"}) assertNotNull("primary action " + b, textView(root, b));
+        assertNull("Approx Work is consolidated into Basic Chat (no separate destination)", textView(root, "Approx Work"));
         assertNotNull("hamburger menu", textView(root, "☰"));
         assertNull("no bottom tab bar (History is in the side menu)", textView(root, "History"));
         assertNull("no bottom tab bar (Settings is in the side menu)", textView(root, "Settings"));
@@ -182,8 +183,9 @@ public class AppScreensTest {
         for (android.app.Dialog d : org.robolectric.shadows.ShadowDialog.getShownDialogs())
             if (d.isShowing()) { ViewGroup content = d.findViewById(android.R.id.content); menu = content.getChildAt(0); }
         assertNotNull("side menu opens", menu);
-        for (String item : new String[]{"New chat", "History", "Search conversations", "Projects", "Approx Code", "Approx Work", "Education", "Artifacts", "Scheduled tasks", "Sessions", "Files", "Connected tools", "Settings", "Help and support", "Recents"})
+        for (String item : new String[]{"New chat", "History", "Search conversations", "Projects", "Approx Code", "Education", "Artifacts", "Scheduled tasks", "Sessions", "Files", "Connected tools", "Settings", "Help and support", "Recents"})
             assertNotNull("menu item " + item, textView(menu, item));
+        assertNull("no separate Approx Work destination in the menu", textView(menu, "Approx Work"));
         ViewGroup scrim = (ViewGroup) menu;
         View panel = scrim.getChildAt(0);
         panel.setTranslationX(0);
@@ -197,7 +199,7 @@ public class AppScreensTest {
         assertTrue("Code: search sessions", codeSearch);
         for (String f : new String[]{"All", "Active", "Archived"}) assertNotNull("Code filter " + f, textView(root, f));
         shot(root, "android-05-code.png");
-        for (String[] w : new String[][]{{"work", "Approx Work", "＋  New session"}, {"education", "Education", "＋  New study session"}}) {
+        for (String[] w : new String[][]{{"work", "Tasks & activity", "＋  New session"}, {"education", "Education", "＋  New study session"}}) {
             a.workspaceHome(w[0]);
             assertNotNull(w[0] + " title", textView(root, w[1]));
             assertNotNull(w[0] + " new session", textView(root, w[2]));

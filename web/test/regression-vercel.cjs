@@ -246,7 +246,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.locator('#prompt').fill('');
     ok('desktop: sidebar drawer visible', await p.locator('#drawer').isVisible());
     const menuItems = await p.locator('#drawer .drawer-link').evaluateAll((as) => as.map((a) => a.innerText.replace(/\d+$/, '').trim()));
-    const MENU = ['Projects', 'Code', 'Artifacts', 'Scheduled', 'Approx Work', 'Education', 'Research'];
+    const MENU = ['Projects', 'Code', 'Artifacts', 'Scheduled', 'Education', 'Research'];
+    ok('Approx Work is not a separate destination in the menu (consolidated into Basic Chat)', !menuItems.includes('Approx Work'), menuItems.join(','));
     ok(`sidebar (reference screen 3): ${MENU.join(', ')} · Recents · avatar · New chat`, MENU.every((n) => menuItems.includes(n)) && await p.locator('#drawer .drawer-avatar').count() === 1 && await p.locator('#drawer .drawer-foot .drawer-new').count() === 1 && await p.locator('#drawer [aria-label="Search"]').count() === 1, menuItems.join(','));
     const drawerText = await p.locator('#drawer').innerText();
     ok('menu: Recents section (no "Recent tasks"/"Other tasks")', /recents/i.test(drawerText) && !/recent tasks|other tasks/i.test(drawerText));
@@ -589,8 +590,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Approx Work: background tasks + artifacts', /background tasks/i.test(await p.locator('#main').innerText()) && /recent artifacts/i.test(await p.locator('#main').innerText()));
     // Workspaces (API 1.9): New Session creates a server session; threads, tabs and resumption come from the backend.
     const wtext = await p.locator('#main').innerText();
-    ok('Approx Work workspace: New session, recent sessions, projects, tasks, files, outputs, connected apps',
-      ['Approx Work', 'New session', 'Recent sessions', 'Projects', 'Active tasks', 'Files', 'Outputs', 'Connected apps'].every((x) => wtext.toLowerCase().includes(x.toLowerCase())), wtext.slice(0, 200));
+    ok('Tasks & activity (former Approx Work) keeps: New session, recent sessions, projects, tasks, files, outputs, connected apps',
+      ['Tasks & activity', 'New session', 'Recent sessions', 'Projects', 'Active tasks', 'Files', 'Outputs', 'Connected apps'].every((x) => wtext.toLowerCase().includes(x.toLowerCase())), wtext.slice(0, 200));
     await p.locator('button.ws-new').click(); await p.waitForTimeout(500);
     await p.locator('.sheet input.input').first().fill('Launch plan'); await p.locator('.sheet button', { hasText: 'Start session' }).click(); await p.waitForTimeout(900);
     const sid1 = (location => location.match(/#\/s\/(ses_\w+)/)?.[1])(await p.evaluate(() => location.hash));
@@ -926,8 +927,9 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('stop: transcript kept in the composer for editing', /keep me hello from voice/.test(await mp.locator('#prompt').inputValue()) && await mp.locator('.rec-row').count() === 0);
     await mp.locator('#prompt').fill('');
     await mp.screenshot({ path: path.join(S, 'v-09-mobile.png') });
-    await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(300); await mp.locator('#drawer .drawer-link', { hasText: 'Approx Work' }).tap(); await mp.waitForTimeout(700);
-    ok('mobile: menu → Approx Work (New session prominent)', await mp.locator('.ws-new').isVisible());
+    await mp.locator('.composer [aria-label="Add attachments and tools"], .composer .plus').first().tap(); await mp.waitForTimeout(400);
+    await mp.locator('.sheet', { hasText: 'Background tasks & activity' }).locator('text=Background tasks & activity').tap(); await mp.waitForTimeout(700);
+    ok('mobile: Basic Chat + → Background tasks & activity (former Approx Work; New session prominent)', await mp.locator('.ws-new').isVisible());
     ok('mobile: workspace page has no horizontal overflow', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await mp.screenshot({ path: path.join(S, 'v-09-mobile-work.png') });
     await mp.locator('[aria-label="Open menu"]').tap(); await mp.waitForTimeout(300); await mp.locator("#drawer .drawer-avatar").tap(); await mp.waitForTimeout(600);

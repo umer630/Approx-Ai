@@ -954,9 +954,11 @@ public class MainActivity extends Activity {
         col.addView(head);
         add(col, button("New chat", true, new Runnable() { public void run() { d.dismiss(); showHome(); } }), 16);
         // The menu is the central navigation: every major area is one tap from here.
-        String[][] items = {{"🕘", "History"}, {"⌕", "Search conversations"}, {"◫", "Projects"}, {"</>", "Approx Code"}, {"▦", "Approx Work"}, {"📘", "Education"},
+        // Approx Work is not a separate destination any more: its tasks run from Basic Chat (+ → Run a task /
+        // Background tasks & activity). The work workspace screen itself is kept and opened from there.
+        String[][] items = {{"🕘", "History"}, {"⌕", "Search conversations"}, {"◫", "Projects"}, {"</>", "Approx Code"}, {"📘", "Education"},
                 {"✦", "Artifacts"}, {"⏱", "Scheduled tasks"}, {"☰", "Sessions"}, {"📄", "Files"}, {"🔗", "Connected tools"}, {"⚙", "Settings"}, {"?", "Help and support"}};
-        final String[] targets = {"history", "search", "projects", "code", "work", "education", "artifacts", "scheduled", "sessions", "files", "connected", "settings", "help"};
+        final String[] targets = {"history", "search", "projects", "code", "education", "artifacts", "scheduled", "sessions", "files", "connected", "settings", "help"};
         final TextView[] settingsLabel = new TextView[1];
         for (int i = 0; i < items.length; i++) {
             final String t = targets[i];
@@ -1196,9 +1198,8 @@ public class MainActivity extends Activity {
             sub.setGravity(Gravity.CENTER);
             add(w, sub, 4);
         }
-        // Three primary actions. A new chat is the input below; everything else is in the ☰ menu.
+        // Primary actions (Approx Work's tasks are in the composer's + menu). A new chat is the input below; everything else is in the ☰ menu.
         add(w, actionCard("</>", "Approx Code", "Repositories, devices and code sessions", new Runnable() { public void run() { workspaceHome("code"); } }), 28);
-        add(w, actionCard("▦", "Approx Work", "Give Approx a task; come back for the result", new Runnable() { public void run() { workspaceHome("work"); } }), 10);
         add(w, actionCard("📘", "Education", "Courses, study sessions, quizzes and progress", new Runnable() { public void run() { workspaceHome("education"); } }), 10);
         if (user != null && !user.optBoolean("email_verified")) {
             add(w, button("Verify your email to start chatting", false, new Runnable() { public void run() { showVerify(); } }), 18);
@@ -1984,7 +1985,8 @@ void helpFeedback() {
     String pendingTool = null;   // API 1.15: "research" or "image" for the next message
 
     void plusMenu() {
-        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research the web (next message)", "Create an image (next message)", "Voice input"};
+        final String[] items = {"Files", "Photo", "PDF", "Document", "Photo library", "Data (CSV/JSON)", "Research the web (next message)", "Create an image (next message)", "Voice input",
+                "Run a task (keeps working if you leave)", "Background tasks & activity"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
                 .setTitle("Add to message")
                 .setItems(items, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
@@ -1996,6 +1998,8 @@ void helpFeedback() {
                         case 5: pick("text/*"); break;
                         case 6: pendingTool = "research"; toast("Research is on for your next message"); break;
                         case 8: onMic(); break;
+                        case 9: hub.runTask(); break;
+                        case 10: workspaceHome("work"); break;
                         default: pendingTool = "image"; toast("Describe the image you want");
                     }
                 } }).show();

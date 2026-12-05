@@ -179,7 +179,7 @@ document.addEventListener('pointerdown', (e) => {
 /** Settings → Appearance → Text size: small | medium | large (whole interface). */
 export function applyTextSize(t) { document.documentElement.dataset.textSize = ['small', 'large'].includes(t) ? t : 'medium'; }
 /** Settings → Appearance → Start screen: where Approx opens when no page is requested. */
-const START = { work: '#/work', code: '#/w/code', education: '#/w/education' };
+const START = { work: '#/', code: '#/w/code', education: '#/w/education' };   // 'work' = Basic Chat now
 let startApplied = false;
 /** light (default) | dark | system (follows the device). */
 export function applyTheme(t) {
@@ -483,7 +483,9 @@ const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-cod
 // Research) · Recents · avatar (Settings) and New chat at the bottom.
 const DRAWER_LINKS = [
   ['#/projects', 'projects', 'Projects'], ['#/docs', 'doc', 'Approx Doc'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
-  ['#/work', 'work', 'Approx Work'], ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
+  ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
+// Approx Work is no longer a separate destination: its tasks run in Basic Chat ("Assign a task", Add to session →
+// "Background tasks & activity"); the #/work page stays reachable from there and from old links.
 
 const TABS = [['#/', 'chat', 'Chat'], ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts']];
 let tabbarEl = null;
@@ -565,7 +567,7 @@ function shell(renderMain, { composer = true } = {}) {
   return renderMain();
 }
 function pageTitle(route) {
-  return { '#/history': 'History', '#/work': 'Approx Work', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
+  return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
     '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/docs': 'Approx Doc' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {

@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions } from './app.js';
 
-const TITLE = { work: 'Approx Work', code: 'Approx Code', education: 'Education' };
+const TITLE = { work: 'Tasks & activity', code: 'Approx Code', education: 'Education' };   // Work = Basic Chat's background tasks
 const NEW = { work: 'New session', code: 'New session', education: 'New study session' };
 const PROJECTS = { work: 'Projects', code: 'Repositories', education: 'Courses & subjects' };
 const ICON = { work: 'work', code: 'code', education: 'doc' };
