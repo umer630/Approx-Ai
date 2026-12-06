@@ -2,7 +2,7 @@
 // Everything shown here comes from the server: real preparation stages, real activity events, provider-reported token
 // usage ("Usage unavailable" otherwise) and capability states that are only "available" after a real check.
 import { api, invalidate } from './api.js';
-import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime } from './ui.js';
+import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, connectorErrorText } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
 
 const page = (...kids) => h('div', { class: 'page st-page ag-page' }, ...kids);
@@ -295,7 +295,7 @@ export async function meetSettingsPage() {
   setMain(page(skel()));
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   if (q.get('connected')) toast('Google account connected');
-  if (q.get('connector_error')) toast(`Google did not connect (${q.get('connector_error')}). Try again.`);
+  if (q.get('connector_error')) toast(connectorErrorText(q));
   let st;
   try { st = await api('/api/meet/status'); } catch (e) { setMain(page(errBox(e))); return; }
   if (location.hash !== here) return;

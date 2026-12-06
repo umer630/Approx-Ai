@@ -2,7 +2,7 @@
 // server (settings, prefs, profile, connectors, usage, notifications) or to a real device capability (speech, share).
 // Interaction rule: the control changes at once (optimistic), the server call follows; a failure reverts it and says so.
 import { api, cached, invalidate, upload } from './api.js';
-import { h, icon, toast, sheet, confirmDialog, fmtTime } from './ui.js';
+import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText } from './ui.js';
 import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak } from './app.js';
 
 // ------------------------------------------------------------------ building blocks
@@ -472,7 +472,7 @@ async function connectors() {
     : h('button', { class: 'st-link', onclick: async (e) => { e.currentTarget.textContent = 'Asking…'; const r = await Notification.requestPermission(); try { if (r === 'granted') localStorage.setItem('approx.browserNotify', '1'); } catch { /* storage blocked */ } connectors(); } }, 'Allow', icon('ext'));
   setMain(page('st-conn',
     params.get('connected') ? h('div', { class: 'alert ok' }, 'Connected.') : null,
-    params.get('connector_error') ? h('div', { class: 'alert error' }, `The connection did not complete (${params.get('connector_error')}). Please try again.`) : null,
+    params.get('connector_error') ? h('div', { class: 'alert error' }, connectorErrorText(params)) : null,
     group(row({ ic: 'blocks', title: 'Connector discovery', sub: 'Approx will help you find available connectors in your directory.', right: toggle(p.connector_discovery !== false, (v) => savePrefs({ connector_discovery: v }), 'Connector discovery') })),
     notif !== 'unsupported' ? label('On this device') : null,
     notif !== 'unsupported' ? group(row({ ic: 'bell', title: 'Notifications', sub: notif === 'denied' ? 'Blocked in your browser settings. Allow notifications for this site there.' : 'Show Approx notifications on this device.', right: notifRight })) : null,

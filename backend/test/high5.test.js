@@ -24,7 +24,7 @@ const oauth = await serve(async (rq, rs) => {   // stand-in OAuth provider + API
   let b = ''; for await (const c of rq) b += c;
   const u = new URL(rq.url, 'http://x');
   rs.setHeader('content-type', 'application/json');
-  if (u.pathname === '/token') { const f = new URLSearchParams(b); if (f.get('code') !== 'good-code' || f.get('client_secret') !== 'cs') { rs.statusCode = 400; return rs.end('{}'); } issuedToken = 'tok-' + Math.random(); return rs.end(JSON.stringify({ access_token: issuedToken, refresh_token: 'r', expires_in: 3600, scope: 'repo' })); }
+  if (u.pathname === '/token') { const f = new URLSearchParams(b); if (f.get('client_secret') !== 'cs') { rs.statusCode = 401; return rs.end(JSON.stringify({ error: 'invalid_client', error_description: 'Unauthorized' })); } if (f.get('code') !== 'good-code') { rs.statusCode = 400; return rs.end(JSON.stringify({ error: 'invalid_grant', error_description: 'Malformed auth code.' })); } issuedToken = 'tok-' + Math.random(); return rs.end(JSON.stringify({ access_token: issuedToken, refresh_token: 'r', expires_in: 3600, scope: 'repo' })); }
   if (u.pathname === '/user') return rq.headers.authorization === `Bearer ${issuedToken}` ? rs.end('{"login":"octo-standin"}') : (rs.statusCode = 401, rs.end('{}'));
   rs.statusCode = 404; rs.end('{}');
 });
@@ -154,4 +154,32 @@ test('custom MCP connector: real handshake + tools/list, wrong credentials refus
   const https = await req('POST', '/api/connectors/custom', { token: u.token, body: { name: 'x', url: 'ftp://example.com/mcp' } });
   assert.equal(https.status, 400);
   assert.equal((await req('DELETE', `/api/connectors/custom/${add.data.connector.id}`, { token: u.token })).status, 200);
+});
+
+test('connectors: a refused token exchange reports the provider error code (never secrets); OAuth credential probe', async () => {
+  const start = (await req('POST', '/api/connectors/github/connect', { token: u.token })).data;
+  const state = new URL(start.authorize_url).searchParams.get('state');
+  const cb = await fetch(`${BASE}/api/connectors/oauth/callback?code=expired-code&state=${state}`, { redirect: 'manual' });
+  const loc = cb.headers.get('location');
+  assert.match(loc, /connector_error=token&reason=invalid_grant&id=github/);
+  assert.doesNotMatch(loc, /expired-code|cs|ci/i);
+  // Probe: the server's client ID + secret are accepted (only the code is bad) → "accepted".
+  const ok = (await req('GET', '/api/connectors/selftest/oauth?connector=github')).data;
+  assert.equal(ok.client_credentials, 'accepted'); assert.equal(ok.provider_error, 'invalid_grant'); assert.equal(ok.configured, true);
+  assert.equal(ok.client_id_source, 'GITHUB_OAUTH_CLIENT_ID');
+  assert.doesNotMatch(JSON.stringify(ok), /"cs"|"ci"|test-connector-key/);
+  // Wrong secret → "rejected" with the provider's invalid_client, and a real connect shows that reason.
+  const saved = process.env.GITHUB_OAUTH_CLIENT_SECRET; process.env.GITHUB_OAUTH_CLIENT_SECRET = 'wrong-secret';
+  try {
+    const bad = (await req('GET', '/api/connectors/selftest/oauth?connector=github')).data;
+    assert.equal(bad.client_credentials, 'rejected'); assert.equal(bad.provider_error, 'invalid_client');
+    assert.doesNotMatch(JSON.stringify(bad), /wrong-secret/);
+    const s2 = new URL((await req('POST', '/api/connectors/github/connect', { token: u.token })).data.authorize_url).searchParams.get('state');
+    const cb2 = await fetch(`${BASE}/api/connectors/oauth/callback?code=good-code&state=${s2}`, { redirect: 'manual' });
+    assert.match(cb2.headers.get('location'), /connector_error=token&reason=invalid_client/);
+  } finally { process.env.GITHUB_OAUTH_CLIENT_SECRET = saved; }
+  // Not configured → configured:false, nothing sent anywhere.
+  const sl = (await req('GET', '/api/connectors/selftest/oauth?connector=slack')).data;
+  assert.equal(sl.configured, false); assert.equal(sl.client_credentials, 'unknown');
+  assert.equal((await req('GET', '/api/connectors/selftest/oauth?connector=nope')).status, 404);
 });

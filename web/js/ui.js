@@ -188,3 +188,20 @@ export const fmtTime = (t) => {
   return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
 };
 export const fmtBytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+
+/** Plain-language text for an OAuth connector failure (?connector_error=…&reason=… set by the server callback). */
+export function connectorErrorText(params) {
+  const step = params.get('connector_error'); const reason = params.get('reason') || '';
+  if (!step) return null;
+  const why = {
+    invalid_client: "The provider rejected this server's app credentials (client ID / secret). An administrator must fix the server configuration.",
+    unauthorized_client: "This app is not allowed to use this sign-in method. An administrator must check the provider's app settings.",
+    invalid_grant: 'The provider refused the sign-in code (it expired, was already used, or the security check did not match). Please try again.',
+    redirect_uri_mismatch: "The return address is not registered in the provider's app settings. An administrator must add it.",
+    access_denied: 'Permission was not granted.',
+    denied: 'Permission was not granted.',
+    expired: 'The sign-in took too long or was already used. Please start again.',
+  };
+  const text = why[reason] || why[step] || 'Please try again.';
+  return `The connection did not complete (${step}${reason && reason !== step ? `: ${reason}` : ''}). ${text}`;
+}

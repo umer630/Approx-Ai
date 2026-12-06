@@ -13,6 +13,8 @@ import { BUILTIN_TOOLS } from '../connectors.js';
 import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/** A provider error code, reduced to a safe token for a URL / log line ("invalid_client"); anything else → null. */
+const oauthReason = (x) => (typeof x === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(x) ? x.toLowerCase() : null);
 
 
 // Production self-test (no sign-in): a REAL public MCP server (default: DeepWiki, no authentication) — tool discovery,
@@ -94,6 +96,34 @@ export function registerConnectorRoutes(r) {
     sendJson(res, 200, v);
   });
 
+  // OAuth app check without anyone signing in: exchange a deliberately invalid code. The provider answers
+  // invalid_grant when it ACCEPTS this server's client ID + secret (only the code is bad) and invalid_client /
+  // unauthorized_client when it rejects them. Returns error codes and variable *names* only, never values.
+  r.get('/api/connectors/selftest/oauth', async (req, res, ctx, p, url) => {
+    await rateLimit(`connector-oauth-probe:${clientIp(req)}`, 20, 3_600_000);
+    const id = url.searchParams.get('connector') || 'google-drive';
+    const def = connectorDef(id);
+    if (!def) throw notFound('Unknown connector');
+    const app = oauthApp(def);
+    const e = process.env; const own = (e[`${def.env}_CLIENT_ID`] || '').trim() && (e[`${def.env}_CLIENT_SECRET`] || '').trim();
+    const source = !app ? null : own ? `${def.env}_CLIENT_ID` : def.env === 'GOOGLE_OAUTH'
+      ? `GOOGLE_CLIENT_ID (first of ${String(e.GOOGLE_CLIENT_ID || '').split(',').filter((x) => x.trim()).length})` : null;
+    const out = { connector: def.id, configured: !!app, encryption_ready: encryptionReady(), client_id_source: source,
+      redirect_uri: redirectUriFor(def, config.publicUrl), client_credentials: 'unknown', provider_error: null };
+    if (app) {
+      const body = new URLSearchParams({ grant_type: 'authorization_code', code: 'approx-probe-invalid-code', redirect_uri: out.redirect_uri,
+        client_id: app.clientId, client_secret: app.clientSecret, ...(def.pkce ? { code_verifier: 'approx-probe-verifier-0000000000000000000000000' } : {}) });
+      try {
+        const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
+        const tj = await tr.json().catch(() => ({}));
+        out.provider_error = oauthReason(tj.error) || `http_${tr.status}`;
+        out.client_credentials = ['invalid_grant', 'bad_verification_code', 'invalid_code'].includes(out.provider_error) ? 'accepted'
+          : ['invalid_client', 'unauthorized_client', 'incorrect_client_credentials'].includes(out.provider_error) ? 'rejected' : 'unknown';
+      } catch (err) { out.provider_error = oauthReason(err?.name) || 'unreachable'; }
+    }
+    sendJson(res, 200, out);
+  });
+
   r.get('/api/connectors', async (req, res, ctx) => {
     const u = requireUser(ctx);
     const rows = await all('SELECT connector_id, status, account_label, scopes, expires_at, refresh_enc IS NOT NULL AS refreshable, last_checked_at, last_ok_at, last_error, created_at FROM connector_accounts WHERE user_id = ?', u.id);
@@ -148,13 +178,24 @@ export function registerConnectorRoutes(r) {
       const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
       const tj = await tr.json().catch(() => ({}));
       const access = tj.access_token || tj.authed_user?.access_token;
-      if (!tr.ok || !access || tj.ok === false) return done(`connector_error=token&id=${def.id}`);
+      if (!tr.ok || !access || tj.ok === false) {
+        // The provider's own error code (e.g. invalid_client, invalid_grant, redirect_uri_mismatch) is passed on and
+        // logged so the cause is visible; codes, tokens and secrets never are.
+        const reason = oauthReason(tj.error) || `http_${tr.status}`;
+        console.error('[connectors] token exchange refused', JSON.stringify({ connector: def.id, status: tr.status, error: reason,
+          description: String(tj.error_description || '').slice(0, 200) }));
+        return done(`connector_error=token&reason=${reason}&id=${def.id}`);
+      }
       // Prove the token works with one real, read-only call before saying "Connected".
       let label = null;
       if (app.test) {
         const t = await fetch(app.test, { headers: { authorization: `Bearer ${access}`, accept: 'application/json', 'user-agent': 'Approx-AI' }, signal: AbortSignal.timeout(15_000) });
         const tj2 = await t.json().catch(() => ({}));
-        if (!t.ok || tj2.ok === false) return done(`connector_error=verify&id=${def.id}`);
+        if (!t.ok || tj2.ok === false) {
+          const reason = oauthReason(tj2.error?.status || tj2.error) || `http_${t.status}`;
+          console.error('[connectors] token verification call refused', JSON.stringify({ connector: def.id, status: t.status, error: reason }));
+          return done(`connector_error=verify&reason=${reason}&id=${def.id}`);
+        }
         label = def.test?.label ? String(def.test.label(tj2) || '').slice(0, 120) : null;
       }
       await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', st.user_id, def.id);
@@ -163,7 +204,10 @@ export function registerConnectorRoutes(r) {
         String(tj.scope || def.scopes.join(' ')).slice(0, 500), label, now());
       await audit(st.user_id, st.user_id, 'connector.connected', def.id, clientIp(req));
       done(`connected=${def.id}`);
-    } catch { done(`connector_error=failed&id=${def.id}`); }
+    } catch (e) {
+      console.error('[connectors] callback failed', JSON.stringify({ connector: def.id, error: e?.name || 'Error', message: String(e?.message || '').slice(0, 200) }));
+      done(`connector_error=failed&reason=${oauthReason(e?.name) || 'error'}&id=${def.id}`);
+    }
   });
 
   // Health check: a real, read-only call with the stored token (refreshed when it has expired). Only a successful call

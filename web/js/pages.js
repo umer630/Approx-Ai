@@ -2,7 +2,7 @@
 // and the Background-tasks / Feedback sheets. Every number and list comes from the backend; nothing is invented.
 // Pages render instantly from cache (stale-while-revalidate) and show skeletons only on the first load.
 import { api, cached, invalidate } from './api.js';
-import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
+import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes, connectorErrorText } from './ui.js';
 import { state, go, setMain, newChat, refreshRecent, applyTheme, applyTextSize, openPermissions, signOutLocal, setHeaderTitle, setHeaderBack } from './app.js';
 import { settingsHome as settingsHomeX, SETTINGS_X } from './settingsx.js';
 import { SETTINGS } from './views.js';
@@ -288,7 +288,7 @@ const PAGES = {
     // External services only (internal models / infrastructure are never listed here).
     const params = new URLSearchParams(location.hash.split('?')[1] || '');
     if (params.get('connected')) b.append(h('div', { class: 'alert ok' }, 'Connected.'));
-    if (params.get('connector_error')) b.append(h('div', { class: 'alert error' }, `The connection did not complete (${params.get('connector_error')}). Please try again.`));
+    if (params.get('connector_error')) b.append(h('div', { class: 'alert error' }, connectorErrorText(params)));
     const box = h('div', {}, skel(3));
     b.append(box);
     const load = async () => {
