@@ -178,6 +178,12 @@ test('connectors: a refused token exchange reports the provider error code (neve
     const cb2 = await fetch(`${BASE}/api/connectors/oauth/callback?code=good-code&state=${s2}`, { redirect: 'manual' });
     assert.match(cb2.headers.get('location'), /connector_error=token&reason=invalid_client/);
   } finally { process.env.GITHUB_OAUTH_CLIENT_SECRET = saved; }
+  // A secret pasted with surrounding quotes still works (quotes are dropped server-side).
+  process.env.GITHUB_OAUTH_CLIENT_SECRET = `"${saved}"`;
+  try { assert.equal((await req('GET', '/api/connectors/selftest/oauth?connector=github')).data.client_credentials, 'accepted'); }
+  finally { process.env.GITHUB_OAUTH_CLIENT_SECRET = saved; }
+  const { cleanEnv } = await import('../src/connectors.js');
+  assert.equal(cleanEnv(' "abc" '), 'abc'); assert.equal(cleanEnv("'x'"), 'x'); assert.equal(cleanEnv('"a'), '"a'); assert.equal(cleanEnv(undefined), '');
   // Not configured → configured:false, nothing sent anywhere.
   const sl = (await req('GET', '/api/connectors/selftest/oauth?connector=slack')).data;
   assert.equal(sl.configured, false); assert.equal(sl.client_credentials, 'unknown');

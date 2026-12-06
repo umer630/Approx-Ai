@@ -110,6 +110,13 @@ export function registerConnectorRoutes(r) {
       ? `GOOGLE_CLIENT_ID (first of ${String(e.GOOGLE_CLIENT_ID || '').split(',').filter((x) => x.trim()).length})` : null;
     const out = { connector: def.id, configured: !!app, encryption_ready: encryptionReady(), client_id_source: source,
       redirect_uri: redirectUriFor(def, config.publicUrl), client_credentials: 'unknown', provider_error: null };
+    if (app && def.env === 'GOOGLE_OAUTH') {
+      // Shape checks only (formats and booleans), never the values themselves.
+      const rawSecret = String((own ? e[`${def.env}_CLIENT_SECRET`] : e.GOOGLE_CLIENT_SECRET) || '').trim();
+      out.shape = { client_id_format_ok: /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(app.clientId),
+        secret_format: /^GOCSPX-[A-Za-z0-9_-]{20,}$/.test(app.clientSecret) ? 'gocspx' : /^[A-Za-z0-9_-]{24}$/.test(app.clientSecret) ? 'legacy' : 'unexpected',
+        secret_had_quotes: rawSecret !== app.clientSecret, secret_is_client_id: app.clientSecret === app.clientId };
+    }
     if (app) {
       const body = new URLSearchParams({ grant_type: 'authorization_code', code: 'approx-probe-invalid-code', redirect_uri: out.redirect_uri,
         client_id: app.clientId, client_secret: app.clientSecret, ...(def.pkce ? { code_verifier: 'approx-probe-verifier-0000000000000000000000000' } : {}) });

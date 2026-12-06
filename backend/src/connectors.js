@@ -48,12 +48,17 @@ export const SETUP = {
 };
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
+/** Trims an env value and drops one pair of matching surrounding quotes (a common paste mistake in dashboards). */
+export function cleanEnv(v) {
+  const t = String(v || '').trim();
+  return t.length >= 2 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0] ? t.slice(1, -1).trim() : t;
+}
 export function oauthApp(def) {
   const e = process.env;
-  let id = (e[`${def.env}_CLIENT_ID`] || '').trim(); let secret = (e[`${def.env}_CLIENT_SECRET`] || '').trim();
+  let id = cleanEnv(e[`${def.env}_CLIENT_ID`]); let secret = cleanEnv(e[`${def.env}_CLIENT_SECRET`]);
   // Google services also accept the standard GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET pair (the first ID when
   // GOOGLE_CLIENT_ID lists several sign-in clients). Both values stay on the server.
-  if ((!id || !secret) && def.env === 'GOOGLE_OAUTH') { id = String(e.GOOGLE_CLIENT_ID || '').split(',')[0].trim(); secret = (e.GOOGLE_CLIENT_SECRET || '').trim(); }
+  if ((!id || !secret) && def.env === 'GOOGLE_OAUTH') { id = cleanEnv(cleanEnv(e.GOOGLE_CLIENT_ID).split(',')[0]); secret = cleanEnv(e.GOOGLE_CLIENT_SECRET); }
   if (!id || !secret) return null;
   return { clientId: id, clientSecret: secret, authorize: e[`${def.env}_AUTHORIZE_URL`] || def.authorize, token: e[`${def.env}_TOKEN_URL`] || def.token,
     test: e[`${def.env}_TEST_URL`] || def.test?.url, revoke: e[`${def.env}_REVOKE_URL`] || def.revoke || null };
