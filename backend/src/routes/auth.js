@@ -9,7 +9,7 @@ import { sendMail } from '../mail.js';
 import { notify } from '../notify.js';
 import { sb, SupabaseError, toHttpError, requireSupabase, supabaseConfigured, isEmailDeliveryFailure } from '../supabase.js';
 import { config } from '../config.js';
-import { verifyGoogleIdToken } from '../google.js';
+import { verifyGoogleIdToken, warmGoogleKeys } from '../google.js';
 import { platformSetting, requestCountry, statusMessage } from '../admin.js';
 
 const HOUR = 3600_000;
@@ -291,6 +291,7 @@ export function registerAuthRoutes(r) {
 
   // Public auth configuration for the sign-in screens (no secrets: Google client IDs are public by design).
   r.get('/api/auth/config', async (req, res) => {
+    warmGoogleKeys();   // the sign-in screen is open: have Google's keys ready before the person picks an account
     sendJson(res, 200, { google: { enabled: config.google.clientIds.length > 0, client_id: config.google.clientIds[0] || null },
       email_password: true, email_verification_required: config.auth.requireVerifiedEmailForChat,
       provider: 'supabase', provider_configured: supabaseConfigured() });

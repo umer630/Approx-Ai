@@ -47,5 +47,11 @@ export async function verifyGoogleIdToken(idToken) {
   return { sub: String(payload.sub), email: String(payload.email).toLowerCase(), name: String(payload.name || payload.given_name || '').slice(0, 80) };
 }
 
+/** Fetch Google's signing keys ahead of time (when the sign-in page loads) so the sign-in itself doesn't wait. */
+export function warmGoogleKeys() {
+  if (!config.google.clientIds.length) return;
+  googleKeys().catch(() => { /* verification fetches again when needed */ });
+}
+
 /** For tests only. */
 export function _resetGoogleKeyCache() { jwksCache = { at: 0, maxAgeMs: 0, keys: [] }; }

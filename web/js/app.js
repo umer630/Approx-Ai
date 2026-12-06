@@ -20,8 +20,8 @@ const app = document.getElementById('app');
 
 // ---------------- routing ----------------
 const routes = [
-  [/^#\/login$/, () => authView('login')],
-  [/^#\/signup$/, () => authView('signup')],
+  [/^#\/login(\?.*)?$/, () => authView('login')],
+  [/^#\/signup(\?.*)?$/, () => authView('signup')],
   [/^#\/forgot$/, () => authView('forgot')],
   [/^#\/verify/, () => tokenView('verify')],
   [/^#\/reset/, () => tokenView('reset')],
@@ -257,20 +257,40 @@ function loadGis() {
   });
   return gisLoad;
 }
-function googleSection(msg, onCredential) {
+const MAIL_ICON = () => { const ns = 'http://www.w3.org/2000/svg'; const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('class', 'auth-mail-icon');
+  svg.innerHTML = '<rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+  return svg; };
+/**
+ * "Continue with Google": Google's own compact button (official logo, account chooser in a popup). After the person
+ * picks an account, a small "Signing you in…" status replaces the buttons at once, duplicate callbacks are ignored,
+ * and onCredential's success navigates straight into the app. onReady(enabled) reports whether Google is configured.
+ */
+function googleSection(msg, onCredential, { onReady = () => {}, divider = true } = {}) {
   const slot = h('div', { class: 'google-slot' });
-  const wrap = h('div', { class: 'google-wrap' }, slot, h('div', { class: 'or' }, h('span', {}, 'or')));
+  const busy = h('div', { class: 'auth-busy hidden', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'auth-spinner', 'aria-hidden': 'true' }), h('span', {}, 'Signing you in…'));
+  const wrap = h('div', { class: 'google-wrap' }, slot, busy, divider ? h('div', { class: 'or' }, h('span', {}, 'or')) : null);
+  let inFlight = false;
+  const setBusy = (on) => { busy.classList.toggle('hidden', !on); slot.classList.toggle('hidden', on); wrap.closest('.auth-card')?.classList.toggle('auth-signing-in', on); };
   (async () => {
     let cfg; try { cfg = await api('/api/auth/config'); } catch { cfg = null; }
     if (!cfg?.google?.enabled) {
       wrap.remove();   // not configured on this server: no dead button on the sign-in screen
-      return;
+      onReady(false); return;
     }
+    onReady(true);
     try {
       const google = await loadGis();
       google.accounts.id.initialize({ client_id: cfg.google.client_id, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true,
-        callback: async (resp) => { try { await onCredential(resp.credential); } catch (e) { showMsg(msg, e.message); } } });
-      google.accounts.id.renderButton(slot, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', width: Math.min(360, slot.clientWidth || 360) });
+        callback: async (resp) => {
+          if (inFlight) return;   // one sign-in request at a time
+          inFlight = true; msg.className = 'hidden'; setBusy(true);
+          try { await onCredential(resp.credential); }
+          catch (e) { setBusy(false); showMsg(msg, e.message || 'Google sign-in failed. Please try again.'); }
+          finally { inFlight = false; }
+        } });
+      const width = Math.round(Math.min(400, Math.max(200, slot.clientWidth || 320)));
+      google.accounts.id.renderButton(slot, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'left', width });
     } catch (e) { slot.replaceChildren(h('div', { class: 'small muted center' }, e.message)); }
   })();
   return wrap;
@@ -337,13 +357,38 @@ function authView(kind) {
         h('span', { class: 'grow' }, h('b', {}, a.name || a.email.split('@')[0]), h('span', { class: 'small muted' }, a.email))),
       h('button', { class: 'icon-btn small', type: 'button', 'aria-label': `Remove ${a.email} from this device`, title: 'Remove from this device', onclick: (e) => { forgetAccount(a.email); e.currentTarget.closest('.account-row').remove(); } }, '×')))) : null;
 
-  const google = kind !== 'forgot' ? googleSection(msg, async (credential) => signedIn(await api('/api/auth/google', { method: 'POST', body: { credential } }))) : null;
   const links = h('div', { class: 'auth-links' },
     kind === 'login' ? h('a', { href: '#/signup' }, 'Create account') : kind === 'signup' ? h('span', {}, 'Already have an account? ', h('a', { href: '#/login' }, 'Sign in')) : h('a', { href: '#/login' }, 'Sign in'),
     kind === 'login' ? h('a', { href: '#/forgot' }, 'Forgot password?') : null);
   if (kind === 'login') links.append(h('a', { href: '#/verify' }, 'Have a code?'));
-  authFrame(kind === 'login' ? 'Welcome to Approx AI' : kind === 'signup' ? 'Create your Approx account' : 'Reset password',
-    kind === 'login' ? 'Sign in to continue' : kind === 'signup' ? null : 'We’ll email you a link to choose a new password.', chooser, google, form, links);
+  const title = kind === 'login' ? 'Welcome to Approx AI' : kind === 'signup' ? 'Create your Approx account' : 'Reset password';
+  const subtitle = kind === 'login' ? 'Sign in to continue' : kind === 'signup' ? 'Get started in seconds' : 'We’ll email you a link to choose a new password.';
+  if (kind === 'forgot') return authFrame(title, subtitle, form, links);
+
+  // Two clear options: Continue with Google · Continue with Email. The email form (sign in / create account /
+  // forgot password / code) opens in place; it is shown straight away when Google isn't configured on this server
+  // or the link asks for it (#/login?method=email).
+  const emailPane = h('div', { class: 'auth-email hidden' }, chooser, form);
+  const emailBtn = h('button', { class: 'btn block auth-method', type: 'button', id: 'continue-email' }, MAIL_ICON(), h('span', {}, 'Continue with Email'));
+  const back = h('button', { class: 'auth-back', type: 'button' }, '← Other sign-in options');
+  const choice = h('div', { class: 'auth-choice' });
+  const openEmail = (focus = true) => {
+    emailPane.classList.remove('hidden'); choice.classList.add('hidden'); back.classList.toggle('hidden', !hasGoogle);
+    if (focus) (email.value ? pwf?.input || email : email).focus();
+  };
+  let hasGoogle = false;
+  emailBtn.onclick = () => openEmail();
+  back.onclick = () => { emailPane.classList.add('hidden'); choice.classList.remove('hidden'); back.classList.add('hidden'); msg.className = 'hidden'; gmsg.className = 'hidden'; };
+  back.classList.add('hidden');
+  const gmsg = formMsg();   // Google errors show here, above the options (the email form has its own)
+  const google = googleSection(gmsg, async (credential) => signedIn(await api('/api/auth/google', { method: 'POST', body: { credential } })), {
+    divider: true,
+    onReady: (enabled) => { hasGoogle = enabled; if (!enabled) { openEmail(false); choice.remove(); } },   // email only: no leftover options
+  });
+  choice.append(gmsg, google, emailBtn);
+  const wantsEmail = /[?&]method=email\b/.test(location.hash);
+  authFrame(title, subtitle, choice, h('div', { class: 'auth-email-wrap' }, back, emailPane), links);
+  if (wantsEmail) openEmail(false);
 }
 
 /** After sign-up: one clear next step — open the email Supabase sent — with a resend button. No questionnaire. */
@@ -390,7 +435,7 @@ function googleMobileView() {
     const r = await api('/api/auth/google/handoff', { method: 'POST', body: { credential, challenge } });
     showMsg(msg, 'Signed in. Returning to the Approx AI app…', 'ok');
     location.href = `approxai://auth?code=${encodeURIComponent(r.code)}&state=${encodeURIComponent(st)}`;
-  }), msg);
+  }, { divider: false }), msg);
 }
 
 function tokenView(kind) {
