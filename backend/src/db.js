@@ -747,6 +747,17 @@ async function migrate(c) {
         payload_enc TEXT NOT NULL, created_at INTEGER NOT NULL)` },
     ]);
   }
+  if (!applied.has('2027-05-code-environments')) {
+    // Approx Code environments (network rules, package managers, setup script) and the environment each session uses.
+    await apply('2027-05-code-environments', [
+      { sql: `CREATE TABLE IF NOT EXISTS code_environments (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
+        preset TEXT, network TEXT NOT NULL DEFAULT 'limited', allowed_domains TEXT NOT NULL DEFAULT '[]', package_managers INTEGER NOT NULL DEFAULT 1,
+        setup_script TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS code_environments_user ON code_environments(user_id)' },
+      { sql: 'ALTER TABLE work_sessions ADD COLUMN environment_id TEXT' },
+      { sql: 'ALTER TABLE work_sessions ADD COLUMN env_setup_done INTEGER NOT NULL DEFAULT 0' },
+    ]);
+  }
   if (!applied.has('2026-12-capability-checks')) {
     // Evidence for the Capabilities page: the last real end-to-end check of each feature (research, image generation).
     await apply('2026-12-capability-checks', [

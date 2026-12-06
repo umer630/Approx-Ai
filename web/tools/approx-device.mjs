@@ -38,10 +38,10 @@ function safePath(root, rel) {
   return p;
 }
 
-function runCommand(command, cwd, timeoutMs = 10 * 60_000) {
+function runCommand(command, cwd, timeoutMs = 10 * 60_000, extraEnv = {}) {
   return new Promise((resolve) => {
     let out = '';
-    const child = spawn(command, { cwd, shell: true, env: { ...process.env, CI: '1' } });
+    const child = spawn(command, { cwd, shell: true, env: { ...process.env, CI: '1', ...extraEnv } });
     const add = (d) => { out += d.toString(); if (out.length > 200_000) out = out.slice(-100_000); process.stdout.write(d); };
     child.stdout.on('data', add); child.stderr.on('data', add);
     const timer = setTimeout(() => { out += `\n[approx-device] timed out after ${timeoutMs / 1000}s\n`; child.kill('SIGKILL'); }, timeoutMs);
@@ -50,15 +50,76 @@ function runCommand(command, cwd, timeoutMs = 10 * 60_000) {
   });
 }
 
+// ---------------------------------------------------------------- environment rules (Approx Code environments)
+// Network "limited": commands get HTTP(S)_PROXY pointing at a small local proxy that only lets through the environment's
+// allowed domains (plus package registries when package managers are allowed). "none": the proxy refuses everything.
+// This covers tools that honour proxy settings (curl, git, npm, pip, cargo, go…); a program that ignores them is not
+// restricted — Approx cannot firewall this computer, and the app says so.
+const REGISTRIES = ['registry.npmjs.org', 'registry.yarnpkg.com', 'pypi.org', 'files.pythonhosted.org', 'crates.io', 'static.crates.io', 'index.crates.io',
+  'proxy.golang.org', 'sum.golang.org', 'rubygems.org', 'repo.maven.apache.org', 'repo1.maven.org', 'nodejs.org'];
+const hostAllowed = (host, rules) => {
+  const hst = String(host || '').toLowerCase().replace(/\.$/, '');
+  const list = [...(rules.allowed_domains || []), ...(rules.package_managers ? REGISTRIES : [])];
+  return list.some((d) => (d.startsWith('*.') ? hst.endsWith(d.slice(1)) : hst === d));
+};
+async function startProxy(rules) {
+  const http = await import('node:http'); const net = await import('node:net');
+  const server = http.createServer((req, res) => {   // plain-HTTP requests (absolute URL in the request line)
+    let u; try { u = new URL(req.url); } catch { res.writeHead(400); return res.end(); }
+    if (!hostAllowed(u.hostname, rules)) { res.writeHead(403, { 'content-type': 'text/plain' }); return res.end(`[approx-device] blocked by the session environment: ${u.hostname} is not an allowed domain\n`); }
+    const up = http.request({ host: u.hostname, port: u.port || 80, path: u.pathname + u.search, method: req.method, headers: req.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+    up.on('error', () => { res.writeHead(502); res.end(); }); req.pipe(up);
+  });
+  server.on('connect', (req, sock, head) => {   // HTTPS tunnels
+    const [host, port] = String(req.url).split(':');
+    if (!hostAllowed(host, rules)) { sock.end(`HTTP/1.1 403 Forbidden\r\n\r\n`); log(`blocked ${host} (not an allowed domain)`); return; }
+    const up = net.connect(Number(port) || 443, host, () => { sock.write('HTTP/1.1 200 Connection Established\r\n\r\n'); up.write(head); up.pipe(sock); sock.pipe(up); });
+    up.on('error', () => sock.destroy()); sock.on('error', () => up.destroy());
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return server;
+}
+function envVars(rules, proxyPort) {
+  if (!rules) return {};
+  const v = { APPROX_ENVIRONMENT: rules.name, APPROX_NETWORK: rules.network, APPROX_ALLOWED_DOMAINS: (rules.allowed_domains || []).join(',') };
+  if (proxyPort) { const px = `http://127.0.0.1:${proxyPort}`; Object.assign(v, { HTTP_PROXY: px, HTTPS_PROXY: px, http_proxy: px, https_proxy: px, ALL_PROXY: px, NO_PROXY: '', no_proxy: '' }); }
+  if (!rules.package_managers) Object.assign(v, { npm_config_offline: 'true', YARN_ENABLE_OFFLINE_MODE: '1', PIP_NO_INDEX: '1', CARGO_NET_OFFLINE: 'true', GOFLAGS: '-mod=mod', GOPROXY: 'off' });
+  return v;
+}
+
 async function handle(conf, job) {
-  const dir = safePath(WORK, job.project_id);
-  fs.rmSync(dir, { recursive: true, force: true });
+  // One working copy per session: the repository files are synced in (files removed from the repository are removed
+  // here too), while what the setup script produced (node_modules, .venv…) is kept between commands of the session.
+  const dir = safePath(WORK, job.session_id ? path.join('sessions', String(job.session_id), String(job.project_id)) : String(job.project_id));
   fs.mkdirSync(dir, { recursive: true });
+  const manifest = path.join(dir, '.approx-files.json');
+  let prev = []; try { prev = JSON.parse(fs.readFileSync(manifest, 'utf8')); } catch { /* first run */ }
+  const now = new Set(job.files.map((f) => f.path));
+  for (const old of prev) if (!now.has(old)) { try { fs.rmSync(safePath(dir, old), { force: true }); } catch { /* ignore */ } }
   for (const f of job.files) { const p = safePath(dir, f.path); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, f.content); }
-  log(`${job.kind}: ${job.command}   (in ${dir}, ${job.files.length} files)`);
-  const result = await runCommand(job.command, dir);
-  log(`exit ${result.exit_code}`);
-  await api(conf, 'POST', `/api/device/jobs/${job.id}/result`, result);
+  fs.writeFileSync(manifest, JSON.stringify([...now]));
+  const rules = job.environment || null;
+  const proxy = rules && rules.network !== 'full' ? await startProxy(rules.network === 'none' ? { allowed_domains: [], package_managers: false } : rules) : null;
+  const env = envVars(rules, proxy?.address().port);
+  try {
+    let setupOk;
+    const marker = path.join(dir, '.approx-setup-ok');
+    if (rules?.setup_script && !fs.existsSync(marker)) {
+      log(`environment "${rules.name}": running setup script`);
+      fs.writeFileSync(path.join(dir, '.approx-setup.sh'), rules.setup_script);
+      const s = await runCommand(process.platform === 'win32' ? 'bash .approx-setup.sh' : 'sh .approx-setup.sh', dir, 20 * 60_000, env);
+      if (s.exit_code !== 0) {
+        log(`setup script failed (exit ${s.exit_code}); command not run`);
+        await api(conf, 'POST', `/api/device/jobs/${job.id}/result`, { exit_code: s.exit_code, output: `[approx-device] the environment setup script failed, so the command was not run.\n${s.output}`, setup_ok: false });
+        return;
+      }
+      fs.writeFileSync(marker, String(Date.now())); setupOk = true;
+    }
+    log(`${job.kind}: ${job.command}   (in ${dir}, ${job.files.length} files${rules ? `, environment "${rules.name}" · network ${rules.network}` : ''})`);
+    const result = await runCommand(job.command, dir, 10 * 60_000, env);
+    log(`exit ${result.exit_code}`);
+    await api(conf, 'POST', `/api/device/jobs/${job.id}/result`, { ...result, ...(setupOk ? { setup_ok: true } : {}) });
+  } finally { proxy?.close(); }
 }
 
 // ---------------------------------------------------------------- Ollama (local only)

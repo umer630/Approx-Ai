@@ -6,6 +6,7 @@ import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
 import * as wsp from './workspaces.js';
+import * as newsession from './newsession.js';
 import { openAddToSession, openCodeContext, applyPendingChatConfig } from './session.js';
 import { sleepingCat } from './cat.js';
 import * as agents from './agents.js';
@@ -32,6 +33,7 @@ const routes = [
   [/^#\/projects\/([\w]+)$/, (m) => shell(() => views.projectView(m[1]), { composer: false })],
   [/^#\/workspace$/, () => shell(() => views.workspaceView(), { composer: false })],
   [/^#\/workspace\/([\w]+)$/, (m) => shell(() => views.artifactView(m[1]), { composer: false })],
+  [/^#\/code\/new(?:\?.*)?$/, () => shell(() => newsession.newCodeSession(), { composer: false })],
   [/^#\/code$/, () => shell(() => views.codeProjectsView(), { composer: false })],
   [/^#\/code\/([\w]+)$/, (m) => shell(() => views.codeView(m[1]), { composer: false })],
   [/^#\/research$/, () => shell(() => views.researchView(), { composer: false })],
@@ -540,6 +542,7 @@ let tabbarEl = null;
 /** Which bottom tab a route belongs to (null: the tab bar is hidden there). */
 function tabFor(route) {
   if (route === '#/' || route === '') return '#/';
+  if (route.startsWith('#/code/new')) return '#/w/code';
   if (route === '#/projects' || route === '#/code' || route.startsWith('#/w/code') || route === '#/artifacts') return route === '#/code' ? '#/w/code' : route.replace(/^(#\/w\/code).*/, '$1');
   return null;
 }

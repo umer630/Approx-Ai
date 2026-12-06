@@ -26,6 +26,7 @@ import { registerFab500xRoutes } from './routes/fab500x.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { registerWorkSessionRoutes } from './routes/worksessions.js';
 import { registerHubRoutes } from './routes/hub.js';
+import { registerCodeEnvRoutes } from './routes/codeenv.js';
 import { registerModelRouterRoutes, registerRegistryRoutes } from './routes/modelrouter.js';
 import { registerReleaseRoutes } from './routes/releases.js';
 import { registerConnectorRoutes } from './routes/connectors.js';
@@ -60,6 +61,7 @@ export function buildRouter() {
   registerSessionRoutes(r);
   registerWorkSessionRoutes(r);
   registerHubRoutes(r);
+  registerCodeEnvRoutes(r);
   registerModelRouterRoutes(r);
   registerRegistryRoutes(r);
   registerReleaseRoutes(r);

@@ -10,6 +10,7 @@ import { requireUser, requireVerified, rateLimit, randomToken, sha256 } from '..
 import { complete } from '../engine.js';
 import { notify } from '../notify.js';
 import { ensureWorkspace, ownSession, createThread, KINDS } from './worksessions.js';
+import { jobEnvironment } from './codeenv.js';
 
 const ts = () => now();
 const DAY = 86400_000;
@@ -279,7 +280,9 @@ export function registerHubRoutes(r) {
     const claim = await run("UPDATE device_jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'", ts(), job.id);
     if (!claim.changes) return sendJson(res, 200, { job: null });
     const files = await all('SELECT path, content FROM code_files WHERE project_id = ? AND user_id = ? ORDER BY path', job.project_id, d.user_id);
-    sendJson(res, 200, { job: { id: job.id, kind: job.kind, command: job.command, project_id: job.project_id, files } });
+    // The session's environment: rules for the command, and the setup script until it has succeeded once.
+    const environment = await jobEnvironment(job.session_id ? await one('SELECT * FROM work_sessions WHERE id = ?', job.session_id) : null);
+    sendJson(res, 200, { job: { id: job.id, kind: job.kind, command: job.command, project_id: job.project_id, session_id: job.session_id, files, environment } });
   });
   r.post('/api/device/jobs/:id/result', async (req, res, ctx, p) => {
     const d = await deviceAuth(req);
@@ -289,6 +292,7 @@ export function registerHubRoutes(r) {
     const exit = Number.isInteger(b.exit_code) ? b.exit_code : -1;
     const output = String(b.output || '').slice(-64_000);
     await run('UPDATE device_jobs SET status = ?, exit_code = ?, output = ?, finished_at = ? WHERE id = ?', exit === 0 ? 'completed' : 'failed', exit, output, ts(), job.id);
+    if (b.setup_ok === true && job.session_id) await run('UPDATE work_sessions SET env_setup_done = 1 WHERE id = ?', job.session_id);
     if (job.tool_execution_id) await run('UPDATE tool_executions SET status = ?, output = ? WHERE id = ?', exit === 0 ? 'ok' : 'error', `exit ${exit} on ${d.name}\n${output.slice(-6000)}`, job.tool_execution_id);
     sendJson(res, 200, { status: 'recorded' });
   });

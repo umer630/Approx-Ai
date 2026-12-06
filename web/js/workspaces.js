@@ -87,6 +87,8 @@ async function newProject(kind) {
 
 /** New Session = a new server-side session (new ID) with its own first thread. */
 async function newSessionSheet(kind, presetProject) {
+  // Approx Code has its own New Session screen (mascot, environment, repository · branch, file).
+  if (kind === 'code') return go(`#/code/new${presetProject ? `?project=${encodeURIComponent(presetProject)}` : ''}`);
   const o = await api(`/api/workspaces/${kind}`);
   sheet(NEW[kind], (s, close) => {
     const title = h('input', { class: 'input', placeholder: kind === 'education' ? 'e.g. Class 11 Computer Science — Chapter 4' : 'Optional', maxlength: '120' });
@@ -125,7 +127,7 @@ export async function sessionPage(id, tab) {
   const reload = (t = active) => go(`#/s/${id}/${t}`);
   main.replaceChildren(
     h('div', { class: 'page-head' }, h('a', { class: 'icon-btn', href: s.kind === 'work' ? '#/work' : `#/w/${s.kind}`, 'aria-label': 'Back' }, icon('back')),
-      h('div', { class: 'grow' }, h('h1', {}, s.title), h('p', { class: 'muted small' }, [TITLE[s.kind], s.project?.name, s.status === 'archived' ? 'archived' : null].filter(Boolean).join(' · '))),
+      h('div', { class: 'grow' }, h('h1', {}, s.title), h('p', { class: 'muted small' }, [TITLE[s.kind], s.project?.name, s.kind === 'code' ? s.branch : null, s.environment ? `${s.environment.name} environment` : null, s.status === 'archived' ? 'archived' : null].filter(Boolean).join(' · '))),
       h('button', { class: 'icon-btn', 'aria-label': 'Session options', onclick: () => sessionMenu(s) }, icon('more'))),
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map((t) => h('button', { role: 'tab', 'aria-selected': String(t === active), onclick: () => reload(t) }, t))),
     panel);

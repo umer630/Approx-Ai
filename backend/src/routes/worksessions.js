@@ -13,6 +13,7 @@ import { getModel, canUseModel, MODES } from '../models.js';
 import { complete, selectPassages } from '../engine.js';
 import { unifiedDiff, diffStats } from '../diff.js';
 import { notify, workspacePrefs, enforceRetention } from '../notify.js';
+import { resolveEnv, githubToken, gh, repoName } from './codeenv.js';
 
 export const KINDS = ['work', 'code', 'education'];
 const NAMES = { work: 'Approx Work', code: 'Approx Code', education: 'Approx Education' };
@@ -105,6 +106,7 @@ async function sessionSummary(s) {
 async function sessionDetail(s) {
   return {
     ...(await sessionSummary(s)), context: s.context, workspace_id: s.workspace_id,
+    environment: s.kind === 'code' ? await resolveEnv(s.user_id, s.environment_id).then((e) => ({ id: e.id, name: e.name, network: e.network, allowed_domains: e.allowed_domains, package_managers: e.package_managers, has_setup_script: !!(e.setup_script || '').trim(), setup_done: !!s.env_setup_done })).catch(() => null) : undefined,
     threads: await all('SELECT id, title, model_id, mode, created_at, updated_at, (SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.id) AS message_count FROM chats WHERE session_id = ? AND user_id = ? AND deleted_at IS NULL ORDER BY created_at', s.id, s.user_id),
     tasks: (await all('SELECT * FROM tasks WHERE session_id = ? AND user_id = ? ORDER BY position, created_at', s.id, s.user_id)).map(taskView),
     files: await all('SELECT id, filename, kind, size, extracted_text IS NOT NULL AS has_text, created_at FROM files WHERE session_id = ? AND user_id = ? ORDER BY created_at', s.id, s.user_id),
@@ -215,6 +217,46 @@ export function registerWorkSessionRoutes(r) {
     sendJson(res, 200, body);
   });
 
+  // Import a GitHub repository (one branch, text files) into a new Approx Code repository, through the person's GitHub
+  // connector. The imported state becomes the first commit of that branch. Limits keep it inside the database budget;
+  // what was skipped (binary or large files) is reported, never silently dropped.
+  r.post('/api/code/import/github', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    await rateLimit(`ghimport:${u.id}`, 20, 3600_000);
+    const b = await readJson(req);
+    const repo = repoName(b.repo);
+    const token = await githubToken(u.id);
+    const meta = await gh(token, `/repos/${repo}`);
+    const branch = String(b.branch || meta.default_branch || 'main');
+    if (!BRANCH_RE.test(branch) || branch.includes('..')) throw bad('That branch name cannot be used in Approx (letters, digits, . _ / -; max 60)');
+    const tree = await gh(token, `/repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+    const BIN = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|tgz|jar|exe|dll|so|dylib|woff2?|ttf|otf|eot|mp[34]|mov|avi|wasm|class|pyc|bin|psd|sketch|apk|aab)$/i;
+    const files = {}; const skipped = []; let total = 0;
+    const blobs = (tree.tree || []).filter((x) => x.type === 'blob');
+    for (const x of blobs) {
+      if (/^(node_modules|\.git|dist|build|vendor)\//.test(x.path) || BIN.test(x.path)) { skipped.push(x.path); continue; }
+      if (x.size > 200_000 || total + x.size > 4_000_000 || Object.keys(files).length >= 400) { skipped.push(x.path); continue; }
+      const blob = await gh(token, `/repos/${repo}/git/blobs/${x.sha}`);
+      const buf = Buffer.from(blob.content || '', blob.encoding === 'base64' ? 'base64' : 'utf8');
+      if (buf.includes(0)) { skipped.push(x.path); continue; }
+      files[x.path] = buf.toString('utf8'); total += buf.length;
+    }
+    if (!Object.keys(files).length) throw new HttpError(422, 'nothing_to_import', 'No text files could be imported from this branch.');
+    const w = await ensureWorkspace(u, 'code');
+    if ((await one('SELECT COUNT(*) c FROM projects WHERE user_id = ?', u.id)).c >= 300) throw bad('Project limit reached');
+    const pid = newId('prj_'); const cid = newId('cmt_'); const t = ts();
+    await tx(async () => {
+      await run('INSERT INTO projects (id,user_id,name,description,instructions,kind,purpose,workspace_id,current_branch,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        pid, u.id, repo.split('/')[1].slice(0, 100), `Imported from github.com/${repo} (${branch})`.slice(0, 1000), '', 'fabbox', 'code', w.id, branch, t, t);
+      await run('INSERT INTO code_commits (id,project_id,user_id,session_id,branch,parent_id,message,snapshot,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        cid, pid, u.id, null, branch, null, `Import github.com/${repo}@${branch} (${tree.sha?.slice(0, 7) || ''})`, JSON.stringify(files), t);
+      await run('INSERT INTO code_branches (project_id,name,head_commit_id,created_at) VALUES (?,?,?,?)', pid, branch, cid, t);
+      for (const [path, content] of Object.entries(files)) await run('INSERT INTO code_files (project_id,user_id,path,content,updated_at) VALUES (?,?,?,?,?)', pid, u.id, path, content, t);
+    });
+    await audit(u.id, u.id, 'code.github_imported', pid, clientIp(req), { repo, branch, files: Object.keys(files).length, skipped: skipped.length });
+    sendJson(res, 201, { project: { id: pid, name: repo.split('/')[1], current_branch: branch }, imported: Object.keys(files).length, skipped: skipped.length, skipped_examples: skipped.slice(0, 10), truncated: !!tree.truncated });
+  });
+
   // Projects of a workspace: Work projects, Code repositories, Education courses/subjects.
   r.post('/api/workspaces/:kind/projects', async (req, res, ctx, p) => {
     const u = requireUser(ctx);
@@ -288,9 +330,11 @@ export function registerWorkSessionRoutes(r) {
       if (!await one("SELECT id FROM devices WHERE id = ? AND user_id = ? AND status = 'connected'", String(b.device_id), u.id)) throw notFound('Device not found or not connected');
       deviceId = String(b.device_id);
     }
+    // Code sessions: the environment (rules for commands) — the built-in Default, or one of the person's own.
+    const env = kind === 'code' && b.environment_id && b.environment_id !== 'default' ? await resolveEnv(u.id, b.environment_id) : null;
     const id = newId('ses_');
-    await run('INSERT INTO work_sessions (id,user_id,workspace_id,project_id,kind,title,status,context,branch,device_id,created_at,updated_at,last_opened_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, u.id, w.id, project?.id || null, kind, title, 'active', str(b.context, 'context', { max: 8000, required: false }) || '', branch, deviceId, ts(), ts(), ts());
+    await run('INSERT INTO work_sessions (id,user_id,workspace_id,project_id,kind,title,status,context,branch,device_id,environment_id,created_at,updated_at,last_opened_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, u.id, w.id, project?.id || null, kind, title, 'active', str(b.context, 'context', { max: 8000, required: false }) || '', branch, deviceId, env?.id || null, ts(), ts(), ts());
     const s = await ownSession(u.id, id);
     if (file) await run('UPDATE files SET session_id = ? WHERE id = ? AND user_id = ?', id, file.id, u.id);
     const thread = await createThread(u, s, { title: 'Main thread', model: b.model, mode: b.mode });
