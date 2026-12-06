@@ -446,6 +446,8 @@ const PAGES = {
       h('button', { class: 'settings-row', onclick: () => openFeedbackSheet({ category: 'bug' }) }, h('span', { class: 'settings-icon' }, icon('flag')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Report a problem'), h('span', { class: 'sub' }, 'Goes straight to the Approx team')), icon('chevron')),
       h('button', { class: 'settings-row', onclick: () => openFeedbackSheet({ category: 'idea' }) }, h('span', { class: 'settings-icon' }, icon('spark')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Suggest a feature')), icon('chevron')),
       h('a', { class: 'settings-row', href: '/developers/' }, h('span', { class: 'settings-icon' }, icon('code')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Developer documentation')), icon('chevron'))),
+      h('a', { class: 'settings-row', href: '/privacy', target: '_blank', rel: 'noopener' }, h('span', { class: 'settings-icon' }, icon('shield')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Privacy Policy')), icon('chevron')),
+      h('a', { class: 'settings-row', href: '/terms', target: '_blank', rel: 'noopener' }, h('span', { class: 'settings-icon' }, icon('file')), h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Terms of Service')), icon('chevron')),
     h('div', { class: 'card small muted' }, `Approx AI ${v.version || ''} · build ${v.build_id || 'unknown'} · by Approx Technology`));
   },
 };
