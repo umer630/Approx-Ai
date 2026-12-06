@@ -6,7 +6,8 @@ import dns from 'node:dns/promises';
 import { isPublicIp } from './netguard.js';
 import { HttpError } from './http.js';
 import { CONNECTORS2, SETUP2, TOOLS2 } from './connectors2.js';
-import { tokenRequest, tokenFields } from './connectorkit.js';
+import { tokenRequest, tokenFields, serviceDisabled } from './connectorkit.js';
+import { SUITE_DEFS, suiteTools } from './connectorsuites.js';
 
 // The registry. Adding a service = one entry here (+ its OAuth app credentials in the server environment).
 // env: prefix of <PREFIX>_CLIENT_ID / <PREFIX>_CLIENT_SECRET. test: a cheap authenticated call proving the token works.
@@ -39,7 +40,7 @@ export const CONNECTORS = [
 // What an administrator does to make a connector available (shown in the app; names only, never values).
 export const SETUP = {
   GOOGLE_OAUTH: { provider: 'Google Cloud', console: 'https://console.cloud.google.com/apis/credentials', env: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
-    steps: ['Google Cloud Console → APIs & Services → enable the API for this connector (Drive, Gmail, Calendar or Meet REST API).',
+    steps: ['Google Cloud Console → APIs & Services → enable the API for this connector (Drive, Gmail, Calendar or Meet REST API; the Google Workspace suite also needs Google Docs, Sheets, Slides, People and Tasks APIs).',
       'OAuth consent screen: add the scopes listed below; while the app is in Testing, add each person as a test user.',
       'Credentials → Create OAuth client ID → Web application → add the redirect URI shown here exactly.',
       'In Vercel → Project → Settings → Environment Variables, add the variables listed, then redeploy.'] },
@@ -48,7 +49,7 @@ export const SETUP = {
   SLACK_OAUTH: { provider: 'Slack', console: 'https://api.slack.com/apps', env: ['SLACK_OAUTH_CLIENT_ID', 'SLACK_OAUTH_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
     steps: ['api.slack.com/apps → Create New App → From scratch.', 'OAuth & Permissions → Redirect URLs: add the redirect URI shown here.', 'User Token Scopes: add the scopes listed below.', 'Basic Information → copy Client ID and Client Secret; in Vercel, add the variables listed, then redeploy.'] },
 };
-CONNECTORS.push(...CONNECTORS2);
+CONNECTORS.push(...CONNECTORS2, ...SUITE_DEFS);
 Object.assign(SETUP, SETUP2);
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
@@ -136,7 +137,9 @@ export async function mcpTools(url, headers = {}) {
   const list = await rpc(url, headers, init.sid, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
   return { server: init.result?.serverInfo?.name || null, tools: (list.result?.tools || []).slice(0, 100).map((t) => {
     const schema = t.inputSchema && typeof t.inputSchema === 'object' ? JSON.stringify(t.inputSchema) : '';
-    return { name: String(t.name).slice(0, 80), description: String(t.description || '').slice(0, 300), ...(schema && schema.length <= 3000 ? { input_schema: JSON.parse(schema) } : {}) };
+    const a = t.annotations && typeof t.annotations === 'object' ? t.annotations : {};
+    const hints = { ...(a.readOnlyHint === true ? { read_only: true } : {}), ...(a.destructiveHint === true ? { destructive: true } : {}) };   // the server's own claims, shown, not trusted
+    return { name: String(t.name).slice(0, 80), description: String(t.description || '').slice(0, 300), ...hints, ...(schema && schema.length <= 3000 ? { input_schema: JSON.parse(schema) } : {}) };
   }) };
 }
 export async function mcpCall(url, headers, name, args) {
@@ -151,7 +154,27 @@ export function customHeaders(row) {
   const secret = row.secret_enc ? JSON.parse(unseal(row.secret_enc) || '{}') : {};
   if (row.auth_mode === 'bearer' && secret.token) return { authorization: `Bearer ${secret.token}` };
   if (row.auth_mode === 'headers' && secret.headers) return secret.headers;
+  if (row.auth_mode === 'oauth' && secret.access) return { authorization: `Bearer ${secret.access}` };
   return {};
+}
+/**
+ * Like customHeaders, but an MCP sign-in (auth_mode 'oauth') whose access token has expired (or expires within a
+ * minute) is refreshed first with its refresh token; the new tokens are sealed back into the row.
+ */
+export async function customAuthHeaders(row) {
+  if (row.auth_mode !== 'oauth') return customHeaders(row);
+  const secret = row.secret_enc ? JSON.parse(unseal(row.secret_enc) || '{}') : {};
+  if (secret.access && (!secret.expires_at || secret.expires_at > Date.now() + 60_000)) return { authorization: `Bearer ${secret.access}` };
+  if (!secret.refresh) throw new HttpError(401, 'mcp_reauth_required', `${row.name}: the sign-in has expired. Sign in again in Settings → Connectors.`);
+  const { mcpTokenRequest } = await import('./mcpuniverse.js');
+  let j;
+  try { j = await mcpTokenRequest(secret.oauth, { grant_type: 'refresh_token', refresh_token: secret.refresh }); }
+  catch { throw new HttpError(401, 'mcp_reauth_required', `${row.name}: the sign-in could not be renewed. Sign in again in Settings → Connectors.`); }
+  const next = { ...secret, access: j.access_token, refresh: j.refresh_token || secret.refresh, expires_at: j.expires_in ? Date.now() + Number(j.expires_in) * 1000 : null };
+  const { run: dbRun } = await import('./db.js');
+  await dbRun('UPDATE custom_connectors SET secret_enc = ? WHERE id = ?', seal(JSON.stringify(next)), row.id);
+  row.secret_enc = seal(JSON.stringify(next));
+  return { authorization: `Bearer ${next.access}` };
 }
 
 // ---------------------------------------------------------------- built-in tools of the OAuth connectors
@@ -160,7 +183,7 @@ const apiBase = (def, dflt) => (process.env[`${def.env}_API_URL`] || dflt).repla
 async function getJsonAuth(url, token, extra = {}) {
   const r = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': 'Approx-AI', ...extra } });
   if (r.status === 401) throw new HttpError(401, 'connector_auth_expired', 'The connection has expired or was revoked. Reconnect the service in Settings → Connectors.');
-  if (r.status === 403) throw new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
+  if (r.status === 403) throw serviceDisabled(await r.json().catch(() => ({}))) || new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
   if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
   return r.json();
 }
@@ -172,7 +195,7 @@ const textOf = (buf, max = 20_000) => String(buf).replace(/\u0000/g, '').slice(0
 async function getTextAuth(url, token) {
   const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { authorization: `Bearer ${token}`, 'user-agent': 'Approx-AI' } });
   if (r.status === 401) throw new HttpError(401, 'connector_auth_expired', 'The connection has expired or was revoked. Reconnect the service in Settings → Connectors.');
-  if (r.status === 403) throw new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
+  if (r.status === 403) throw serviceDisabled(await r.json().catch(() => ({}))) || new HttpError(403, 'connector_forbidden', 'The service refused this request with the permissions that were granted.');
   if (!r.ok) throw new HttpError(502, 'connector_error', `The service answered HTTP ${r.status}`);
   return textOf(await r.text());
 }
@@ -288,6 +311,7 @@ export const BUILTIN_TOOLS = {
 };
 
 Object.assign(BUILTIN_TOOLS, TOOLS2);
+Object.assign(BUILTIN_TOOLS, suiteTools(BUILTIN_TOOLS));
 
 // ---------------------------------------------------------------- access tokens with refresh (server side only)
 /**

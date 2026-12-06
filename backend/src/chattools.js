@@ -6,8 +6,9 @@
 // Nothing runs for chats without enabled connectors.
 import { one, all, run, now } from './db.js';
 import { disabledConnectors } from './connectorflags.js';
+import { assertMcpAllowed } from './mcpuniverse.js';
 import crypto from 'node:crypto';
-import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customHeaders, mcpTools, mcpCall, unseal, connectorAccessToken } from './connectors.js';
+import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customAuthHeaders, mcpTools, mcpCall, unseal, connectorAccessToken } from './connectors.js';
 
 const MAX_CALLS = 3;
 const clip = (v, n = 6000) => { const s = typeof v === 'string' ? v : JSON.stringify(v, null, 1); return s.length > n ? `${s.slice(0, n)}\n…(truncated)` : s; };
@@ -21,9 +22,12 @@ export async function chatTools(userId, chatId) {
       const row = await one('SELECT * FROM custom_connectors WHERE id = ? AND user_id = ?', k.slice(4), userId);
       if (!row) continue;
       try {
-        const hdr = customHeaders(row);
+        await assertMcpAllowed(row.url, row.registry_name);   // an administrator may have blocked it since it was added
+        const hdr = await customAuthHeaders(row);
         const info = await mcpTools(row.url, hdr);
-        for (const t of info.tools.slice(0, 25)) tools.push({ key: k, connector: row.name, name: t.name, description: t.description, input_schema: t.input_schema || null,
+        // MCP servers are third-party code: every tool asks before it runs (write: true → "Needs approval") unless the
+        // person chose "Always allow" for that tool. A server's own read-only claim is shown but not trusted.
+        for (const t of info.tools.slice(0, 25)) tools.push({ key: k, connector: row.name, name: t.name, description: t.description, input_schema: t.input_schema || null, write: true,
           run: async (args) => { const r = await mcpCall(row.url, hdr, t.name, args); if (r?.isError) throw new Error(clip((r.content || []).map((c) => c.text).join(' '), 300) || 'the tool reported an error'); return r; } });
       } catch (e) { problems.push({ connector: row.name, error: e.message }); }
       continue;

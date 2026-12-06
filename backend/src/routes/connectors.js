@@ -1,5 +1,6 @@
 // Connector API: directory + status, OAuth connect/callback/disconnect, custom remote MCP servers, per-chat enabling.
 // Ownership is enforced on every call (a user only ever sees and uses their own connections).
+import { CATALOG } from '../connectorcatalog.js';
 import crypto from 'node:crypto';
 import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, HttpError, clientIp } from '../http.js';
@@ -8,13 +9,14 @@ import { setPlatformSetting } from '../admin.js';
 import { disabledConnectors } from '../connectorflags.js';
 import { tokenRequest, tokenFields, testRequest } from '../connectorkit.js';
 import { MCP_PRESETS } from '../connectors2.js';
+import { assertMcpAllowed } from '../mcpuniverse.js';
 import { config } from '../config.js';
 import { claimCheck, recordCheck } from '../capchecks.js';
 import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js';
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
 import { BUILTIN_TOOLS } from '../connectors.js';
-import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
+import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, customAuthHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /** A provider error code, reduced to a safe token for a URL / log line ("invalid_client"); anything else → null. */
@@ -149,6 +151,7 @@ export function registerConnectorRoutes(r) {
       directory: CONNECTORS.filter((c) => !off.has(c.id) || rows.some((x) => x.connector_id === c.id)).map((c) => {
         const acc = rows.find((x) => x.connector_id === c.id);
         return { id: c.id, name: c.name, description: c.description, icon: c.icon, category: c.category || 'Other', access: c.access || [], scopes_requested: c.scopes,
+          suite: !!c.suite, includes: c.includes || undefined,
           auth: tokenMode(c) ? 'token' : 'oauth', fields: tokenMode(c) ? fieldsOf(c) : undefined, disabled: off.has(c.id),
           status: off.has(c.id) ? 'disabled' : acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
           account_label: acc?.account_label || null, connected_at: acc?.created_at || null, scopes_granted: acc?.scopes || null,
@@ -157,10 +160,12 @@ export function registerConnectorRoutes(r) {
           tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description, write: !!t.write, default_level: t.write ? 'ask' : 'always' })),
           setup: { ...SETUP[c.env], redirect_uri: redirectUriFor(c, config.publicUrl), missing: [!oauthApp(c) ? SETUP[c.env].env.slice(0, 2).join(' / ') : null, !ready ? 'APPROX_CONNECTOR_KEY' : null].filter(Boolean) } };
       }),
-      custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
-        .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),
+      custom: (await all('SELECT id, name, url, auth_mode, tools, created_at, registry_name FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
+        .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, registry_name: c.registry_name || null, tools: JSON.parse(c.tools || '[]').map((t) => ({ ...t, default_level: 'ask' })), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),
       custom_ready: true,
       custom_presets: MCP_PRESETS,
+      // Honest coverage beyond the built-in connectors: planned, unsupported, or available through MCP Universe.
+      catalog: CATALOG,
     });
   });
 
@@ -331,6 +336,8 @@ export function registerConnectorRoutes(r) {
     const b = await readJson(req);
     const name = str(b.name, 'name', { min: 2, max: 60 });
     const url = await assertSafeUrl(String(b.url || '').trim());
+    const registryName = typeof b.registry_name === 'string' && /^[A-Za-z0-9._-]{1,120}\/[A-Za-z0-9._-]{1,120}$/.test(b.registry_name) ? b.registry_name : null;
+    await assertMcpAllowed(url.toString(), registryName);
     const mode = ['none', 'bearer', 'headers'].includes(b.auth_mode) ? b.auth_mode : 'none';
     let secret = null; let headers = {};
     if (mode === 'bearer') { const t = String(b.token || '').trim(); if (!t) throw bad('token is required'); secret = { token: t }; headers = { authorization: `Bearer ${t}` }; }
@@ -341,26 +348,28 @@ export function registerConnectorRoutes(r) {
     if ((await one('SELECT COUNT(*) n FROM custom_connectors WHERE user_id = ?', u.id)).n >= 20) throw bad('Custom connector limit (20) reached');
     const info = await mcpTools(url.toString(), headers);
     const id = newId('mcp_');
-    await run('INSERT INTO custom_connectors (id, user_id, name, url, auth_mode, secret_enc, tools, created_at) VALUES (?,?,?,?,?,?,?,?)',
-      id, u.id, name, url.toString(), mode, secret ? seal(JSON.stringify(secret)) : null, JSON.stringify(info.tools), now());
+    await run('INSERT INTO custom_connectors (id, user_id, name, url, auth_mode, secret_enc, tools, created_at, registry_name) VALUES (?,?,?,?,?,?,?,?,?)',
+      id, u.id, name, url.toString(), mode, secret ? seal(JSON.stringify(secret)) : null, JSON.stringify(info.tools), now(), registryName);
     await audit(u.id, u.id, 'connector.custom_added', id, clientIp(req), { host: url.host, tools: info.tools.length });
     sendJson(res, 201, { connector: { id, name, host: url.host, auth_mode: mode, tools: info.tools }, server: info.server });
   });
   async function ownCustom(uid, id) { const c = await one('SELECT * FROM custom_connectors WHERE id = ? AND user_id = ?', String(id), uid); if (!c) throw notFound('Connector not found'); return c; }
   r.post('/api/connectors/custom/:id/refresh', async (req, res, ctx, p) => {
     const u = requireUser(ctx); const c = await ownCustom(u.id, p.id);
-    const info = await mcpTools(c.url, await customHeaders(c));
+    await assertMcpAllowed(c.url, c.registry_name);
+    const info = await mcpTools(c.url, await customAuthHeaders(c));
     await run('UPDATE custom_connectors SET tools = ? WHERE id = ?', JSON.stringify(info.tools), c.id);
     sendJson(res, 200, { tools: info.tools });
   });
   // Run one tool (person-initiated, or by Approx for a conversation where this connector is enabled).
   r.post('/api/connectors/custom/:id/call', async (req, res, ctx, p) => {
     const u = requireUser(ctx); const c = await ownCustom(u.id, p.id);
+    await assertMcpAllowed(c.url, c.registry_name);
     await rateLimit(`mcpcall:${u.id}`, 120, 3600_000);
     const b = await readJson(req);
     const tool = String(b.tool || '');
     if (!JSON.parse(c.tools || '[]').some((t) => t.name === tool)) throw bad('Unknown tool for this connector');
-    const result = await mcpCall(c.url, await customHeaders(c), tool, b.arguments && typeof b.arguments === 'object' ? b.arguments : {});
+    const result = await mcpCall(c.url, await customAuthHeaders(c), tool, b.arguments && typeof b.arguments === 'object' ? b.arguments : {});
     await audit(u.id, u.id, 'connector.tool_call', c.id, clientIp(req), { tool });
     sendJson(res, 200, { result });
   });

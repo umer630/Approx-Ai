@@ -384,7 +384,32 @@ async function connectorsPage(main) {
     !r.encryption_ready ? h('div', { class: 'alert error small' }, 'APPROX_CONNECTOR_KEY is not set: nobody can connect anything until it is added.') : null,
     card([`${r.connectors.length} connectors`, h('span', { class: 'muted' }, `${ready} ready on this server · ${r.connectors.filter((c) => !c.enabled).length} turned off`)], q,
       h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table' }, h('thead', {}, h('tr', {}, ['Connector', 'Enabled', 'Server setup', 'Accounts'].map((x) => h('th', {}, x)))), body)),
-      h('p', { class: 'small muted' }, 'A connector needing setup cannot be connected until its OAuth app credentials are added to the server environment (variable names shown; values are never displayed). Turning one off hides it from people who have not connected it and stops its use everywhere immediately.'))].filter(Boolean));
+      h('p', { class: 'small muted' }, 'A connector needing setup cannot be connected until its OAuth app credentials are added to the server environment (variable names shown; values are never displayed). Turning one off hides it from people who have not connected it and stops its use everywhere immediately.')),
+    mcpPolicyCard()].filter(Boolean));
+}
+// MCP servers (MCP Universe + custom): open to everyone, only approved ones, or off; plus a block list. Enforced on the
+// server at connect time, at every tool refresh and before every chat use. Entries: registry names (com.example/mcp) or hosts.
+function mcpPolicyCard() {
+  const box = h('div', {}, h('div', { class: 'skeleton' }));
+  api('/api/admin/mcp-policy').then((r) => {
+    const p = r.policy;
+    const mode = h('select', { class: 'input', 'aria-label': 'MCP policy' }, [['open', 'Open — people can connect any MCP server'], ['approved_only', 'Approved only — just the servers listed below'], ['off', 'Off — no MCP servers']].map(([v, l]) => h('option', { value: v, selected: p.mode === v || undefined }, l)));
+    const ta = (v, label) => h('textarea', { class: 'input', rows: '4', 'aria-label': label, placeholder: 'com.notion/mcp\nmcp.example.com' }, v.join('\n'));
+    const approved = ta(p.approved, 'Approved servers'); const blocked = ta(p.blocked, 'Blocked servers');
+    const lines = (t) => t.value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+    const save = h('button', { class: 'btn primary', onclick: async () => {
+      save.disabled = true;
+      try { const x = await api('/api/admin/mcp-policy', { method: 'PUT', body: { mode: mode.value, approved: lines(approved), blocked: lines(blocked) } }); approved.value = x.policy.approved.join('\n'); blocked.value = x.policy.blocked.join('\n'); toast('MCP policy saved'); }
+      catch (e) { toast(e.message); }
+      save.disabled = false;
+    } }, 'Save MCP policy');
+    box.replaceChildren(h('label', { class: 'small' }, 'Who can connect MCP servers', mode),
+      h('label', { class: 'small' }, 'Approved (used when the policy is Approved only) — registry names or hosts, one per line', approved),
+      h('label', { class: 'small' }, 'Blocked (always refused, also for servers already connected)', blocked),
+      h('div', { class: 'row' }, save),
+      h('p', { class: 'small muted' }, `${num(r.connected_servers)} MCP servers connected across all accounts. Every MCP tool asks the person before it runs unless they chose Always allow; blocking a server stops its use immediately.`));
+  }).catch((e) => box.replaceChildren(h('div', { class: 'alert error small' }, e.message)));
+  return card(['MCP servers', h('span', { class: 'muted' }, 'MCP Universe and custom servers')], box);
 }
 
 // ---------------- models (access overview + lifecycle / registry / compute) ----------------

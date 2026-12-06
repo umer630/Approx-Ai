@@ -20,10 +20,23 @@ export function authHeaders(def, token) {
   return { authorization: `${def.authScheme ?? 'Bearer'}${def.authScheme === '' ? '' : ' '}${token}` };
 }
 
+/**
+ * Google answers 403 SERVICE_DISABLED when the API is not enabled in the Cloud project that owns the OAuth client.
+ * That is a server-setup problem, not the person's permissions: say which API to enable (project number only).
+ */
+export function serviceDisabled(j) {
+  const e = j?.error || {}; const msg = String(e.message || '');
+  const off = (e.details || []).some((d) => d?.reason === 'SERVICE_DISABLED') || /has not been used in project|is disabled/i.test(msg);
+  if (!off) return null;
+  const api = (e.details || []).find((d) => d?.metadata?.serviceTitle)?.metadata?.serviceTitle || (/^(.+?) has not been used/.exec(msg)?.[1]) || 'This Google API';
+  const project = /project (\d{4,20})/.exec(msg)?.[1];
+  return new HttpError(503, 'google_api_disabled', `${api} is not enabled${project ? ` in Google Cloud project ${project}` : ''}. An administrator must enable it (Google Cloud Console → APIs & Services → Library), then try again.`);
+}
+
 function statusError(def, status, j) {
   const name = def.name || 'The service';
   if (status === 401) return new HttpError(401, 'connector_auth_expired', `${name} no longer accepts the saved sign-in. Reconnect it in Settings → Connectors.`);
-  if (status === 403) return new HttpError(403, 'connector_forbidden', `${name} refused this request with the permissions that were granted.`);
+  if (status === 403) { const off = serviceDisabled(j); if (off) return off; return new HttpError(403, 'connector_forbidden', `${name} refused this request with the permissions that were granted.`); }
   if (status === 404) return new HttpError(404, 'connector_not_found', `${name} could not find that item (or this account cannot see it).`);
   if (status === 429) return new HttpError(429, 'connector_rate_limited', `${name} is rate limiting requests. Try again in a minute.`);
   const detail = typeof j?.message === 'string' ? `: ${j.message.slice(0, 160)}` : typeof j?.error === 'string' ? `: ${j.error.slice(0, 80)}` : '';

@@ -737,6 +737,16 @@ async function migrate(c) {
         connector_key TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (chat_id, connector_key))` },
     ]);
   }
+  if (!applied.has('2027-04-mcp-universe')) {
+    // MCP Universe: registry-listed servers remember their registry name; MCP sign-in (dynamic client registration)
+    // keeps one sealed client per authorization server, and single-use sign-in states (sealed PKCE verifier + context).
+    await apply('2027-04-mcp-universe', [
+      { sql: 'ALTER TABLE custom_connectors ADD COLUMN registry_name TEXT' },
+      { sql: 'CREATE TABLE IF NOT EXISTS mcp_oauth_clients (id TEXT PRIMARY KEY, issuer TEXT NOT NULL, client_enc TEXT NOT NULL, created_at INTEGER NOT NULL)' },
+      { sql: `CREATE TABLE IF NOT EXISTS mcp_oauth_states (state_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        payload_enc TEXT NOT NULL, created_at INTEGER NOT NULL)` },
+    ]);
+  }
   if (!applied.has('2026-12-capability-checks')) {
     // Evidence for the Capabilities page: the last real end-to-end check of each feature (research, image generation).
     await apply('2026-12-capability-checks', [

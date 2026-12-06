@@ -109,6 +109,13 @@ test('connector tools: enabled MCP server → tools discovered, call planned by 
   let ev = parseSse((await req('POST', `/api/chats/${c.id}/messages`, { token: u.token, body: { content: 'Weather in Lahore?' } })).data);
   assert.ok(!ev.some((e) => e.event === 'tool'));
   await req('PUT', `/api/chats/${c.id}/connectors`, { token: u.token, body: { enabled: [`mcp:${add.data.connector.id}`] } });
+  // MCP servers are third-party: by default every tool asks first (nothing runs automatically).
+  ev = parseSse((await req('POST', `/api/chats/${c.id}/messages`, { token: u.token, body: { content: 'Weather in Lahore?' } })).data);
+  assert.deepEqual(ev.filter((e) => e.event === 'tool').map((e) => e.data.state), ['approval_required'], 'an MCP tool never runs without approval by default');
+  const listed = (await req('GET', '/api/connectors', { token: u.token })).data.custom.find((x) => x.id === add.data.connector.id);
+  assert.equal(listed.tools[0].default_level, 'ask');
+  // The person chooses "Always allow" for this tool → it runs.
+  assert.equal((await req('PUT', '/api/tool-permissions', { token: u.token, body: { connector_key: `mcp:${add.data.connector.id}`, tool: 'get_forecast', level: 'always' } })).status, 200);
   ev = parseSse((await req('POST', `/api/chats/${c.id}/messages`, { token: u.token, body: { content: 'Weather in Lahore?' } })).data);
   const tools = ev.filter((e) => e.event === 'tool').map((e) => e.data.state);
   assert.deepEqual(tools, ['running', 'completed']);

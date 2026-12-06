@@ -1277,6 +1277,22 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .cx-access { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 4px; }
 .cx-scopes { margin: 4px 0 8px; font-size: 13px; }
 .cx-scopes code { display: block; margin-top: 6px; word-break: break-all; font-size: 12px; color: var(--muted); }
+.cx-legend { list-style: none; margin: 0 2px 12px; padding: 0; display: grid; gap: 4px; color: var(--muted); }
+.cx-legend li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cx-sec { font-size: 14px; font-weight: 600; margin: 14px 2px 8px; color: var(--muted); }
+.cx-suites .cx-grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.cx-card.cx-suite { border-color: color-mix(in srgb, var(--green) 40%, var(--line)); background: linear-gradient(180deg, var(--green-soft), var(--surface) 70%); }
+.cx-card.cx-plan { cursor: default; opacity: .92; }
+a.cx-card.cx-plan { cursor: pointer; }
+.cx-planned { margin-top: 8px; }
+.mcp-card { cursor: default; }
+.mcp-card .cx-pill { white-space: normal; }
+.mcp-card .row { gap: 10px; align-items: center; margin-top: 4px; }
+.mcp-id { word-break: break-all; }
+.mcp-universe > .btn { margin: 12px 0; }
+.mcp-universe .row .st-input { flex: 1; min-width: 0; }
+.mcp-inspect code { word-break: break-all; }
+.mcp-tools .cx-pill { margin-left: 6px; }
 /* Plugins */
 .pl-page > .btn.primary { margin: 4px 0 16px; display: inline-flex; gap: 6px; align-items: center; }
 .pl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }

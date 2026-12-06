@@ -666,3 +666,6 @@ export const MCP_PRESETS = [
   { id: 'context7', name: 'Context7', url: 'https://mcp.context7.com/mcp', description: 'Up-to-date documentation and code examples for programming libraries.', auth: 'none' },
   { id: 'huggingface', name: 'Hugging Face', url: 'https://huggingface.co/mcp', description: 'Search models, datasets, Spaces and papers on the Hugging Face Hub (a token is optional).', auth: 'optional_bearer' },
 ];
+
+// Shared with the suite connectors (connectorsuites.js): provider bases and the tool helpers.
+export { GOOGLE, MSFT, msScopes, T, S, need, words, isoOr, htmlText, idFromUrl, graph, msFile, msText };

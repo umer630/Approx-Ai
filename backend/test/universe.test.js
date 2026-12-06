@@ -69,8 +69,8 @@ Object.assign(process.env, { APPROX_CONNECTOR_KEY: 'universe-test-key-0123456789
 after(() => { provider.close(); close(); });
 
 let u;
-test('registry: 36 connectors, unique ids, each with setup steps, access text, a verification call and tools', () => {
-  assert.equal(CONNECTORS.length, 36);
+test('registry: 38 connectors, unique ids, each with setup steps, access text, a verification call and tools', () => {
+  assert.equal(CONNECTORS.length, 38);
   assert.equal(new Set(CONNECTORS.map((c) => c.id)).size, CONNECTORS.length);
   for (const c of CONNECTORS) {
     assert.ok(c.access?.length && c.description && c.category, c.id);
@@ -86,7 +86,7 @@ test('registry: 36 connectors, unique ids, each with setup steps, access text, a
 test('every OAuth connector: connect → callback → token exchange in the provider’s style → verified → stored encrypted → check → refresh → disconnect', async () => {
   u = await makeUser();
   const dir = (await req('GET', '/api/connectors', { token: u.token })).data.directory;
-  assert.equal(dir.length, 36);
+  assert.equal(dir.length, 38);
   for (const def of oauthDefs) {
     expect = def;
     await db.run("DELETE FROM rate_buckets WHERE key LIKE 'conn%'");   // 36 connects in a row exceed the per-hour limit
@@ -271,7 +271,7 @@ test('every tool of every new connector calls only its provider, with the accoun
 test('admin: turning a connector off hides it, refuses connect and chat use; non-admins cannot change it', async () => {
   const admin = await makeUser(); await asAdmin(admin);
   const list = await req('GET', '/api/admin/connectors', { token: admin.token });
-  assert.equal(list.status, 200); assert.equal(list.data.connectors.length, 36);
+  assert.equal(list.status, 200); assert.equal(list.data.connectors.length, 38);
   assert.doesNotMatch(JSON.stringify(list.data), /sec-|cid-/);   // variable names only, never values
   assert.equal((await req('PUT', '/api/admin/connectors/notion', { token: u.token, body: { enabled: false } })).status, 401);
   assert.equal((await req('PUT', '/api/admin/connectors/notion', { token: admin.token, body: { enabled: false } })).status, 200);
