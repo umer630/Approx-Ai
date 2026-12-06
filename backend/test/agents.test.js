@@ -50,6 +50,7 @@ const google = await serve(async (rq, rs) => {
   if (u.pathname === '/revoke') { seen.revoked.push(new URLSearchParams(b).get('token')); return rs.end('{}'); }
   seen.auth.push(rq.headers.authorization);
   if (!/^Bearer ya29\./.test(rq.headers.authorization || '')) { rs.statusCode = 401; return rs.end('{}'); }
+  if (meetMode === 'disabled') { rs.statusCode = 403; return rs.end(JSON.stringify({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'Google Meet REST API has not been used in project 675179225441 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/meet.googleapis.com/overview?project=675179225441 then retry.', details: [{ reason: 'SERVICE_DISABLED' }] } })); }
   if (meetMode === 'forbidden') { rs.statusCode = 403; return rs.end(JSON.stringify({ error: { message: 'Permission denied' } })); }
   const p = u.pathname.replace(/^\/v2\//, '');
   if (p === 'spaces/abc-defg-hij') return rs.end(JSON.stringify({ name: 'spaces/SPACE1', meetingUri: 'https://meet.google.com/abc-defg-hij', meetingCode: 'abc-defg-hij' }));
@@ -295,6 +296,21 @@ test('meet: expired tokens are refreshed server-side; a refused refresh marks th
   try { assert.equal((await req('POST', '/api/meet/test', { token: u.token })).data.ok, false); } finally { meetMode = 'ok'; }
   const st = (await req('GET', '/api/meet/status', { token: u.token })).data;
   assert.equal(st.account.status, 'expired'); assert.equal(st.capabilities.google_account_connected.available, false);
+});
+
+test('meet: Meet REST API disabled in the Cloud project → a plain "enable the API" message; linking a meeting still works', async () => {
+  const u = await realUser();
+  await connectMeet(u);
+  meetMode = 'disabled';
+  try {
+    const t = (await req('POST', '/api/meet/test', { token: u.token })).data;
+    assert.equal(t.ok, false); assert.equal(t.error, 'meet_api_disabled');
+    const r = await req('POST', '/api/meetings', { token: u.token, body: { url: 'https://meet.google.com/abc-defg-hij' } });
+    assert.equal(r.status, 201, 'the meeting is still saved');
+    assert.match(r.data.meeting.error, /Google Meet REST API is turned off in the Google Cloud project 675179225441/);
+    assert.match(r.data.meeting.error, /Opening meetings in Google Meet works without it/);
+    assert.equal(r.data.meeting.meet_url, 'https://meet.google.com/abc-defg-hij');
+  } finally { meetMode = 'ok'; }
 });
 
 test('meet: an agent without the meetings permission cannot be attached; summary needs a transcript', async () => {

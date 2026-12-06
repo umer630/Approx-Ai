@@ -1023,13 +1023,13 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('Google Meet settings: six capability states; live audio / speaking "Not supported"', await p.locator('.cap-dot').count() === 6 && await p.locator('.cap-dot.on').count() === 0 && (meetTxt.match(/Not supported/g) || []).length >= 2);
     await p.evaluate(() => { location.hash = '#/meetings'; }); await p.locator('input[aria-label="Google Meet link"]').waitFor({ timeout: 5000 });
     await p.fill('input[aria-label="Google Meet link"]', 'https://evil.example/abc-defg-hij'); await p.locator('input[aria-label="Meeting title"]').click(); await p.waitForTimeout(500);
-    ok('Live Meetings: an invalid link is rejected', /Enter a Google Meet link/.test(await p.locator('#main').innerText()));
+    ok('Live Meetings: an invalid link is rejected', /Enter a Google Meet link|isn’t a Google Meet link/.test(await p.locator('#main').innerText()));
     await p.fill('input[aria-label="Google Meet link"]', 'https://meet.google.com/abc-defg-hij'); await p.locator('input[aria-label="Meeting title"]').click(); await p.waitForTimeout(500);
     ok('Live Meetings: a valid link is recognised', /Valid Meet link · abc-defg-hij/.test(await p.locator('#main').innerText()));
-    await p.fill('input[aria-label="Meeting title"]', 'Weekly sync'); await p.getByRole('button', { name: 'Link meeting' }).click(); await p.locator('.ag-head h2', { hasText: 'Weekly sync' }).waitFor({ timeout: 5000 });
+    await p.fill('input[aria-label="Meeting title"]', 'Weekly sync'); await p.getByRole('button', { name: 'Link without opening' }).click(); await p.locator('.ag-head h2', { hasText: 'Weekly sync' }).waitFor({ timeout: 5000 });
     const mt = await p.locator('#main').innerText();
     ok('meeting page: status, transcript state, no Mute / Speak controls, live features "Not supported"', /Linked/.test(mt) && /Live audio \/ speaking/.test(mt) && /Not supported/.test(mt) && await p.locator('.ag-actions button', { hasText: /Mute|Speak/ }).count() === 0, mt.slice(0, 400));
-    await p.getByRole('button', { name: 'Start' }).click(); await p.locator('#mt-consent').waitFor({ timeout: 3000 });
+    await p.getByRole('button', { name: 'Start assistant' }).click(); await p.locator('#mt-consent').waitFor({ timeout: 3000 });
     ok('meeting: Start needs explicit disclosure/consent before it is enabled', await p.locator('.sheet .btn.primary', { hasText: 'Start' }).isDisabled());
     await p.keyboard.press('Escape');
     await mp.evaluate(() => { location.hash = '#/agents'; }); await mp.locator('.ag-row').first().waitFor({ timeout: 5000 });

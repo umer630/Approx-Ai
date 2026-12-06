@@ -1,7 +1,7 @@
 // Custom agents, Google Meet integration, Live Meetings and the Live Activity monitor.
 // Everything shown here comes from the server: real preparation stages, real activity events, provider-reported token
 // usage ("Usage unavailable" otherwise) and capability states that are only "available" after a real check.
-import { api, invalidate } from './api.js';
+import { api, invalidate, csrfToken } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, connectorErrorText } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
 
@@ -346,7 +346,10 @@ export async function meetingsPage() {
   setHeaderTitle('Live Meetings'); setHeaderBack('#/work');
   setMain(page(skel()));
   let st; let ms; let agents;
-  try { [st, ms, agents] = await Promise.all([api('/api/meet/status'), api('/api/meetings'), api('/api/agents').then((r) => r.agents)]); } catch (e) { setMain(page(errBox(e))); return; }
+  // The link box and "Start meeting" must work even if Google / the meetings list can't be loaded right now.
+  const [r1, r2, r3] = await Promise.allSettled([api('/api/meet/status'), api('/api/meetings'), api('/api/agents').then((r) => r.agents)]);
+  st = r1.status === 'fulfilled' ? r1.value : null; ms = r2.status === 'fulfilled' ? r2.value : { meetings: [] }; agents = r3.status === 'fulfilled' ? r3.value : [];
+  const loadError = [r1, r2, r3].find((r) => r.status === 'rejected')?.reason;
   if (location.hash !== here) return;
   const usable = agents.filter((a) => !a.disabled && ['ready', 'needs_attention'].includes(a.status) && a.permissions.meetings !== 'off');
   const link = h('input', { class: 'input', placeholder: 'https://meet.google.com/abc-defg-hij', 'aria-label': 'Google Meet link', inputmode: 'url' });
@@ -361,32 +364,85 @@ export async function meetingsPage() {
     else { hint.textContent = 'Enter a Google Meet link like https://meet.google.com/abc-defg-hij.'; hint.className = 'small warn-text'; }
   };
   link.addEventListener('blur', check); link.addEventListener('input', () => { if (hint.childNodes.length) check(); });
-  const add = h('button', { class: 'btn primary block', onclick: async () => {
-    add.disabled = true;
+  const msg = h('div', { class: 'hidden', role: 'alert' });
+  const fallback = h('div', { class: 'hidden' });
+  // Start meeting: validate → open the ORIGINAL Google Meet page in this tab. The meeting is also recorded in Approx
+  // (for the assistant / transcript later), but that request is fire-and-forget: it can never delay or block the redirect.
+  const add = h('button', { class: 'btn primary block', type: 'button', id: 'meet-start', onclick: () => {
+    if (add.disabled) return;
+    const ml = meetLink(link.value);
+    if (!ml) { msg.className = 'alert error'; msg.textContent = 'That isn’t a Google Meet link. Paste a link like https://meet.google.com/abc-defg-hij.'; link.focus(); return; }
+    msg.className = 'hidden';
+    add.disabled = true; add.classList.add('loading'); add.textContent = 'Opening Google Meet…';
     try {
-      const r = await api('/api/meetings', { method: 'POST', body: { url: link.value, title: title.value.trim() || undefined, agent_id: agentSel.value || undefined } });
+      fetch('/api/meetings', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() || '' },
+        body: JSON.stringify({ url: ml.url, title: title.value.trim() || undefined, agent_id: agentSel.value || undefined }) }).catch(() => {});
+    } catch { /* recording the meeting is optional */ }
+    try { openGoogleMeet(ml.url); }
+    catch {
+      add.disabled = false; add.classList.remove('loading'); add.textContent = 'Start meeting';
+      msg.className = 'alert error'; msg.textContent = 'Your browser didn’t open Google Meet.';
+    }
+    // If the page is still here after a moment (navigation blocked), offer a plain link the person can tap.
+    setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      add.disabled = false; add.classList.remove('loading'); add.textContent = 'Start meeting';
+      fallback.className = 'small'; fallback.replaceChildren('Google Meet didn’t open? ', h('a', { href: ml.url, rel: 'noopener noreferrer', id: 'meet-fallback' }, 'Open Google Meet'));
+    }, 2500);
+  } }, 'Start meeting');
+  const save = h('button', { class: 'btn block', type: 'button', onclick: async () => {
+    if (!meetLink(link.value)) { msg.className = 'alert error'; msg.textContent = 'That isn’t a Google Meet link. Paste a link like https://meet.google.com/abc-defg-hij.'; return; }
+    save.disabled = true;
+    try {
+      const r = await api('/api/meetings', { method: 'POST', body: { url: meetLink(link.value).url, title: title.value.trim() || undefined, agent_id: agentSel.value || undefined } });
       go(`#/meetings/${r.meeting.id}`);
-    } catch (e) { toast(e.message); add.disabled = false; }
-  } }, 'Link meeting');
-  const connected = st.capabilities.google_account_connected.available;
+    } catch (e) { toast(e.message); save.disabled = false; }
+  } }, 'Link without opening');
+  const connected = !!st?.capabilities?.google_account_connected?.available;
+  link.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
   setMain(page(
-    connected ? null : h('div', { class: 'alert warn' }, 'Connect a Google account first to read meetings from Google Meet. ', h('a', { href: '#/settings/meet' }, 'Settings → Google Meet')),
+    loadError ? h('div', { class: 'alert warn' }, `Some meeting details couldn’t be loaded (${loadError.message || 'network error'}). You can still start a meeting.`) : null,
+    connected ? null : h('div', { class: 'alert warn' }, 'Starting a meeting works without this. To let Approx read participants and transcripts, connect a Google account in ', h('a', { href: '#/settings/meet' }, 'Settings → Google Meet'), '.'),
     label('Link a meeting'),
     h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', {}, 'Google Meet link'), link, hint), h('div', { class: 'field' }, h('label', {}, 'Title'), title),
-      h('div', { class: 'field' }, h('label', {}, 'Agent'), agentSel, usable.length ? null : h('span', { class: 'small muted' }, 'No prepared agent may assist with meetings yet. Create a Meeting Assistant in ', h('a', { href: '#/agents/new' }, 'Agents'), '.')), add),
+      h('div', { class: 'field' }, h('label', {}, 'Agent'), agentSel, usable.length ? null : h('span', { class: 'small muted' }, 'No prepared agent may assist with meetings yet. Create a Meeting Assistant in ', h('a', { href: '#/agents/new' }, 'Agents'), '.')), msg, add, fallback, save),
     label('Meetings'),
     ms.meetings.length ? group(ms.meetings.map((m) => h('a', { class: 'st-row', href: `#/meetings/${m.id}` }, icon('meet'),
       h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, m.title), h('span', { class: 'st-sub' }, `${m.meeting_code}${m.agent ? ` · ${m.agent.name}` : ''} · ${fmtTime(m.created_at)}`)),
       h('span', { class: `ag-status s-${m.status}` }, MEET_STATUS[m.status] || m.status), icon('chevron')))) : h('p', { class: 'muted small' }, 'No meetings linked yet.')));
 }
 const CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
-/** Mirrors the server's parseMeetLink: a meet.google.com link or a bare meeting code. */
-export function meetCode(input) {
-  const raw = String(input || '').trim().toLowerCase();
-  if (CODE_RE.test(raw)) return raw;
-  try { const u = new URL(raw.includes('://') ? raw : `https://${raw}`); if (u.hostname !== 'meet.google.com' || !/^https?:$/.test(u.protocol)) return null; const seg = u.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]; return CODE_RE.test(seg) ? seg : null; }
-  catch { return null; }
+/**
+ * A genuine Google Meet link or bare meeting code → { code, url } (url = the ORIGINAL meeting page,
+ * https://meet.google.com/<code>, keeping only ?authuser= so the right Google account opens). null otherwise.
+ * Only meet.google.com over http(s) is accepted (no look-alike hosts, no other paths, no javascript: etc.).
+ */
+export function meetLink(input) {
+  const raw = String(input || '').trim();
+  if (!raw || raw.length > 2048) return null;
+  if (CODE_RE.test(raw.toLowerCase())) return { code: raw.toLowerCase(), url: `https://meet.google.com/${raw.toLowerCase()}` };
+  let u; try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
+  if (u.hostname.toLowerCase() !== 'meet.google.com' || !/^https?:$/.test(u.protocol) || u.username || u.password || u.port) return null;
+  const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/');
+  const code = (segs[0] || '').toLowerCase();
+  if (segs.length !== 1 || !CODE_RE.test(code)) return null;
+  const au = u.searchParams.get('authuser');
+  const q = au && /^(\d{1,2}|[^\s@/?#&]{1,64}@[^\s@/?#&]{1,190})$/.test(au) ? `?authuser=${encodeURIComponent(au)}` : '';
+  return { code, url: `https://meet.google.com/${code}${q}` };
 }
+/** Mirrors the server's parseMeetLink: a meet.google.com link or a bare meeting code. */
+export function meetCode(input) { return meetLink(input)?.code || null; }
+/**
+ * Open the original Google Meet page in this tab (top-level navigation — no popup to block). Google Meet then shows its
+ * own join page (camera / microphone permission, "Join now" / "Ask to join"). Never waits for any Approx or Google API.
+ */
+export function openGoogleMeet(url, { assign = (u) => window.location.assign(u) } = {}) {
+  const link = meetLink(url);
+  if (!link) return false;
+  assign(link.url);
+  return true;
+}
+
 const MEET_STATUS = { linked: 'Linked', assisting: 'Assisting', paused: 'Paused', ended: 'Ended', summarized: 'Summarised', failed: 'Failed' };
 const TRANSCRIPT = { unknown: 'Not checked yet', available: 'Available', in_progress: 'Being recorded (available after the meeting)', processing: 'Google is processing it',
   not_recorded: 'No transcript — transcription was not turned on', no_conference: 'The meeting has not started yet', empty: 'Transcript is empty' };
@@ -415,10 +471,11 @@ export async function meetingPage(id) {
   const c = m.controls;
   setMain(page(
     h('div', { class: 'ag-head' }, h('span', { class: 'ag-icon big' }, icon('meet')), h('div', { class: 'grow' }, h('h2', {}, m.title),
-      h('div', { class: 'row-gap' }, h('span', { class: `ag-status s-${m.status}` }, MEET_STATUS[m.status] || m.status), h('a', { class: 'small', href: m.meet_url, target: '_blank', rel: 'noopener noreferrer' }, m.meeting_code)))),
+      h('div', { class: 'row-gap' }, h('span', { class: `ag-status s-${m.status}` }, MEET_STATUS[m.status] || m.status), h('a', { class: 'small', href: m.meet_url, rel: 'noopener noreferrer' }, m.meeting_code)))),
     m.error ? h('div', { class: 'alert warn' }, m.error) : null,
     h('div', { class: 'row-gap ag-actions' },
-      ctrl(c.start, 'play', 'Start', async () => { if (await startConsent()) await act('start', { consent: true }); }, 'primary'),
+      h('a', { class: 'btn primary', href: meetLink(m.meet_url)?.url || m.meet_url, rel: 'noopener noreferrer', id: 'meet-open', onclick: (e) => { if (openGoogleMeet(m.meet_url)) e.preventDefault(); } }, icon('meet'), 'Open Google Meet'),
+      ctrl(c.start, 'play', 'Start assistant', async () => { if (await startConsent()) await act('start', { consent: true }); }),
       ctrl(c.pause, 'pause', 'Pause', () => act('pause')), ctrl(c.resume, 'play', 'Resume', () => act('resume'), 'primary'), ctrl(c.stop, 'stop', 'Stop', () => act('stop')),
       ctrl(true, 'refresh', 'Check Google Meet', () => api(`/api/meetings/${id}/sync`, { method: 'POST' }).then(() => meetingPage(id))),
       ctrl(c.summarize, 'spark', m.summary ? 'Summarise again' : 'Summarise', async () => { toast('Reading the transcript and summarising…'); await api(`/api/meetings/${id}/summarize`, { method: 'POST' }); meetingPage(id); }, m.summary ? '' : 'primary')),

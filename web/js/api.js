@@ -1,6 +1,7 @@
 // API client shared by the main app and the developer console.
 let csrf = '';
 export const setCsrf = (t) => { csrf = t || ''; };
+export const csrfToken = () => csrf;
 
 export class ApiError extends Error {
   constructor(status, body) {

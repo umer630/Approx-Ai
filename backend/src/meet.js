@@ -37,6 +37,10 @@ async function call(userId, path, { params } = {}) {
   catch { throw new HttpError(503, 'meet_unreachable', 'Could not reach Google Meet.'); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) throw new HttpError(401, 'connector_reauth_required', 'Google refused the connection. Reconnect your Google account.');
+  if (r.status === 403 && /SERVICE_DISABLED|has not been used in project|is disabled/i.test(JSON.stringify(j.error || {}))) {
+    const proj = /project[s/ ]+(\d{6,20})/.exec(String(j.error?.message || ''))?.[1];
+    throw new HttpError(503, 'meet_api_disabled', `The Google Meet REST API is turned off in the Google Cloud project${proj ? ` ${proj}` : ''} that Approx's Google sign-in uses. An administrator must enable "Google Meet REST API" there (APIs & Services → Library), wait a few minutes, then try again. Opening meetings in Google Meet works without it.`);
+  }
   if (r.status === 403) throw new HttpError(403, 'meet_forbidden', `Google Meet did not allow access${j.error?.message ? `: ${String(j.error.message).slice(0, 200)}` : ''}. Only meetings your account organised (or can see in its Workspace) are available.`);
   if (r.status === 404) throw new HttpError(404, 'meet_not_found', 'Google Meet has no such meeting for this account.');
   if (!r.ok) throw new HttpError(502, 'meet_error', `Google Meet returned HTTP ${r.status}.`);
