@@ -19,6 +19,20 @@ const msScopes = (...s) => ['openid', 'email', 'offline_access', 'User.Read', ..
 const GITLAB = (env.GITLAB_OAUTH_BASE_URL || 'https://gitlab.com').replace(/\/$/, '');
 const SF_LOGIN = (env.SALESFORCE_OAUTH_LOGIN_URL || 'https://login.salesforce.com').replace(/\/$/, '');
 
+// Google API checks (see connectorkit.probeApis): which Cloud APIs each Google connector needs switched on.
+const gb = (def, dflt, name) => apiBase(def, dflt, name);
+export const GPROBE = {
+  drive: { api: 'Google Drive API', url: (d) => `${gb(d, 'https://www.googleapis.com')}/drive/v3/about?fields=user` },
+  gmail: { api: 'Gmail API', url: (d) => `${gb(d, 'https://gmail.googleapis.com')}/gmail/v1/users/me/profile` },
+  calendar: { api: 'Google Calendar API', url: (d) => `${gb(d, 'https://www.googleapis.com')}/calendar/v3/users/me/calendarList?maxResults=1` },
+  docs: { api: 'Google Docs API', url: (d) => `${gb(d, 'https://docs.googleapis.com', 'DOCS')}/v1/documents/approx-api-check` },
+  sheets: { api: 'Google Sheets API', url: (d) => `${gb(d, 'https://sheets.googleapis.com', 'SHEETS')}/v4/spreadsheets/approx-api-check` },
+  slides: { api: 'Google Slides API', url: (d) => `${gb(d, 'https://slides.googleapis.com', 'SLIDES')}/v1/presentations/approx-api-check` },
+  meet: { api: 'Google Meet REST API', url: () => `${(env.MEET_API_URL || 'https://meet.googleapis.com/v2').replace(/\/$/, '')}/conferenceRecords?pageSize=1` },
+  people: { api: 'People API', url: (d) => `${gb(d, 'https://people.googleapis.com', 'PEOPLE')}/v1/people/me/connections?pageSize=1&personFields=names` },
+  tasks: { api: 'Google Tasks API', url: (d) => `${gb(d, 'https://tasks.googleapis.com', 'TASKS')}/tasks/v1/users/@me/lists?maxResults=1` },
+};
+
 // ---------------------------------------------------------------- small helpers for tool arguments
 const need = (v, name, re = /^[\w.:@~+=-]{1,200}$/) => { const s = String(v ?? '').trim(); if (!re.test(s)) throw new HttpError(400, 'bad_argument', `Give a valid ${name}.`); return s; };
 const idFromUrl = (v, name, re) => { const s = String(v ?? '').trim(); const m = re.exec(s); return need(m ? m[1] : s, name, /^[\w-]{5,200}$/); };
@@ -37,13 +51,13 @@ const rt = (a) => (a || []).map((x) => x.plain_text || '').join('');
 // ---------------------------------------------------------------- the registry
 export const CONNECTORS2 = [
   // ---- Google Workspace (same Google OAuth client as Drive / Gmail / Calendar / Meet) ----
-  { ...GOOGLE, id: 'google-docs', name: 'Google Docs', description: 'Read the text of your Google Docs', icon: 'file', category: GW,
+  { ...GOOGLE, id: 'google-docs', probes: [GPROBE.docs], name: 'Google Docs', description: 'Read the text of your Google Docs', icon: 'file', category: GW,
     access: ['See your email address', 'Read your Google Docs documents (read only)', 'Cannot edit, share or delete documents'],
     scopes: ['openid', 'email', 'https://www.googleapis.com/auth/documents.readonly'] },
-  { ...GOOGLE, id: 'google-sheets', name: 'Google Sheets', description: 'Read tabs and cell ranges of your spreadsheets', icon: 'chart', category: GW,
+  { ...GOOGLE, id: 'google-sheets', probes: [GPROBE.sheets], name: 'Google Sheets', description: 'Read tabs and cell ranges of your spreadsheets', icon: 'chart', category: GW,
     access: ['See your email address', 'Read your Google Sheets spreadsheets (read only)', 'Cannot edit, share or delete spreadsheets'],
     scopes: ['openid', 'email', 'https://www.googleapis.com/auth/spreadsheets.readonly'] },
-  { ...GOOGLE, id: 'google-slides', name: 'Google Slides', description: 'Read the text of your presentations', icon: 'layers', category: GW,
+  { ...GOOGLE, id: 'google-slides', probes: [GPROBE.slides], name: 'Google Slides', description: 'Read the text of your presentations', icon: 'layers', category: GW,
     access: ['See your email address', 'Read your Google Slides presentations (read only)', 'Cannot edit, share or delete presentations'],
     scopes: ['openid', 'email', 'https://www.googleapis.com/auth/presentations.readonly'] },
 

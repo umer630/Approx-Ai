@@ -357,8 +357,16 @@ async function usagePage(main) {
 }
 
 // ---------------- connectors: turn each on/off for everyone; see what the server still needs (names only) ----------------
+const CHECK_TXT = { ok: 'verified with the provider (pre-sign-in)', error: 'REJECTED by the provider — fix the OAuth app', setup_required: 'credentials missing', needs_sign_in: 'provider only confirms at first sign-in', token: 'per-person token', unreachable: 'provider unreachable', unknown: 'unclear answer' };
 async function connectorsPage(main) {
   const r = await api('/api/admin/connectors');
+  const verify = h('button', { class: 'btn small', onclick: async () => {
+    verify.disabled = true; verify.textContent = 'Checking with providers…';
+    try { const x = await api('/api/admin/connectors/verify-setup', { method: 'POST' }); for (const c of r.connectors) c.setup_check = x.checks[c.id] || null; draw();
+      const v = Object.values(x.checks); toast(`${v.filter((k) => k.result === 'ok').length} verified · ${v.filter((k) => k.result === 'error').length} rejected · ${v.filter((k) => k.result === 'setup_required').length} need credentials`, 5000); }
+    catch (e) { toast(e.message); }
+    verify.disabled = false; verify.textContent = 'Verify server setup';
+  } }, 'Verify server setup');
   const q = h('input', { type: 'search', class: 'input search', placeholder: 'Search connectors', 'aria-label': 'Search connectors' });
   const body = h('tbody');
   const draw = () => {
@@ -374,7 +382,8 @@ async function connectorsPage(main) {
       h('td', { 'data-label': 'Server setup' }, c.configured ? pill('ready', 'approved') : pill('needs setup', 'pending'),
         c.missing.length ? h('div', { class: 'small muted' }, `Missing: ${c.missing.join(', ')}`) : null,
         c.redirect_uri && !c.configured ? h('details', { class: 'small muted' }, h('summary', {}, 'Redirect URI'), h('code', { class: 'wrap' }, c.redirect_uri)) : null,
-        c.console && !c.configured ? h('div', { class: 'small' }, h('a', { href: c.console, target: '_blank', rel: 'noopener' }, `${c.provider} console`)) : null),
+        c.console && !c.configured ? h('div', { class: 'small' }, h('a', { href: c.console, target: '_blank', rel: 'noopener' }, `${c.provider} console`)) : null,
+        c.setup_check ? h('div', { class: 'small muted', title: c.setup_check.detail || '' }, `Check: ${CHECK_TXT[c.setup_check.result] || c.setup_check.result}`) : null),
       h('td', { 'data-label': 'Accounts' }, `${num(c.accounts_connected)} connected${c.accounts > c.accounts_connected ? ` · ${num(c.accounts - c.accounts_connected)} need reconnect` : ''}`),
 )));
   };
@@ -382,7 +391,7 @@ async function connectorsPage(main) {
   const ready = r.connectors.filter((c) => c.configured).length;
   main.replaceChildren(...[head('Connectors'),
     !r.encryption_ready ? h('div', { class: 'alert error small' }, 'APPROX_CONNECTOR_KEY is not set: nobody can connect anything until it is added.') : null,
-    card([`${r.connectors.length} connectors`, h('span', { class: 'muted' }, `${ready} ready on this server · ${r.connectors.filter((c) => !c.enabled).length} turned off`)], q,
+    card([`${r.connectors.length} connectors`, h('span', { class: 'muted' }, `${ready} ready on this server · ${r.connectors.filter((c) => !c.enabled).length} turned off`)], verify, q,
       h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table' }, h('thead', {}, h('tr', {}, ['Connector', 'Enabled', 'Server setup', 'Accounts'].map((x) => h('th', {}, x)))), body)),
       h('p', { class: 'small muted' }, 'A connector needing setup cannot be connected until its OAuth app credentials are added to the server environment (variable names shown; values are never displayed). Turning one off hides it from people who have not connected it and stops its use everywhere immediately.')),
     mcpPolicyCard()].filter(Boolean));

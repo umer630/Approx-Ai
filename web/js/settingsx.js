@@ -2,14 +2,14 @@
 // server (settings, prefs, profile, connectors, usage, notifications) or to a real device capability (speech, share).
 // Interaction rule: the control changes at once (optimistic), the server call follows; a failure reverts it and says so.
 import { api, cached, invalidate, upload } from './api.js';
-import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText } from './ui.js';
+import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText, BRAND_LOGOS, brandLogo } from './ui.js';
 import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak } from './app.js';
 
 // ------------------------------------------------------------------ building blocks
 const label = (t) => h('div', { class: 'st-label' }, t);
 const group = (...rows) => h('div', { class: 'st-group' }, ...rows.flat().filter(Boolean));
-function row({ ic, title, sub, right, href, onclick, danger, cls = '' }) {
-  const body = [ic ? h('span', { class: 'st-ic', 'aria-hidden': 'true' }, icon(ic)) : null,
+function row({ ic, logo, title, sub, right, href, onclick, danger, cls = '' }) {
+  const body = [logo ? h('span', { class: 'st-ic st-logo', 'aria-hidden': 'true' }, logo) : ic ? h('span', { class: 'st-ic', 'aria-hidden': 'true' }, icon(ic)) : null,
     h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, title), sub ? h('span', { class: 'st-sub' }, sub) : null), right || null];
   const c = `st-row ${danger ? 'danger' : ''} ${cls}`;
   if (href) return h('a', { class: c, href }, ...body);
@@ -482,7 +482,7 @@ async function connectors() {
   try {
     const r = await api('/api/connectors');
     const connected = r.directory.filter((c) => LINKED.includes(c.status));
-    const rows = [...connected.map((c) => row({ title: c.name, ic: c.icon || 'link', sub: c.status === 'connected' ? c.account_label || 'Connected' : c.status === 'disabled' ? 'Turned off by an administrator' : 'Needs reconnect', right: statusPill(c.status), href: `#/settings/connector?id=${encodeURIComponent(c.id)}` })),
+    const rows = [...connected.map((c) => row({ title: c.name, ic: c.icon || 'link', logo: brandLogo(c.id, { size: 22 }), sub: c.status === 'connected' ? c.account_label || 'Connected' : c.status === 'disabled' ? 'Turned off by an administrator' : 'Needs reconnect', right: statusPill(c.status), href: `#/settings/connector?id=${encodeURIComponent(c.id)}` })),
       ...r.custom.map((c) => row({ title: c.name, ic: 'blocks', sub: c.host, right: h('span', { class: 'count-pill' }, c.tools.length > 99 ? '99+' : String(c.tools.length)), onclick: () => customSheet(c, connectors) }))];
     list.replaceChildren(group(row({ ic: 'layers', title: 'Connectors directory', sub: `${r.directory.length + r.custom.length} connectors · search, connect and manage`, href: '#/settings/connectors-browse' }),
       row({ ic: 'search', title: 'MCP Universe', sub: 'Search the official MCP Registry and connect a server', href: '#/settings/mcp-universe' })),
@@ -496,11 +496,17 @@ const MCP_ERR = { expired: 'The sign-in took too long or was already used. Start
 const mcpErrorText = (code) => MCP_ERR[code] || `The MCP sign-in did not complete (${String(code).slice(0, 40)}). Nothing was connected.`;
 // Per-tool permission levels: Always allow / Needs approval / Blocked (enforced on the server for every chat).
 // Server setup for an administrator: which variables are missing (names only), the exact redirect URI and the steps.
+function setupCheckLine(c) {
+  const k = c.setup_check; if (!k) return null;
+  const [cls, txt] = SETUP_CHECK[k.result] || ['off', k.result];
+  return h('p', { class: 'small cx-setupcheck' }, 'Server check: ', h('span', { class: `cx-pill ${cls}` }, txt), ` ${k.detail || ''} `, h('span', { class: 'muted' }, `(${ago(k.at)})`));
+}
 function setupBox(c) {
   const st = c.setup;
   return h('div', { class: 'cx-setup' }, h('h3', {}, `Set up on the server (${st.provider})`),
     st.missing.length ? h('p', {}, h('b', {}, 'Missing: '), st.missing.join(', ')) : null,
     h('p', { class: 'small' }, 'Redirect URI: ', h('code', {}, st.redirect_uri)),
+    setupCheckLine(c),
     c.scopes_requested.length ? h('p', { class: 'small' }, 'Permissions (scopes): ', h('code', {}, c.scopes_requested.join(' '))) : null,
     h('ol', { class: 'small' }, st.steps.map((x) => h('li', {}, x))),
     h('a', { class: 'small', href: st.console, target: '_blank', rel: 'noopener' }, `Open ${st.provider} developer console`));
@@ -572,14 +578,19 @@ function addConnector() {
 // ------------------------------------------------------------------ Connectors directory (screen 25) + details
 // Everything shown comes from /api/connectors: a connector is "Connected" only after a real authenticated call
 // succeeded (on connect, and again whenever "Check connection" runs); a refused token shows "Needs reconnect".
+// Server readiness ("Available" / "Setup required") and the person's own account ("Connected" / "Not connected" / "Error")
+// are separate facts; the card pill shows the one that matters most, the detail page shows both.
 const STATUS = {
-  connected: ['ok', 'Connected'], expired: ['warn', 'Needs reconnect'], error: ['warn', 'Needs reconnect'],
-  available: ['off', 'Available'], needs_setup: ['muted', 'Not set up on this server'], disabled: ['muted', 'Turned off by an administrator'],
+  connected: ['ok', 'Connected'], expired: ['err', 'Error — reconnect'], error: ['err', 'Error'],
+  available: ['off', 'Available'], needs_setup: ['muted', 'Setup required'], disabled: ['muted', 'Turned off by an administrator'],
 };
+const SETUP_CHECK = { ok: ['ok', 'Verified'], error: ['err', 'Rejected by the provider'], setup_required: ['muted', 'Setup required'], needs_sign_in: ['off', 'Confirmed at first sign-in'], token: ['off', 'Per-person token'], unreachable: ['warn', 'Provider unreachable'], unknown: ['warn', 'Unclear'] };
+const ERRORISH = ['expired', 'error'];
 const LINKED = ['connected', 'expired', 'error', 'disabled'];
 // A neutral monogram tile (no third-party logos): the first letter of the service, tinted by its category.
 const CAT_CLASS = { 'Google Workspace': 'gw', 'Microsoft 365': 'ms', Communication: 'comm', Development: 'dev', Productivity: 'prod', 'Design & Content': 'design', 'CRM & Business': 'crm', 'Storage & Files': 'files', Custom: 'custom' };
-const mono = (c, big = false) => h('span', { class: `cx-ic cx-mono cx-cat-${CAT_CLASS[c.category] || 'other'}${big ? ' big' : ''}`, 'aria-hidden': 'true' }, (() => { const n = c.name || '?'; const x = n.replace(/^Google |^Microsoft (365 )?/, ''); return (/^\d/.test(x) ? n : x).charAt(0).toUpperCase(); })());
+const mono = (c, big = false) => (BRAND_LOGOS.has(c.id) ? h('span', { class: `cx-ic cx-logo${big ? ' big' : ''}`, 'aria-hidden': 'true' }, brandLogo(c.id, { size: big ? 34 : 26, fallback: () => letterTile(c, big) })) : letterTile(c, big));
+const letterTile = (c, big = false) => h('span', { class: `cx-ic cx-mono cx-cat-${CAT_CLASS[c.category] || 'other'}${big ? ' big' : ''}`, 'aria-hidden': 'true' }, (() => { const n = c.name || '?'; const x = n.replace(/^Google |^Microsoft (365 )?/, ''); return (/^\d/.test(x) ? n : x).charAt(0).toUpperCase(); })());
 const statusPill = (st) => { const [cls, txt] = STATUS[st] || ['off', st]; return h('span', { class: `cx-pill ${cls}` }, txt); };
 const ago = (t) => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(); };
 async function browseConnectors(cat = 'All', st = 'all') {
@@ -590,23 +601,26 @@ async function browseConnectors(cat = 'All', st = 'all') {
   const chips = h('div', { class: 'st-chips', role: 'tablist', 'aria-label': 'Category' });
   const summary = h('p', { class: 'st-help cx-summary' });
   const legend = h('ul', { class: 'cx-legend small' },
-    h('li', {}, statusPill('connected'), ' working — verified with a real call to the service'),
-    h('li', {}, statusPill('available'), ' / ', statusPill('needs_setup'), ' — you sign in, or an administrator must set it up first'),
+    h('li', {}, statusPill('connected'), ' your account is signed in and a real call to the service just worked'),
+    h('li', {}, statusPill('available'), ' the server is set up — not connected yet; connect your own account'),
+    h('li', {}, statusPill('needs_setup'), ' the server is missing the provider’s app credentials — an administrator must add them'),
+    h('li', {}, statusPill('error'), ' the last connection or health check failed — open it to retry'),
     h('li', {}, h('span', { class: 'cx-pill muted' }, 'Planned'), ' / ', h('span', { class: 'cx-pill muted' }, 'Not supported'), ' — not connectable yet; listed so coverage is clear'));
   const suites = h('div', { class: 'cx-suites' });
   const list = h('div', { class: 'cx-grid' }, skel(4));
   const planned = h('div', { class: 'cx-planned' });
   setMain(page('st-browse cx-dir', h('div', { class: 'st-search-wrap' }, icon('search'), q), states, chips, summary, legend, suites, list, planned));
   let dir = []; let custom = []; let catalog = [];
-  const ST = [['all', 'All'], ['connected', 'Connected'], ['available', 'Available'], ['not_connected', 'Not connected']];
-  const stOk = (c) => st === 'all' || (st === 'connected' ? LINKED.includes(c.status) : st === 'available' ? c.status === 'available' : !LINKED.includes(c.status));
+  const ST = [['all', 'All'], ['connected', 'Connected'], ['available', 'Available'], ['needs_setup', 'Setup required'], ['error', 'Error']];
+  const inState = (c, v) => (v === 'all' ? true : v === 'connected' ? c.status === 'connected' : v === 'error' ? ERRORISH.includes(c.status) : c.status === v);
+  const stOk = (c) => inState(c, st);
   const draw = () => {
     const t = q.value.trim().toLowerCase();
     const match = (x) => !t || `${x.name} ${x.description || ''} ${x.host || ''} ${x.category || ''}`.toLowerCase().includes(t);
     const cats = ['All', ...new Set([...dir.map((c) => c.category), ...catalog.map((c) => c.category)]), 'Custom'];
     chips.replaceChildren(...cats.map((c) => h('button', { role: 'tab', 'aria-selected': String(c === cat), class: 'st-chip', onclick: () => { cat = c; draw(); } }, c)));
     states.replaceChildren(...ST.map(([v, l]) => h('button', { role: 'tab', 'aria-selected': String(v === st), class: 'st-chip', onclick: () => { st = v; draw(); } },
-      l, h('span', { class: 'cx-count' }, String(v === 'all' ? dir.length + custom.length : v === 'connected' ? dir.filter((c) => LINKED.includes(c.status)).length + custom.length : dir.filter((c) => (v === 'available' ? c.status === 'available' : !LINKED.includes(c.status))).length)))));
+      l, h('span', { class: 'cx-count' }, String(dir.filter((c) => inState(c, v)).length + (['all', 'connected'].includes(v) ? custom.length : 0))))));
     const builtins = dir.filter((c) => !c.suite && (cat === 'All' || c.category === cat) && stOk(c) && match(c));
     const suiteList = dir.filter((c) => c.suite && (cat === 'All' || c.category === cat) && stOk(c) && (match(c) || (c.includes || []).some((x) => x.toLowerCase().includes(t))));
     suites.replaceChildren(...(suiteList.length ? [h('h3', { class: 'cx-sec' }, 'Suites — one sign-in for every app'), h('div', { class: 'cx-grid' }, suiteList.map((c) =>
@@ -614,7 +628,7 @@ async function browseConnectors(cat = 'All', st = 'all') {
         h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name), h('span', { class: 'cx-desc' }, (c.includes || []).join(' · ')),
           h('span', { class: 'cx-meta' }, statusPill(c.status), c.account_label && c.status === 'connected' ? h('span', { class: 'muted small' }, c.account_label) : null,
             h('span', { class: 'muted small' }, `Read only · ${c.tools.length} tools`))))))] : []));
-    const cat2 = catalog.filter((c) => (cat === 'All' || c.category === cat) && ['all', 'not_connected'].includes(st) && (!t || `${c.name} ${c.reason} ${c.category}`.toLowerCase().includes(t)));
+    const cat2 = catalog.filter((c) => (cat === 'All' || c.category === cat) && st === 'all' && (!t || `${c.name} ${c.reason} ${c.category}`.toLowerCase().includes(t)));
     planned.replaceChildren(...(cat2.length ? [h('h3', { class: 'cx-sec' }, 'More services — planned, not supported, or through MCP'), h('div', { class: 'cx-grid' }, cat2.map((c) =>
       h(c.mcp_query ? 'a' : 'div', { class: 'cx-card cx-plan', ...(c.mcp_query ? { href: `#/settings/mcp-universe?q=${encodeURIComponent(c.mcp_query)}` } : {}) }, mono(c),
         h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name), h('span', { class: 'cx-desc' }, c.reason),
@@ -624,20 +638,22 @@ async function browseConnectors(cat = 'All', st = 'all') {
     const card = (c) => h('button', { class: 'cx-card', onclick: () => go(`#/settings/connector?id=${encodeURIComponent(c.id)}`) },
       mono(c), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name),
         h('span', { class: 'cx-desc' }, c.description), h('span', { class: 'cx-meta' }, statusPill(c.status), c.account_label && c.status === 'connected' ? h('span', { class: 'muted small' }, c.account_label) : null,
+          LINKED.includes(c.status) ? h('span', { class: 'muted small cx-lastok' }, `Last OK ${ago(c.last_ok_at)}`) : null,
+          c.apis_disabled?.length ? h('span', { class: 'cx-pill warn' }, `${c.apis_disabled.length} API${c.apis_disabled.length === 1 ? '' : 's'} off`) : null,
           h('span', { class: 'muted small' }, `${c.category} · ${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}${c.auth === 'token' ? ' · token' : ''}`))));
     const ccard = (c) => h('button', { class: 'cx-card', onclick: () => customSheet(c, () => browseConnectors(cat, st)) },
       mono({ name: c.name, category: 'Custom' }), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, c.name),
         h('span', { class: 'cx-desc' }, `Custom MCP server · ${c.host}`), h('span', { class: 'cx-meta' }, statusPill('connected'), h('span', { class: 'muted small' }, `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`))));
     const cards = [...builtins.map(card), ...customs.map(ccard)];
-    if ((cat === 'Custom' || cat === 'All') && st !== 'connected') cards.push(h('a', { class: 'cx-card cx-add', href: `#/settings/mcp-universe${t ? `?q=${encodeURIComponent(t)}` : ''}` }, h('span', { class: 'cx-ic' }, icon('search')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, 'MCP Universe'), h('span', { class: 'cx-desc' }, 'Search thousands of servers in the official MCP Registry. Each one is checked before you connect, and its tools ask before they run.'))));
-    if ((cat === 'Custom' || cat === 'All') && st !== 'connected') cards.push(h('a', { class: 'cx-card cx-add', href: '#/settings/connectors-add' }, h('span', { class: 'cx-ic' }, icon('plus')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, 'Add a custom connector'), h('span', { class: 'cx-desc' }, 'Any remote MCP server (Streamable HTTP), or a ready-made one. It is checked with a real handshake before it is saved.'))));
+    if ((cat === 'Custom' || cat === 'All') && ['all', 'available'].includes(st)) cards.push(h('a', { class: 'cx-card cx-add', href: `#/settings/mcp-universe${t ? `?q=${encodeURIComponent(t)}` : ''}` }, h('span', { class: 'cx-ic' }, icon('search')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, 'MCP Universe'), h('span', { class: 'cx-desc' }, 'Search thousands of servers in the official MCP Registry. Each one is checked before you connect, and its tools ask before they run.'))));
+    if ((cat === 'Custom' || cat === 'All') && ['all', 'available'].includes(st)) cards.push(h('a', { class: 'cx-card cx-add', href: '#/settings/connectors-add' }, h('span', { class: 'cx-ic' }, icon('plus')), h('span', { class: 'cx-main' }, h('span', { class: 'cx-name' }, 'Add a custom connector'), h('span', { class: 'cx-desc' }, 'Any remote MCP server (Streamable HTTP), or a ready-made one. It is checked with a real handshake before it is saved.'))));
     list.replaceChildren(...(cards.length ? cards : [h('p', { class: 'st-help' }, 'No connector matches.')]));
   };
   q.addEventListener('input', draw);
   try {
     const r = await api('/api/connectors'); dir = r.directory; custom = r.custom; catalog = r.catalog || [];
     const n = (f) => dir.filter(f).length;
-    summary.textContent = `${n((c) => c.status === 'connected') + custom.length} connected · ${n((c) => c.status === 'available')} ready to connect · ${n((c) => c.status === 'needs_setup')} waiting for server setup${n((c) => c.status === 'expired' || c.status === 'error') ? ` · ${n((c) => c.status === 'expired' || c.status === 'error')} need reconnecting` : ''}`;
+    summary.textContent = `${n((c) => c.status === 'connected') + custom.length} connected · ${n((c) => c.status === 'available')} available to connect · ${n((c) => c.status === 'needs_setup')} need server setup${n((c) => ERRORISH.includes(c.status)) ? ` · ${n((c) => ERRORISH.includes(c.status))} with errors` : ''}`;
     draw();
   } catch (e) { list.replaceChildren(errLine(e)); }
 }
@@ -679,27 +695,34 @@ async function connectorDetail() {
   setHeaderTitle(c.name);
   const linked = LINKED.includes(c.status);
   const health = h('div', { class: 'cx-health' });
-  const drawHealth = () => health.replaceChildren(...(linked ? [
+  const both = h('div', { class: 'cx-twostate small' });
+  const drawBoth = () => both.replaceChildren(...[
+    h('div', {}, h('span', { class: 'muted' }, 'Server: '), c.server_status === 'available' ? h('span', { class: 'cx-pill off' }, 'Available') : c.server_status === 'disabled' ? h('span', { class: 'cx-pill muted' }, 'Turned off') : h('span', { class: 'cx-pill muted' }, 'Setup required')),
+    h('div', {}, h('span', { class: 'muted' }, 'Your account: '), h('span', { class: `cx-pill ${c.account_status === 'connected' ? 'ok' : c.account_status === 'error' ? 'err' : 'off'}` }, c.account_status === 'connected' ? 'Connected' : c.account_status === 'error' ? 'Error' : 'Not connected')),
+    c.server_status === 'available' ? setupCheckLine(c) : null].filter(Boolean));
+  const drawHealth = () => { drawBoth(); health.replaceChildren(...(linked ? [
     h('div', {}, h('span', { class: 'muted' }, 'Account: '), c.account_label || 'connected account'),
     h('div', {}, h('span', { class: 'muted' }, 'Connected: '), c.connected_at ? new Date(c.connected_at).toLocaleString() : '—'),
     h('div', {}, h('span', { class: 'muted' }, 'Last successful check: '), ago(c.last_ok_at || (c.status === 'connected' && !c.last_checked_at ? c.connected_at : null))),
     c.last_checked_at ? h('div', {}, h('span', { class: 'muted' }, 'Last checked: '), ago(c.last_checked_at)) : null,
     h('div', {}, h('span', { class: 'muted' }, 'Sign-in renewal: '), c.refreshable ? 'renews automatically' : c.token_expires_at ? `expires ${new Date(c.token_expires_at).toLocaleString()}` : 'does not expire'),
-    c.last_error && c.status !== 'connected' ? h('div', { class: 'alert error' }, c.status === 'expired' ? `${c.name} no longer accepts the saved sign-in. Reconnect to keep using it.` : 'The last check failed. Try again later.') : null,
+    c.apis_disabled?.length ? h('div', { class: `alert ${c.status === 'connected' ? 'warn' : 'error'}` }, `${c.apis_disabled.join(', ')} ${c.apis_disabled.length === 1 ? 'is' : 'are'} not enabled in the server’s Google Cloud project, so ${c.status === 'connected' ? 'those tools will fail' : 'this connector cannot work'}. An administrator must enable ${c.apis_disabled.length === 1 ? 'it' : 'them'} (APIs & Services → Library); then press Retry connection.`) : null,
+    c.last_error && c.status !== 'connected' && !c.apis_disabled?.length ? h('div', { class: 'alert error' }, c.status === 'expired' ? `${c.name} no longer accepts the saved sign-in. Reconnect to keep using it.` : `The last check failed (${String(c.last_error).slice(0, 80)}). Press Retry connection, or reconnect.`) : null,
     c.status === 'disabled' ? h('div', { class: 'alert error' }, 'An administrator turned this connector off. It is not used in any conversation; you can still disconnect it.') : null,
   ] : [h('p', { class: 'muted' }, c.status === 'needs_setup' ? 'This connector cannot be connected yet: an administrator must add its sign-in app (OAuth client) to the Approx server. Nothing is shown as connected until that is done and you sign in.' : 'Not connected. Connecting opens the provider’s own sign-in and consent screen; Approx never sees your password.'),
-    c.status === 'needs_setup' && c.setup ? setupBox(c) : null]).filter(Boolean));
+    c.status === 'needs_setup' && c.setup ? setupBox(c) : null]).filter(Boolean)); };
   drawHealth();
   const actions = h('div', { class: 'row wrap cx-actions' });
   const drawActions = () => actions.replaceChildren(...[
-    c.status === 'available' ? h('button', { class: 'btn primary', onclick: (e) => startConnect(c, e.currentTarget) }, icon('link'), 'Connect') : null,
+    c.status === 'available' ? h('button', { class: 'btn primary', onclick: (e) => startConnect(c, e.currentTarget) }, icon('link'), c.auth === 'token' ? 'Connect account (token)' : 'Connect account') : null,
     linked && c.status !== 'disabled' ? h('button', { class: `btn${c.status === 'connected' ? '' : ' primary'}`, onclick: (e) => startConnect(c, e.currentTarget) }, icon('refresh'), 'Reconnect') : null,
     linked && c.status !== 'disabled' ? h('button', { class: 'btn', onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Checking…';
-      try { const r = await api(`/api/connectors/${c.id}/check`, { method: 'POST' }); c.status = r.status; c.last_checked_at = r.checked_at; if (r.ok) { c.last_ok_at = r.checked_at; c.last_error = null; if (r.account_label) c.account_label = r.account_label; } else c.last_error = r.error; toast(r.ok ? 'Connection works' : r.message, 4000); }
+      try { const r = await api(`/api/connectors/${c.id}/check`, { method: 'POST' }); c.status = r.status; c.account_status = r.ok ? 'connected' : 'error'; c.last_checked_at = r.checked_at; c.apis_disabled = r.apis_disabled || (String(r.error || '').startsWith('api_disabled:') ? r.error.slice(13).split(',') : []);
+        if (r.ok) { c.last_ok_at = r.checked_at; c.last_error = null; if (r.account_label) c.account_label = r.account_label; } else c.last_error = r.error; toast(r.ok ? (c.apis_disabled.length ? `Connected, but ${c.apis_disabled.join(', ')} not enabled` : 'Connection works') : r.message, 5000); }
       catch (err) { toast(err.message); }
       pill.replaceChildren(statusPill(c.status)); drawHealth(); drawActions();
-    } }, icon('check'), 'Check connection') : null,
+    } }, icon(ERRORISH.includes(c.status) ? 'refresh' : 'check'), ERRORISH.includes(c.status) ? 'Retry connection' : 'Check connection') : null,
     linked ? h('button', { class: 'btn danger', onclick: async () => {
       if (!(await confirmDialog(`Disconnect ${c.name}?`, 'Approx revokes its access with the provider where possible and deletes the saved sign-in. Conversations stop using it.', 'Disconnect', true))) return;
       try { const r = await api(`/api/connectors/${c.id}`, { method: 'DELETE' }); toast(r.revoked ? 'Disconnected and access revoked' : 'Disconnected'); connectorDetail(); } catch (err) { toast(err.message); }
@@ -708,7 +731,7 @@ async function connectorDetail() {
   const pill = h('span', {}, statusPill(c.status));
   body.replaceChildren(
     h('div', { class: 'cx-head' }, mono(c, true), h('div', { class: 'grow' }, h('h2', {}, c.name), h('p', { class: 'muted' }, c.description), h('div', { class: 'cx-meta' }, pill, h('span', { class: 'muted small' }, c.category)))),
-    actions, health,
+    both, actions, health,
     ...(c.includes ? [label('Included apps — one sign-in'), h('ul', { class: 'cx-access cx-includes' }, c.includes.map((a) => h('li', {}, a)))] : []),
     label('What Approx can access'),
     h('ul', { class: 'cx-access' }, (c.access.length ? c.access : ['See the permissions below']).map((a) => h('li', {}, a))),

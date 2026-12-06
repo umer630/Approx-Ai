@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { isPublicIp } from './netguard.js';
 import { HttpError } from './http.js';
-import { CONNECTORS2, SETUP2, TOOLS2 } from './connectors2.js';
+import { CONNECTORS2, SETUP2, TOOLS2, GPROBE } from './connectors2.js';
 import { tokenRequest, tokenFields, serviceDisabled } from './connectorkit.js';
 import { SUITE_DEFS, suiteTools } from './connectorsuites.js';
 
@@ -50,6 +50,10 @@ export const SETUP = {
     steps: ['api.slack.com/apps → Create New App → From scratch.', 'OAuth & Permissions → Redirect URLs: add the redirect URI shown here.', 'User Token Scopes: add the scopes listed below.', 'Basic Information → copy Client ID and Client Secret; in Vercel, add the variables listed, then redeploy.'] },
 };
 CONNECTORS.push(...CONNECTORS2, ...SUITE_DEFS);
+// The Cloud APIs each original Google connector needs (checked on connect and on "Check connection").
+Object.assign(connectorDefRaw('google-drive'), { probes: [GPROBE.drive] }); Object.assign(connectorDefRaw('gmail'), { probes: [GPROBE.gmail] });
+Object.assign(connectorDefRaw('google-calendar'), { probes: [GPROBE.calendar] }); Object.assign(connectorDefRaw('google-meet'), { probes: [GPROBE.meet] });
+function connectorDefRaw(id) { return CONNECTORS.find((c) => c.id === id); }
 Object.assign(SETUP, SETUP2);
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */

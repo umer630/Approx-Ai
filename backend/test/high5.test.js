@@ -102,7 +102,8 @@ test('connectors: directory with real statuses; OAuth connect → callback (stat
   assert.doesNotMatch(JSON.stringify(dir), /ollama|anthropic|gemini|"cs"|test-connector-key|tok-/i);   // vendor names and secret *values* (variable names in setup help are fine)
   const start = (await req('POST', '/api/connectors/github/connect', { token: u.token })).data;
   const state = new URL(start.authorize_url).searchParams.get('state');
-  assert.ok(state && !start.authorize_url.includes('cs'), 'no client secret in the browser URL');
+  // The test secret is the 2-letter string 'cs', which random state/PKCE values can contain → check the parameters exactly.
+  assert.ok(state && ![...new URL(start.authorize_url).searchParams].some(([k, v]) => k === 'client_secret' || v === 'cs'), 'no client secret in the browser URL');
   // Wrong state → refused.
   let cb = await fetch(`${BASE}/api/connectors/oauth/callback?code=good-code&state=forged`, { redirect: 'manual' });
   assert.match(cb.headers.get('location'), /connector_error=expired/);

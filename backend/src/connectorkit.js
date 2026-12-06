@@ -115,3 +115,26 @@ export async function testRequest(def, app, token) {
   try { label = t.label ? String(t.label(j) ?? '').slice(0, 120) || null : null; } catch { label = null; }
   return { ok: true, status: r.status, error: null, label };
 }
+
+/**
+ * Which Google APIs this connector needs are switched off in the Cloud project that owns the OAuth client.
+ * def.probes: [{ api, url(def) }] — cheap read-only calls; only a 403 SERVICE_DISABLED counts as "off" (a 404 for a
+ * made-up document ID still proves the API is on). → [{ api, ok: true | false | null (unreachable) }]
+ */
+export async function probeApis(def, token) {
+  // In parallel: a suite has up to 8 APIs and each probe may wait for its timeout.
+  return Promise.all((def.probes || []).map(async (p) => {
+    let r;
+    try { r = await fetch(p.url(def), { headers: { accept: 'application/json', 'user-agent': 'Approx-AI', ...authHeaders(def, token) }, signal: AbortSignal.timeout(12_000) }); }
+    catch { return { api: p.api, ok: null }; }   // unreachable ≠ disabled: never reported as an API problem
+    if (r.status === 403) { const j = await r.json().catch(() => ({})); if (serviceDisabled(j)) return { api: p.api, ok: false }; }
+    else await r.body?.cancel().catch(() => {});
+    return { api: p.api, ok: true, status: r.status };
+  }));
+}
+/** Probe results → account status + the note stored in last_error ('api_disabled:Google Docs API,…'). */
+export async function apiCheck(def, token) {
+  const r = await probeApis(def, token);
+  const off = r.filter((x) => x.ok === false).map((x) => x.api);
+  return { off, status: off.length && off.length === r.length ? 'error' : 'connected', note: off.length ? `api_disabled:${off.join(',')}` : null };
+}

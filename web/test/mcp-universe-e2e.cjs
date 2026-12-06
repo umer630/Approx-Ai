@@ -59,8 +59,9 @@ const freePort = () => new Promise((r) => { const s = http.createServer(); s.lis
   await p.goto(BASE + '/#/settings/connectors-browse'); await p.waitForSelector('.cx-suite');
   ok('suites shown first: Google Workspace (Available) + Microsoft 365 (needs setup)', JSON.stringify(await p.locator('.cx-suite .cx-name').allTextContents()) === '["Google Workspace","Microsoft 365"]'
     && (await p.locator('.cx-suite', { hasText: 'Google Workspace' }).locator('.cx-pill').textContent()) === 'Available'
-    && (await p.locator('.cx-suite', { hasText: 'Microsoft 365' }).locator('.cx-pill').textContent()) === 'Not set up on this server');
-  ok('legend explains the three statuses', /verified with a real call/.test(await p.locator('.cx-legend').innerText()) && /Planned/.test(await p.locator('.cx-legend').innerText()));
+    && (await p.locator('.cx-suite', { hasText: 'Microsoft 365' }).locator('.cx-pill').textContent()) === 'Setup required');
+  const leg = await p.locator('.cx-legend').innerText();
+  ok('legend explains every status', ['real call to the service just worked', 'connect your own account', 'missing the provider’s app credentials', 'open it to retry', 'Planned'].every((x) => leg.includes(x)), leg);
   ok('planned / unsupported cards are labelled, never "Available"', (await p.locator('.cx-plan .cx-pill', { hasText: 'Not supported' }).count()) >= 3 && (await p.locator('.cx-plan .cx-pill', { hasText: 'Planned' }).count()) >= 3 && !(await p.locator('.cx-plan .cx-pill', { hasText: 'Available' }).count()));
   await p.locator('.st-search').fill('excel');
   ok('search reaches apps inside a suite (Excel → Microsoft 365)', JSON.stringify(await p.locator('.cx-suite .cx-name').allTextContents()) === '["Microsoft 365"]');

@@ -2,13 +2,19 @@
 
 Last updated 2026-12-06. Every status below matches the code. Nothing is labelled "working" unless a real call proves it.
 
-## The three statuses used everywhere
+## Statuses used everywhere
+
+The per-connector audit is in [CONNECTORS_AUDIT.md](CONNECTORS_AUDIT.md).
 
 | Status in the app | Meaning |
 |---|---|
-| **Connected** (green) | Working and verified. Approx made a real authenticated call to the service when you connected, and makes another each time you press *Check connection*. |
-| **Available** / **Not set up on this server** | Built and tested against stand-in providers. **Available** means you can sign in now. **Not set up on this server** means an administrator must first add the provider's OAuth app (variable names are shown in the app; values never are). |
-| **Planned** / **Not supported** / **Via MCP** | Not connectable from the card. The reason is written on the card. **Via MCP** opens MCP Universe with a search for the service. |
+| **Connected** (green) | Your account is signed in, and a real authenticated call worked. For Google, every API the connector uses was also probed. Shown with the time of the last success. |
+| **Available** | The server has the provider's app credentials. Your account is not connected yet. |
+| **Setup required** | The provider's OAuth app credentials are missing on the server. An administrator adds them; the variable names are shown, never their values. |
+| **Error** | The last connect or health check failed, for example a revoked sign-in or a disabled Google API (named). Use *Retry connection*. |
+| **Planned** / **Not supported** / **Via MCP** | Can't be connected from the card. The reason is written on the card. |
+
+The detail page shows **Server** (Available / Setup required) and **Your account** (Connected / Not connected / Error) separately.
 
 ## Architecture (one framework for every connector)
 
@@ -58,7 +64,7 @@ Signing in to Approx with Google only signs you in to Approx. Each service still
   - Teams: `teams_list_teams`, `teams_list_channels`
   - SharePoint (4)
 - Planner, Teams and SharePoint exist only for work or school accounts.
-- Server setup: `MICROSOFT_OAUTH_CLIENT_ID` / `MICROSOFT_OAUTH_CLIENT_SECRET` are **not set in production**, so the suite shows **Not set up on this server**.
+- Server setup: `MICROSOFT_OAUTH_CLIENT_ID` / `MICROSOFT_OAUTH_CLIENT_SECRET` are **not set in production**, so the suite shows **Setup required**.
 
 ## MCP Universe
 
@@ -95,7 +101,7 @@ Servers published under the vendor's own registry namespace, found on 2026-12-06
 | Ecosystem | Built-in (status in production) | Planned / not supported / via MCP |
 |---|---|---|
 | Google Workspace | **Available**: suite, Drive, Gmail, Calendar, Docs, Sheets, Slides, Meet (Meet REST API disabled in the project) | Chat (planned), Forms (planned), Keep (not supported: admin service accounts only) |
-| Microsoft 365 | Suite, Outlook, OneDrive, Teams, SharePoint, Calendar & People: **Not set up on this server** | Word/PowerPoint text extraction (planned); Forms (not supported: no Graph API); Teams chats and meetings (via MCP, Work IQ) |
+| Microsoft 365 | Suite, Outlook, OneDrive, Teams, SharePoint, Calendar & People: **Setup required** | Word/PowerPoint text extraction (planned); Forms (not supported: no Graph API); Teams chats and meetings (via MCP, Work IQ) |
 | Apple | — | iCloud Mail/Calendar/Contacts, Notes, Reminders, Photos: **not supported** (no OAuth API) |
 | Adobe | — | Acrobat / Creative Cloud: planned; community MCP servers |
 | Atlassian | Jira (needs setup) | Confluence via Atlassian's MCP server |
@@ -104,9 +110,9 @@ Servers published under the vendor's own registry namespace, found on 2026-12-06
 | AWS | — | Not supported as one-click (IAM keys); community MCP servers |
 | Azure, Cloudflare | — | Via MCP (vendor servers) |
 | Google Cloud | — | Planned |
-| GitHub, GitLab, Bitbucket, Linear, Notion, Asana, monday.com, ClickUp, Airtable, Trello, Figma, Canva, WordPress, Discord, Zoom, Slack, Dropbox, Box, Telegram, Shopify | Built in. Telegram, Trello and Shopify connect with a token you paste (**Available**). All the OAuth ones, GitHub included, show **Not set up on this server** in production: their `*_OAUTH_CLIENT_ID` variables are not set | — |
+| GitHub, GitLab, Bitbucket, Linear, Notion, Asana, monday.com, ClickUp, Airtable, Trello, Figma, Canva, WordPress, Discord, Zoom, Slack, Dropbox, Box, Telegram, Shopify | Built in. Telegram, Trello and Shopify connect with a token you paste (**Available**). All the OAuth ones, GitHub included, show **Setup required** in production: their `*_OAUTH_CLIENT_ID` variables are not set | — |
 
-Production variables on 2026-12-06 (names only): `APPROX_CONNECTOR_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. So in production the Google connectors, the Google Workspace suite and the token connectors are **Available**. Every other OAuth connector, including the Microsoft 365 suite and GitHub, is **Not set up on this server**. Adding a provider's two variables in Vercel (steps in the app) makes it Available, with no code change.
+Production variables on 2026-12-06 (names only): `APPROX_CONNECTOR_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. So in production the Google connectors, the Google Workspace suite and the token connectors are **Available**. Every other OAuth connector, including the Microsoft 365 suite and GitHub, is **Setup required**. Adding a provider's two variables in Vercel (steps in the app) makes it Available, with no code change.
 
 ## Tests
 

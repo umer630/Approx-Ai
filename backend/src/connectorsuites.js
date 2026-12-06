@@ -4,11 +4,11 @@
 // consent. Every scope is read-only. The single-service connectors stay available for people who want narrower access.
 // Tools are the same implementations as the single-service connectors, renamed <service>_<tool> so names stay unique.
 import { call, enc, textOf, apiBase } from './connectorkit.js';
-import { GOOGLE, MSFT, msScopes, T, S, need, words, isoOr, htmlText, idFromUrl, graph, msFile } from './connectors2.js';
+import { GOOGLE, MSFT, msScopes, T, S, need, words, isoOr, htmlText, idFromUrl, graph, msFile, GPROBE } from './connectors2.js';
 
 const G = (s) => `https://www.googleapis.com/auth/${s}`;
 export const SUITE_DEFS = [
-  { ...GOOGLE, id: 'google-workspace', suite: true, name: 'Google Workspace', icon: 'blocks', category: 'Google Workspace',
+  { ...GOOGLE, id: 'google-workspace', suite: true, probes: ['gmail', 'drive', 'docs', 'sheets', 'slides', 'calendar', 'people', 'tasks'].map((k) => GPROBE[k]), name: 'Google Workspace', icon: 'blocks', category: 'Google Workspace',
     description: 'Gmail, Drive, Docs, Sheets, Slides, Calendar, Contacts and Tasks — one sign-in',
     includes: ['Gmail', 'Google Drive', 'Google Docs', 'Google Sheets', 'Google Slides', 'Google Calendar', 'Google Contacts', 'Google Tasks'],
     access: ['See your email address', 'Read your email (read only — cannot send, delete or change email)', 'Read your Drive files, Docs, Sheets and Slides (read only)',

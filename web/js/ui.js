@@ -202,6 +202,22 @@ export function connectorErrorText(params) {
     denied: 'Permission was not granted.',
     expired: 'The sign-in took too long or was already used. Please start again.',
   };
+  if (reason === 'api_disabled') {
+    const apis = (params.get('apis') || '').split(',').filter(Boolean).join(', ') || 'A required Google API';
+    return `The sign-in worked, but ${apis} ${apis.includes(',') ? 'are' : 'is'} not enabled in the server’s Google Cloud project, so nothing was saved as connected. An administrator must enable ${apis.includes(',') ? 'them' : 'it'} (Google Cloud console → APIs & Services → Library), then connect again.`;
+  }
   const text = why[reason] || why[step] || 'Please try again.';
   return `The connection did not complete (${step}${reason && reason !== step ? `: ${reason}` : ''}). ${text}`;
+}
+
+// Official brand marks for built-in connectors (web/img/brands, openly licensed sources listed in SOURCES.json).
+export const BRAND_LOGOS = new Set(['google-drive', 'gmail', 'google-calendar', 'google-meet', 'github', 'slack', 'google-docs', 'google-sheets', 'google-slides', 'outlook', 'onedrive',
+  'teams', 'sharepoint', 'microsoft-365', 'microsoft-365-suite', 'google-workspace', 'discord', 'zoom', 'telegram', 'gitlab', 'bitbucket', 'jira', 'linear', 'notion', 'trello', 'asana',
+  'monday', 'clickup', 'airtable', 'figma', 'canva', 'wordpress', 'hubspot', 'salesforce', 'pipedrive', 'shopify', 'dropbox', 'box']);
+/** The connector's logo as an <img>, or null when there is none. A failed load falls back to `fallback()` (if given). */
+export function brandLogo(id, { size = 24, fallback } = {}) {
+  if (!BRAND_LOGOS.has(id)) return null;
+  const img = h('img', { class: 'brand-logo', src: `/img/brands/${id}.svg`, alt: '', width: String(size), height: String(size), decoding: 'async', draggable: 'false' });
+  img.addEventListener('error', () => { const f = fallback?.(); if (f) img.replaceWith(f); else img.remove(); }, { once: true });
+  return img;
 }
