@@ -15,13 +15,15 @@ const S = process.env.S || os.tmpdir();
       rs.writeHead(302, { location: `${BASE}/api/connectors/oauth/callback?code=good-code&state=${encodeURIComponent(u.searchParams.get('state'))}` }); return rs.end();
     }
     if (u.pathname === '/token') { const f = new URLSearchParams(b); if (f.get('code') !== 'good-code' || f.get('client_secret') !== 'cs') { rs.statusCode = 400; return rs.end('{}'); } issued = `tok-${Math.random()}`; return rs.end(JSON.stringify({ access_token: issued, scope: 'read:user,repo' })); }
+    if (/^\/bot\d+:GOOD\w+\/getMe$/.test(u.pathname)) return rs.end('{"ok":true,"result":{"username":"approx_e2e_bot"}}');
+    if (u.pathname.startsWith('/bot')) { rs.statusCode = 401; return rs.end('{"ok":false,"error_code":401}'); }
     if (u.pathname === '/user') return rq.headers.authorization === `Bearer ${issued}` ? rs.end('{"login":"octo-e2e"}') : (rs.statusCode = 401, rs.end('{}'));
     rs.statusCode = 404; rs.end();
   });
   await new Promise((r) => oauth.listen(0, '127.0.0.1', r));
   const O = `http://127.0.0.1:${oauth.address().port}`;
   Object.assign(process.env, { APPROX_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'approx-cx-')), APPROX_ENV: 'test', APPROX_DEV_PROVIDER: '1', APPROX_CONNECTOR_KEY: 'test-key-123456789',
-    GITHUB_OAUTH_CLIENT_ID: 'ci', GITHUB_OAUTH_CLIENT_SECRET: 'cs', GITHUB_OAUTH_AUTHORIZE_URL: `${O}/authorize`, GITHUB_OAUTH_TOKEN_URL: `${O}/token`, GITHUB_OAUTH_TEST_URL: `${O}/user` });
+    GITHUB_OAUTH_CLIENT_ID: 'ci', GITHUB_OAUTH_CLIENT_SECRET: 'cs', GITHUB_OAUTH_AUTHORIZE_URL: `${O}/authorize`, GITHUB_OAUTH_TOKEN_URL: `${O}/token`, GITHUB_OAUTH_TEST_URL: `${O}/user`, TELEGRAM_TOKEN_API_URL: O });
   const { startFakeSupabase } = await import(path.join(__dirname, '../../backend/test/fake-supabase.js'));
   const supabase = await startFakeSupabase();
   Object.assign(process.env, { SUPABASE_URL: supabase.url, SUPABASE_PUBLISHABLE_KEY: supabase.publishableKey, SUPABASE_SECRET_KEY: supabase.secretKey });
@@ -40,11 +42,20 @@ const S = process.env.S || os.tmpdir();
   // 1. Directory: real statuses.
   await p.goto(BASE + '/#/settings/connectors-browse'); await p.waitForSelector('.cx-card');
   const names = await p.locator('.cx-card .cx-name').allTextContents();
+  const names2 = await p.locator('.st-chips:not(.cx-states) .st-chip').allTextContents();
   ok('directory lists every supported connector', ['Google Drive', 'Gmail', 'Google Calendar', 'Google Meet', 'GitHub', 'Slack', 'Add a custom connector'].every((n) => names.includes(n)), JSON.stringify(names));
   ok('GitHub: Available (OAuth app configured)', (await card('GitHub').locator('.cx-pill').textContent()) === 'Available');
   ok('Slack: honest "Not set up on this server"', (await card('Slack').locator('.cx-pill').textContent()) === 'Not set up on this server');
   ok('nothing shows as connected before signing in', !(await p.locator('.cx-pill.ok').count()));
-  await p.locator('.st-search').fill('git'); ok('search filters', (await p.locator('.cx-card').count()) === 2, String(await p.locator('.cx-card').count())); // GitHub + "Add custom"
+  await p.locator('.st-search').fill('git'); ok('search filters', JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()) === '["GitHub","GitLab","Add a custom connector"]', JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()));
+  await p.locator('.st-search').fill('');
+  ok('directory: 36 connectors across every category', (await p.locator('.cx-card').count()) === 37 && ['Google Workspace', 'Microsoft 365', 'Communication', 'Development', 'Productivity', 'Design & Content', 'CRM & Business', 'Storage & Files', 'Custom'].every((c) => names2.includes(c)), JSON.stringify(names2));
+  await p.locator('.st-chips:not(.cx-states) .st-chip', { hasText: 'Microsoft 365' }).click();
+  ok('category filter: Microsoft 365', JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()) === '["Outlook Mail","OneDrive","Microsoft Teams","SharePoint","Microsoft 365 Calendar & People"]', JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()));
+  await p.locator('.st-chips:not(.cx-states) .st-chip', { hasText: 'All' }).click();
+  await p.locator('.cx-states .st-chip', { hasText: 'Available' }).click();
+  ok('status filter: Available = only what can be connected now', JSON.stringify((await p.locator('.cx-card .cx-pill').allTextContents()).filter((x, i, a) => a.indexOf(x) === i)) === '["Available"]' && JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()) === '["GitHub","Telegram Bot","Trello","Shopify","Add a custom connector"]', JSON.stringify(await p.locator('.cx-card .cx-name').allTextContents()));
+  await p.locator('.cx-states .st-chip', { hasText: 'All' }).first().click();
   await p.locator('.st-search').fill('');
   await p.screenshot({ path: path.join(S, 'cx-1-directory.png') });
   await p.goto(BASE + '/#/settings/connector?id=slack'); await p.waitForSelector('.cx-setup');
@@ -95,6 +106,39 @@ const S = process.env.S || os.tmpdir();
   ok('disconnect → Available', (await p.locator('.cx-head .cx-pill').textContent()) === 'Available');
   const en2 = await p.evaluate(async (id) => (await (await fetch(`/api/chats/${id}/connectors`)).json()).enabled, chat.id);
   ok('disconnect removes it from conversations', en2.length === 0);
+
+  // 6. Token connector (Telegram): no sign-in page; a refused token is not saved; a valid one is verified, then Connected.
+  await p.goto(BASE + '/#/settings/connector?id=telegram'); await p.waitForSelector('.cx-actions');
+  await p.locator('.cx-actions button', { hasText: 'Connect' }).click(); await p.waitForSelector('.sheet input[type=password]');
+  await p.locator('.sheet input[type=password]').fill('123456789:BAD' + 'a'.repeat(32)); await p.locator('.sheet button', { hasText: 'Connect' }).click();
+  await p.waitForSelector('.sheet .alert, .sheet .err, .sheet [role=alert]');
+  ok('token connector: refused token → error, nothing saved', /did not accept/.test(await p.locator('.sheet').innerText()));
+  await p.locator('.sheet input[type=password]').fill('123456789:GOOD' + 'a'.repeat(31)); await p.locator('.sheet button', { hasText: 'Connect' }).click();
+  await p.waitForSelector('.cx-head .cx-pill.ok');
+  ok('token connector: verified → Connected with the bot name', /approx_e2e_bot/.test(await p.locator('.cx-health').innerText()));
+  await p.screenshot({ path: path.join(S, 'cx-5-telegram.png') });
+
+  // 7. Ready-made MCP servers prefill the custom connector form.
+  await p.goto(BASE + '/#/settings/connectors-add'); await p.waitForSelector('.cx-preset');
+  await p.locator('.cx-preset', { hasText: 'DeepWiki' }).click();
+  ok('MCP presets prefill name + URL', (await p.locator('input[aria-label="MCP server URL"]').inputValue()) === 'https://mcp.deepwiki.com/mcp');
+
+  // 8. Admin → Connectors: turn Notion off → hidden from the directory; back on.
+  const { run } = await import(path.join(__dirname, '../../backend/src/db.js'));
+  process.env.APPROX_ADMIN_EMAILS = email; await run("UPDATE users SET role = 'admin' WHERE email = ?", email);
+  const ap = await (await browser.newContext({ viewport: { width: 1180, height: 860 } })).newPage(); ap.on('pageerror', (e) => errs.push(String(e)));
+  await ap.goto(BASE + '/admin/login'); await ap.fill('#admin-email', email); await ap.fill('#admin-password', password); await ap.locator('button[type=submit]').click();
+  await ap.waitForURL(/\/admin\/?$/); await ap.goto(BASE + '/admin/connectors'); await ap.waitForSelector('input[aria-label="Notion enabled"]');
+  const adm = await ap.locator('main, #admin').first().innerText();
+  ok('admin: lists all connectors with server setup (names only)', /36 connectors/.test(adm) && /NOTION_OAUTH_CLIENT_ID/.test(adm) && /Telegram Bot/.test(adm));
+  await ap.screenshot({ path: path.join(S, 'cx-6-admin.png') });
+  await ap.locator('input[aria-label="Notion enabled"]').uncheck(); await ap.waitForSelector('.toast:has-text("Notion turned off")');
+  await p.goto(BASE + '/#/settings/connectors-browse'); await p.waitForSelector('.cx-card');
+  ok('admin off → hidden from the directory', !(await p.locator('.cx-card .cx-name', { hasText: 'Notion' }).count()));
+  await ap.locator('input[aria-label="Notion enabled"]').check(); await ap.waitForSelector('.toast:has-text("Notion turned on")');
+  await p.reload(); await p.waitForSelector('.cx-card');
+  ok('admin on → back in the directory', (await p.locator('.cx-card .cx-name', { hasText: 'Notion' }).count()) === 1);
+
   await p.setViewportSize({ width: 412, height: 860 }); await p.goto(BASE + '/#/settings/connectors-browse'); await p.waitForSelector('.cx-card');
   ok('phone: no horizontal overflow', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await p.screenshot({ path: path.join(S, 'cx-4-phone.png') });

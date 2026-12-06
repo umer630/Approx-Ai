@@ -47,10 +47,11 @@ const ROUTES = [
   [/^\/admin\/clients\/([\w-]+)\/?$/, (m) => page('Client', (el) => clientPage(el, m[1]), '/admin/clients')],
   [/^\/admin\/usage\/?$/, () => page('Usage', usagePage)],
   [/^\/admin\/models\/?$/, () => page('Models', modelsPage)],
+  [/^\/admin\/connectors\/?$/, () => page('Connectors', connectorsPage)],
   [/^\/admin\/activity\/?$/, () => page('Activity', activityPage)],
   [/^\/admin\/audit\/?$/, () => page('Audit log', auditPage)],
 ];
-const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'],
+const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'], ['/admin/connectors', 'Connectors', 'blocks'],
   ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield']];
 let flash = null;
 
@@ -353,6 +354,37 @@ async function usagePage(main) {
     card(['Top clients'], u.top_clients_month.length ? h('ul', { class: 'feed' }, u.top_clients_month.map((x) => h('li', {}, h('span', {}, `${num(x.requests)} requests`), h('a', { href: `/admin/clients/${x.user_id}`, 'data-nav': '' }, x.email)))) : empty('No requests this month.')),
     card(['Platform defaults'], h('dl', { class: 'kv' }, h('dt', {}, 'Window'), h('dd', {}, `${num(u.defaults.window_limit)} requests / ${u.defaults.window_minutes} min`),
       h('dt', {}, 'Cycle'), h('dd', {}, u.defaults.cycle_limit ? `${num(u.defaults.cycle_limit)} / ${u.defaults.cycle_days} days` : `no limit (${u.defaults.cycle_days}-day cycle)`))));
+}
+
+// ---------------- connectors: turn each on/off for everyone; see what the server still needs (names only) ----------------
+async function connectorsPage(main) {
+  const r = await api('/api/admin/connectors');
+  const q = h('input', { type: 'search', class: 'input search', placeholder: 'Search connectors', 'aria-label': 'Search connectors' });
+  const body = h('tbody');
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    body.replaceChildren(...r.connectors.filter((c) => !t || `${c.name} ${c.category} ${c.provider || ''}`.toLowerCase().includes(t)).map((c) => h('tr', { class: 'static' },
+      h('td', { class: 'who', 'data-label': 'Connector' }, h('b', {}, c.name), h('span', {}, `${c.category} · ${c.tools} tool${c.tools === 1 ? '' : 's'} · ${c.auth === 'token' ? 'user token' : 'OAuth'}`)),
+      h('td', { 'data-label': 'Enabled' }, h('input', { type: 'checkbox', checked: c.enabled, 'aria-label': `${c.name} enabled`, onchange: async (e) => {
+        const on = e.target.checked;
+        if (!on && c.accounts && !(await confirmDialog(`Turn off ${c.name}?`, `${c.accounts} account${c.accounts === 1 ? '' : 's'} stay connected but Approx stops using ${c.name} in every conversation until you turn it back on.`, 'Turn off', true))) { e.target.checked = true; return; }
+        try { await api(`/api/admin/connectors/${c.id}`, { method: 'PUT', body: { enabled: on } }); c.enabled = on; toast(`${c.name} ${on ? 'turned on' : 'turned off'}`); }
+        catch (err) { e.target.checked = !on; toast(err.message); }
+      } })),
+      h('td', { 'data-label': 'Server setup' }, c.configured ? pill('ready', 'approved') : pill('needs setup', 'pending'),
+        c.missing.length ? h('div', { class: 'small muted' }, `Missing: ${c.missing.join(', ')}`) : null,
+        c.redirect_uri && !c.configured ? h('details', { class: 'small muted' }, h('summary', {}, 'Redirect URI'), h('code', { class: 'wrap' }, c.redirect_uri)) : null,
+        c.console && !c.configured ? h('div', { class: 'small' }, h('a', { href: c.console, target: '_blank', rel: 'noopener' }, `${c.provider} console`)) : null),
+      h('td', { 'data-label': 'Accounts' }, `${num(c.accounts_connected)} connected${c.accounts > c.accounts_connected ? ` · ${num(c.accounts - c.accounts_connected)} need reconnect` : ''}`),
+)));
+  };
+  q.addEventListener('input', draw); draw();
+  const ready = r.connectors.filter((c) => c.configured).length;
+  main.replaceChildren(...[head('Connectors'),
+    !r.encryption_ready ? h('div', { class: 'alert error small' }, 'APPROX_CONNECTOR_KEY is not set: nobody can connect anything until it is added.') : null,
+    card([`${r.connectors.length} connectors`, h('span', { class: 'muted' }, `${ready} ready on this server · ${r.connectors.filter((c) => !c.enabled).length} turned off`)], q,
+      h('div', { class: 'adm-table-wrap' }, h('table', { class: 'adm-table' }, h('thead', {}, h('tr', {}, ['Connector', 'Enabled', 'Server setup', 'Accounts'].map((x) => h('th', {}, x)))), body)),
+      h('p', { class: 'small muted' }, 'A connector needing setup cannot be connected until its OAuth app credentials are added to the server environment (variable names shown; values are never displayed). Turning one off hides it from people who have not connected it and stops its use everywhere immediately.'))].filter(Boolean));
 }
 
 // ---------------- models (access overview + lifecycle / registry / compute) ----------------

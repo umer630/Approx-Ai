@@ -5,33 +5,35 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { isPublicIp } from './netguard.js';
 import { HttpError } from './http.js';
+import { CONNECTORS2, SETUP2, TOOLS2 } from './connectors2.js';
+import { tokenRequest, tokenFields } from './connectorkit.js';
 
 // The registry. Adding a service = one entry here (+ its OAuth app credentials in the server environment).
 // env: prefix of <PREFIX>_CLIENT_ID / <PREFIX>_CLIENT_SECRET. test: a cheap authenticated call proving the token works.
 export const CONNECTORS = [
-  { id: 'google-drive', name: 'Google Drive', description: 'Search and read your Drive files', icon: 'folder', category: 'Productivity', access: ['See and download your Drive files (read only)'], env: 'GOOGLE_OAUTH',
-    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
+  { id: 'google-drive', name: 'Google Drive', description: 'Search and read your Drive files', icon: 'folder', category: 'Google Workspace', access: ['See and download your Drive files (read only)'], env: 'GOOGLE_OAUTH',
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
     scopes: ['https://www.googleapis.com/auth/drive.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://www.googleapis.com/drive/v3/about?fields=user', label: (j) => j.user?.emailAddress } },
-  { id: 'gmail', name: 'Gmail', description: 'Search and read your email', icon: 'mail', category: 'Communication', access: ['Read your email messages and settings (read only)', 'Cannot send, delete or change email'], env: 'GOOGLE_OAUTH',
-    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
+  { id: 'gmail', name: 'Gmail', description: 'Search and read your email', icon: 'mail', category: 'Google Workspace', access: ['Read your email messages and settings (read only)', 'Cannot send, delete or change email'], env: 'GOOGLE_OAUTH',
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
     scopes: ['https://www.googleapis.com/auth/gmail.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile', label: (j) => j.emailAddress } },
-  { id: 'google-calendar', name: 'Google Calendar', description: 'See your events and availability', icon: 'calendar', category: 'Productivity', access: ['See your calendars and events (read only)', 'Cannot create or change events'], env: 'GOOGLE_OAUTH',
-    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true,
+  { id: 'google-calendar', name: 'Google Calendar', description: 'See your events and availability', icon: 'calendar', category: 'Google Workspace', access: ['See your calendars and events (read only)', 'Cannot create or change events'], env: 'GOOGLE_OAUTH',
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
     scopes: ['https://www.googleapis.com/auth/calendar.readonly'], extra: { access_type: 'offline', prompt: 'consent' },
     test: { url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1', label: () => 'Calendar' } },
   // Google Meet (Meet REST API v2): read-only access to the person's meeting spaces, conference records, participants
   // and transcripts. Only this scope is requested (plus the account's email to show which account is connected).
-  { id: 'google-meet', name: 'Google Meet', description: 'Meeting details, participants and transcripts', icon: 'meet', category: 'Communication', access: ['See your email address', 'Read meeting spaces, participants and transcripts (read only)'], env: 'GOOGLE_OAUTH',
+  { id: 'google-meet', name: 'Google Meet', description: 'Meeting details, participants and transcripts', icon: 'meet', category: 'Google Workspace', access: ['See your email address', 'Read meeting spaces, participants and transcripts (read only)'], env: 'GOOGLE_OAUTH',
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', pkce: true, revoke: 'https://oauth2.googleapis.com/revoke',
     scopes: ['openid', 'email', 'https://www.googleapis.com/auth/meetings.space.readonly'], extra: { access_type: 'offline', prompt: 'consent', include_granted_scopes: 'false' },
     test: { url: 'https://openidconnect.googleapis.com/v1/userinfo', label: (j) => j.email } },
   { id: 'github', name: 'GitHub', description: 'Repositories, issues and pull requests', icon: 'code', category: 'Development', access: ['See your profile', 'Read and write your repositories, issues and pull requests (GitHub has no read-only repository scope)', 'Approx asks before any change when a tool is set to Needs approval'], env: 'GITHUB_OAUTH',
-    authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', pkce: false,
+    authorize: 'https://github.com/login/oauth/authorize', token: 'https://github.com/login/oauth/access_token', pkce: false, scopeSep: ',',
     scopes: ['read:user', 'repo'], test: { url: 'https://api.github.com/user', label: (j) => j.login } },
   { id: 'slack', name: 'Slack', description: 'Read channels and messages', icon: 'chat', category: 'Communication', access: ['List public channels', 'Read messages in public channels', 'Search messages you can see', 'See people in your workspace', 'Cannot send messages'], env: 'SLACK_OAUTH',
-    authorize: 'https://slack.com/oauth/v2/authorize', token: 'https://slack.com/api/oauth.v2.access', pkce: false, scopeParam: 'user_scope',
+    authorize: 'https://slack.com/oauth/v2/authorize', token: 'https://slack.com/api/oauth.v2.access', pkce: false, scopeParam: 'user_scope', scopeSep: ',',
     scopes: ['channels:read', 'channels:history', 'users:read', 'search:read'], test: { url: 'https://slack.com/api/auth.test', label: (j) => j.team } },
 ];
 // What an administrator does to make a connector available (shown in the app; names only, never values).
@@ -46,6 +48,8 @@ export const SETUP = {
   SLACK_OAUTH: { provider: 'Slack', console: 'https://api.slack.com/apps', env: ['SLACK_OAUTH_CLIENT_ID', 'SLACK_OAUTH_CLIENT_SECRET', 'APPROX_CONNECTOR_KEY'],
     steps: ['api.slack.com/apps → Create New App → From scratch.', 'OAuth & Permissions → Redirect URLs: add the redirect URI shown here.', 'User Token Scopes: add the scopes listed below.', 'Basic Information → copy Client ID and Client Secret; in Vercel, add the variables listed, then redeploy.'] },
 };
+CONNECTORS.push(...CONNECTORS2);
+Object.assign(SETUP, SETUP2);
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
 /** Trims an env value and drops one pair of matching surrounding quotes (a common paste mistake in dashboards). */
@@ -55,6 +59,8 @@ export function cleanEnv(v) {
 }
 export function oauthApp(def) {
   const e = process.env;
+  // Token connectors (Telegram, Trello, Shopify) use a credential the person creates at the provider: no server app.
+  if (def.mode === 'token') return { mode: 'token', clientId: null, clientSecret: null, authorize: null, token: null, test: e[`${def.env}_TEST_URL`] || def.test?.url || null, revoke: null };
   let id = cleanEnv(e[`${def.env}_CLIENT_ID`]); let secret = cleanEnv(e[`${def.env}_CLIENT_SECRET`]);
   // Google services also accept the standard GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET pair (the first ID when
   // GOOGLE_CLIENT_ID lists several sign-in clients). Both values stay on the server.
@@ -281,6 +287,7 @@ export const BUILTIN_TOOLS = {
   ],
 };
 
+Object.assign(BUILTIN_TOOLS, TOOLS2);
 
 // ---------------------------------------------------------------- access tokens with refresh (server side only)
 /**
@@ -301,26 +308,31 @@ export async function connectorAccessToken(userId, connectorId, { force = false 
     await run("UPDATE connector_accounts SET status = 'expired' WHERE id = ?", acc.id);
     throw new HttpError(401, 'connector_reauth_required', `${def?.name || 'The service'} needs to be reconnected (no refresh token).`);
   }
-  let r; let j = {};
-  try {
-    r = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh, client_id: app.clientId, client_secret: app.clientSecret }), signal: AbortSignal.timeout(15_000) });
-    j = await r.json().catch(() => ({}));
-  } catch { throw new HttpError(503, 'connector_unreachable', `Could not reach ${def.name} to refresh the connection.`); }
-  if (!r.ok || !j.access_token) {
-    if (r.status === 400 || r.status === 401) await run("UPDATE connector_accounts SET status = 'expired' WHERE id = ?", acc.id);
+  let tr;
+  try { tr = await tokenRequest(def, app, { grant_type: 'refresh_token', refresh_token: refresh }); }
+  catch { throw new HttpError(503, 'connector_unreachable', `Could not reach ${def.name} to refresh the connection.`); }
+  const f = tokenFields(def, tr.json);
+  if (!tr.ok || !f.access) {
+    if (tr.status === 400 || tr.status === 401) await run("UPDATE connector_accounts SET status = 'expired' WHERE id = ?", acc.id);
     throw new HttpError(401, 'connector_reauth_required', `${def.name} refused to refresh the connection. Reconnect it in Settings.`);
   }
-  await run('UPDATE connector_accounts SET token_enc = ?, expires_at = ?, refresh_enc = COALESCE(?, refresh_enc) WHERE id = ?', seal(j.access_token),
-    j.expires_in ? now() + Number(j.expires_in) * 1000 : null, j.refresh_token ? seal(j.refresh_token) : null, acc.id);
-  return j.access_token;
+  // Providers that rotate refresh tokens (Microsoft, Atlassian, Airtable…) return a new one: it replaces the old one.
+  await run('UPDATE connector_accounts SET token_enc = ?, expires_at = ?, refresh_enc = COALESCE(?, refresh_enc) WHERE id = ?', seal(f.access),
+    f.expiresIn ? now() + f.expiresIn * 1000 : null, f.refresh ? seal(f.refresh) : null, acc.id);
+  return f.access;
 }
-/** Revokes the provider grant (Google) — best effort; the stored tokens are deleted either way. */
+/** Revokes the provider grant (Google, Dropbox) — best effort; the stored tokens are deleted either way. */
 export async function revokeGrant(connectorId, sealedRefresh, sealedAccess) {
   const def = connectorDef(connectorId); const app = def && oauthApp(def);
   if (!app?.revoke) return false;
   const token = unseal(sealedRefresh) || unseal(sealedAccess);
   if (!token) return false;
-  try { const r = await fetch(app.revoke, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }), signal: AbortSignal.timeout(10_000) }); return r.ok; }
+  try {
+    if (def.revokeMode === 'bearer') {   // Dropbox: revoke the access token presented as the bearer
+      const access = unseal(sealedAccess); if (!access) return false;
+      const r = await fetch(app.revoke, { method: 'POST', headers: { authorization: `Bearer ${access}` }, signal: AbortSignal.timeout(10_000) }); return r.ok;
+    }
+    const r = await fetch(app.revoke, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }), signal: AbortSignal.timeout(10_000) }); return r.ok;
+  }
   catch { return false; }
 }

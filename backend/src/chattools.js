@@ -5,6 +5,7 @@
 //   4. reports each step through `emit` (running / completed / failed) and returns the results for the answer.
 // Nothing runs for chats without enabled connectors.
 import { one, all, run, now } from './db.js';
+import { disabledConnectors } from './connectorflags.js';
 import crypto from 'node:crypto';
 import { CONNECTORS, connectorDef, BUILTIN_TOOLS, customHeaders, mcpTools, mcpCall, unseal, connectorAccessToken } from './connectors.js';
 
@@ -14,7 +15,7 @@ const clip = (v, n = 6000) => { const s = typeof v === 'string' ? v : JSON.strin
 /** Tools available to this chat: [{ key, connector, name, description, input_schema, run(args) }] plus problems found. */
 export async function chatTools(userId, chatId) {
   const keys = (await all('SELECT connector_key FROM chat_connectors WHERE chat_id = ? AND user_id = ?', chatId, userId)).map((x) => x.connector_key);
-  const tools = []; const problems = [];
+  const tools = []; const problems = []; let off = null;
   for (const k of keys) {
     if (k.startsWith('mcp:')) {
       const row = await one('SELECT * FROM custom_connectors WHERE id = ? AND user_id = ?', k.slice(4), userId);
@@ -30,6 +31,7 @@ export async function chatTools(userId, chatId) {
     const def = connectorDef(k);
     const acct = await one("SELECT id FROM connector_accounts WHERE user_id = ? AND connector_id = ?", userId, k);
     if (!def || !acct) continue;
+    if ((off ||= await disabledConnectors()).has(k)) { problems.push({ connector: def.name, error: 'This connector has been turned off by an administrator.' }); continue; }
     let token = null;
     try { token = await connectorAccessToken(userId, k); } catch { /* expired / refresh refused */ }   // refreshed when expired
     if (!token) { problems.push({ connector: def.name, error: 'Authorization required: reconnect this service in Settings → Connectors.' }); continue; }

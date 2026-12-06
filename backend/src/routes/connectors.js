@@ -3,7 +3,11 @@
 import crypto from 'node:crypto';
 import { one, all, run, now, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, HttpError, clientIp } from '../http.js';
-import { requireUser, rateLimit, sha256 } from '../security.js';
+import { requireUser, requireRole, rateLimit, sha256 } from '../security.js';
+import { setPlatformSetting } from '../admin.js';
+import { disabledConnectors } from '../connectorflags.js';
+import { tokenRequest, tokenFields, testRequest } from '../connectorkit.js';
+import { MCP_PRESETS } from '../connectors2.js';
 import { config } from '../config.js';
 import { claimCheck, recordCheck } from '../capchecks.js';
 import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js';
@@ -15,6 +19,9 @@ import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unsea
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /** A provider error code, reduced to a safe token for a URL / log line ("invalid_client"); anything else → null. */
 const oauthReason = (x) => (typeof x === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(x) ? x.toLowerCase() : null);
+
+const tokenMode = (def) => def?.mode === 'token';
+const fieldsOf = (def) => (def.fields || []).map(({ name, label, secret, pattern }) => ({ name, label, secret: !!secret, pattern }));
 
 
 // Production self-test (no sign-in): a REAL public MCP server (default: DeepWiki, no authentication) — tool discovery,
@@ -105,6 +112,7 @@ export function registerConnectorRoutes(r) {
     const def = connectorDef(id);
     if (!def) throw notFound('Unknown connector');
     const app = oauthApp(def);
+    if (tokenMode(def)) return sendJson(res, 200, { connector: def.id, configured: true, encryption_ready: encryptionReady(), auth: 'token', client_credentials: 'not_applicable', provider_error: null });
     const e = process.env; const own = (e[`${def.env}_CLIENT_ID`] || '').trim() && (e[`${def.env}_CLIENT_SECRET`] || '').trim();
     const source = !app ? null : own ? `${def.env}_CLIENT_ID` : def.env === 'GOOGLE_OAUTH'
       ? `GOOGLE_CLIENT_ID (first of ${String(e.GOOGLE_CLIENT_ID || '').split(',').filter((x) => x.trim()).length})` : null;
@@ -118,11 +126,10 @@ export function registerConnectorRoutes(r) {
         secret_had_quotes: rawSecret !== app.clientSecret, secret_is_client_id: app.clientSecret === app.clientId };
     }
     if (app) {
-      const body = new URLSearchParams({ grant_type: 'authorization_code', code: 'approx-probe-invalid-code', redirect_uri: out.redirect_uri,
-        client_id: app.clientId, client_secret: app.clientSecret, ...(def.pkce ? { code_verifier: 'approx-probe-verifier-0000000000000000000000000' } : {}) });
       try {
-        const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
-        const tj = await tr.json().catch(() => ({}));
+        const tr = await tokenRequest(def, app, { grant_type: 'authorization_code', code: 'approx-probe-invalid-code', redirect_uri: out.redirect_uri,
+          ...(def.pkce ? { code_verifier: 'approx-probe-verifier-0000000000000000000000000' } : {}) });
+        const tj = tr.json;
         out.provider_error = oauthReason(tj.error) || `http_${tr.status}`;
         out.client_credentials = ['invalid_grant', 'bad_verification_code', 'invalid_code'].includes(out.provider_error) ? 'accepted'
           : ['invalid_client', 'unauthorized_client', 'incorrect_client_credentials'].includes(out.provider_error) ? 'rejected' : 'unknown';
@@ -136,11 +143,14 @@ export function registerConnectorRoutes(r) {
     const rows = await all('SELECT connector_id, status, account_label, scopes, expires_at, refresh_enc IS NOT NULL AS refreshable, last_checked_at, last_ok_at, last_error, created_at FROM connector_accounts WHERE user_id = ?', u.id);
     const chats = new Map((await all('SELECT connector_key k, COUNT(*) n FROM chat_connectors WHERE user_id = ? GROUP BY connector_key', u.id)).map((x) => [x.k, Number(x.n)]));
     const ready = encryptionReady();
+    const off = await disabledConnectors();
     sendJson(res, 200, {
-      directory: CONNECTORS.map((c) => {
+      // A connector an administrator turned off is hidden, except from people who still have a connection to remove.
+      directory: CONNECTORS.filter((c) => !off.has(c.id) || rows.some((x) => x.connector_id === c.id)).map((c) => {
         const acc = rows.find((x) => x.connector_id === c.id);
         return { id: c.id, name: c.name, description: c.description, icon: c.icon, category: c.category || 'Other', access: c.access || [], scopes_requested: c.scopes,
-          status: acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
+          auth: tokenMode(c) ? 'token' : 'oauth', fields: tokenMode(c) ? fieldsOf(c) : undefined, disabled: off.has(c.id),
+          status: off.has(c.id) ? 'disabled' : acc ? acc.status : oauthApp(c) && ready ? 'available' : 'needs_setup',
           account_label: acc?.account_label || null, connected_at: acc?.created_at || null, scopes_granted: acc?.scopes || null,
           token_expires_at: acc?.expires_at ?? null, refreshable: acc ? !!acc.refreshable : null,
           last_checked_at: acc?.last_checked_at ?? null, last_ok_at: acc?.last_ok_at ?? null, last_error: acc?.last_error || null, chats: chats.get(c.id) || 0,
@@ -150,6 +160,7 @@ export function registerConnectorRoutes(r) {
       custom: (await all('SELECT id, name, url, auth_mode, tools, created_at FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
         .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, tools: JSON.parse(c.tools || '[]'), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),
       custom_ready: true,
+      custom_presets: MCP_PRESETS,
     });
   });
 
@@ -159,11 +170,14 @@ export function registerConnectorRoutes(r) {
     await rateLimit(`conn:${u.id}`, 20, 3600_000);
     const def = connectorDef(p.id);
     if (!def) throw notFound('Unknown connector');
+    if ((await disabledConnectors()).has(def.id)) throw new HttpError(403, 'connector_disabled', `${def.name} has been turned off by an administrator.`);
+    if (tokenMode(def)) throw new HttpError(400, 'connector_uses_token', `${def.name} connects with a token you create at ${def.name}, not a sign-in page.`);
     const app = oauthApp(def);
     if (!app || !encryptionReady()) throw new HttpError(503, 'connector_needs_setup', `${def.name} is not set up on this server yet.`);
     const state = b64url(crypto.randomBytes(24)); const verifier = b64url(crypto.randomBytes(32));
     await run('INSERT INTO connector_oauth_states (state_hash, user_id, connector_id, verifier_enc, created_at) VALUES (?,?,?,?,?)', sha256(state), u.id, def.id, seal(verifier), now());
-    const q = new URLSearchParams({ client_id: app.clientId, redirect_uri: redirectUriFor(def, config.publicUrl), response_type: 'code', state, [def.scopeParam || 'scope']: def.scopes.join(def.id === 'github' || def.id === 'slack' ? ',' : ' '), ...(def.extra || {}) });
+    const q = new URLSearchParams({ client_id: app.clientId, redirect_uri: redirectUriFor(def, config.publicUrl), response_type: 'code', state,
+      ...(def.scopes.length ? { [def.scopeParam || 'scope']: def.scopes.join(def.scopeSep || ' ') } : {}), ...(def.extra || {}) });
     if (def.pkce) { q.set('code_challenge', b64url(crypto.createHash('sha256').update(verifier).digest())); q.set('code_challenge_method', 'S256'); }
     sendJson(res, 200, { authorize_url: `${app.authorize}?${q}`, scopes: def.scopes });
   });
@@ -180,11 +194,9 @@ export function registerConnectorRoutes(r) {
     const def = connectorDef(st.connector_id); const app = def && oauthApp(def);
     if (url.searchParams.get('error') || !code || !app) return done(`connector_error=${encodeURIComponent(url.searchParams.get('error') || 'denied')}&id=${st.connector_id}`);
     try {
-      const body = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUriFor(def, config.publicUrl), client_id: app.clientId, client_secret: app.clientSecret,
+      const tr = await tokenRequest(def, app, { grant_type: 'authorization_code', code, redirect_uri: redirectUriFor(def, config.publicUrl),
         ...(def.pkce ? { code_verifier: unseal(st.verifier_enc) } : {}) });
-      const tr = await fetch(app.token, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body, signal: AbortSignal.timeout(15_000) });
-      const tj = await tr.json().catch(() => ({}));
-      const access = tj.access_token || tj.authed_user?.access_token;
+      const tj = tr.json; const tf = tokenFields(def, tj); const access = tf.access;
       if (!tr.ok || !access || tj.ok === false) {
         // The provider's own error code (e.g. invalid_client, invalid_grant, redirect_uri_mismatch) is passed on and
         // logged so the cause is visible; codes, tokens and secrets never are.
@@ -196,25 +208,81 @@ export function registerConnectorRoutes(r) {
       // Prove the token works with one real, read-only call before saying "Connected".
       let label = null;
       if (app.test) {
-        const t = await fetch(app.test, { headers: { authorization: `Bearer ${access}`, accept: 'application/json', 'user-agent': 'Approx-AI' }, signal: AbortSignal.timeout(15_000) });
-        const tj2 = await t.json().catch(() => ({}));
-        if (!t.ok || tj2.ok === false) {
-          const reason = oauthReason(tj2.error?.status || tj2.error) || `http_${t.status}`;
+        const t = await testRequest(def, app, access);
+        if (!t.ok) {
+          const reason = oauthReason(t.error) || `http_${t.status}`;
           console.error('[connectors] token verification call refused', JSON.stringify({ connector: def.id, status: t.status, error: reason }));
           return done(`connector_error=verify&reason=${reason}&id=${def.id}`);
         }
-        label = def.test?.label ? String(def.test.label(tj2) || '').slice(0, 120) : null;
+        label = t.label;
       }
       await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', st.user_id, def.id);
       await run("INSERT INTO connector_accounts (id, user_id, connector_id, status, token_enc, refresh_enc, expires_at, scopes, account_label, created_at) VALUES (?,?,?,'connected',?,?,?,?,?,?)",
-        newId('cac_'), st.user_id, def.id, seal(access), tj.refresh_token ? seal(tj.refresh_token) : null, tj.expires_in ? now() + Number(tj.expires_in) * 1000 : null,
-        String(tj.scope || def.scopes.join(' ')).slice(0, 500), label, now());
+        newId('cac_'), st.user_id, def.id, seal(access), tf.refresh ? seal(tf.refresh) : null, tf.expiresIn ? now() + tf.expiresIn * 1000 : null,
+        String(tf.scope || def.scopes.join(' ')).slice(0, 500), label, now());
       await audit(st.user_id, st.user_id, 'connector.connected', def.id, clientIp(req));
       done(`connected=${def.id}`);
     } catch (e) {
       console.error('[connectors] callback failed', JSON.stringify({ connector: def.id, error: e?.name || 'Error', message: String(e?.message || '').slice(0, 200) }));
       done(`connector_error=failed&reason=${oauthReason(e?.name) || 'error'}&id=${def.id}`);
     }
+  });
+
+  // Token connectors (Telegram bot token, Trello key + token, Shopify store + Admin API token): the credential is checked
+  // with one real call to the provider before it is stored (encrypted). It is never returned to any client.
+  r.post('/api/connectors/:id/token', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    await rateLimit(`conntoken:${u.id}`, 20, 3600_000);
+    const def = connectorDef(p.id);
+    if (!def) throw notFound('Unknown connector');
+    if (!tokenMode(def)) throw bad(`${def.name} connects with its sign-in page`);
+    if ((await disabledConnectors()).has(def.id)) throw new HttpError(403, 'connector_disabled', `${def.name} has been turned off by an administrator.`);
+    if (!encryptionReady()) throw new HttpError(503, 'connector_needs_setup', 'Connections are not set up on this server yet (APPROX_CONNECTOR_KEY).');
+    const b = await readJson(req);
+    const vals = {};
+    for (const f of def.fields) {
+      const v = String(b.fields?.[f.name] ?? '').trim();
+      if (!new RegExp(f.pattern).test(v)) throw bad(`That ${f.label.replace(/\s*\(.*\)$/, '').toLowerCase()} does not look right`);
+      vals[f.name] = v;
+    }
+    const stored = def.fields.length === 1 && def.fields[0].name === 'token' ? vals.token : JSON.stringify(vals);
+    const t = await testRequest(def, oauthApp(def), stored);
+    if (!t.ok) {
+      const reason = oauthReason(t.error) || `http_${t.status}`;
+      const msg = t.error === 'unreachable' ? `Could not reach ${def.name}. Try again later.` : `${def.name} did not accept these details (${reason}). Check them and try again.`;
+      throw new HttpError(t.error === 'unreachable' ? 503 : 400, 'connector_token_refused', msg);
+    }
+    await run('DELETE FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, def.id);
+    await run("INSERT INTO connector_accounts (id, user_id, connector_id, status, token_enc, refresh_enc, expires_at, scopes, account_label, created_at, last_checked_at, last_ok_at) VALUES (?,?,?,'connected',?,NULL,NULL,?,?,?,?,?)",
+      newId('cac_'), u.id, def.id, seal(stored), 'token', t.label, now(), now(), now());
+    await audit(u.id, u.id, 'connector.connected', def.id, clientIp(req), { auth: 'token' });
+    sendJson(res, 200, { status: 'connected', account_label: t.label });
+  });
+
+  // ---- Admin: turn connectors on or off for everyone, and see how each is configured (names only, never values) ----
+  r.get('/api/admin/connectors', async (req, res, ctx) => {
+    requireRole(ctx, 'admin', 'superadmin');
+    const off = await disabledConnectors();
+    const counts = new Map((await all("SELECT connector_id k, COUNT(*) n, SUM(CASE WHEN status = 'connected' THEN 1 ELSE 0 END) ok FROM connector_accounts GROUP BY connector_id")).map((x) => [x.k, x]));
+    const ready = encryptionReady();
+    sendJson(res, 200, { encryption_ready: ready, connectors: CONNECTORS.map((c) => {
+      const app = oauthApp(c); const n = counts.get(c.id);
+      return { id: c.id, name: c.name, category: c.category, auth: tokenMode(c) ? 'token' : 'oauth', enabled: !off.has(c.id), configured: !!app && ready,
+        missing: [!app ? SETUP[c.env].env.slice(0, 2).join(' / ') : null, !ready ? 'APPROX_CONNECTOR_KEY' : null].filter(Boolean),
+        provider: SETUP[c.env]?.provider, console: SETUP[c.env]?.console, redirect_uri: tokenMode(c) ? null : redirectUriFor(c, config.publicUrl),
+        accounts: Number(n?.n || 0), accounts_connected: Number(n?.ok || 0), tools: (BUILTIN_TOOLS[c.id] || []).length };
+    }) });
+  });
+  r.put('/api/admin/connectors/:id', async (req, res, ctx, p) => {
+    const admin = requireRole(ctx, 'admin', 'superadmin');
+    const def = connectorDef(p.id); if (!def) throw notFound('Unknown connector');
+    const b = await readJson(req);
+    if (typeof b.enabled !== 'boolean') throw bad('enabled must be true or false');
+    const off = await disabledConnectors();
+    if (b.enabled) off.delete(def.id); else off.add(def.id);
+    await setPlatformSetting('connectors.disabled', JSON.stringify([...off].sort()), admin.id);
+    await audit(null, `admin:${admin.id}`, b.enabled ? 'admin.connector_enabled' : 'admin.connector_disabled', def.id, clientIp(req));
+    sendJson(res, 200, { id: def.id, enabled: b.enabled });
   });
 
   // Health check: a real, read-only call with the stored token (refreshed when it has expired). Only a successful call
@@ -231,18 +299,16 @@ export function registerConnectorRoutes(r) {
       await run('UPDATE connector_accounts SET status = ?, last_checked_at = ?, last_error = ? WHERE id = ?', status, t, code, acc.id);
       sendJson(res, 200, { ok: false, status, error: code, message, checked_at: t });
     };
-    if (!app?.test) return fail(acc.status, 'needs_setup', `${def.name} is not set up on this server.`);
+    if ((await disabledConnectors()).has(def.id)) return fail(acc.status, 'disabled', `${def.name} has been turned off by an administrator.`);
+    if (!app || (!app.test && !def.test?.build)) return fail(acc.status, 'needs_setup', `${def.name} is not set up on this server.`);
     let token;
     try { token = await connectorAccessToken(u.id, def.id); }
     catch (e) { return fail(e.code === 'connector_reauth_required' ? 'expired' : acc.status, e.code || 'error', e.message); }
-    let r; let j = {};
-    try {
-      r = await fetch(app.test, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'user-agent': 'Approx-AI' }, signal: AbortSignal.timeout(15_000) });
-      j = await r.json().catch(() => ({}));
-    } catch { return fail(acc.status, 'unreachable', `Could not reach ${def.name}. Try again later.`); }
-    if (r.status === 401 || r.status === 403 || j.ok === false) return fail('expired', 'refused', `${def.name} refused the stored access. Reconnect to continue.`);
-    if (!r.ok) return fail(acc.status, `http_${r.status}`, `${def.name} answered with an error (${r.status}). Try again later.`);
-    const label = def.test?.label ? String(def.test.label(j) || '').slice(0, 120) || null : null;
+    const tr = await testRequest(def, app, token);
+    if (tr.error === 'unreachable') return fail(acc.status, 'unreachable', `Could not reach ${def.name}. Try again later.`);
+    if (!tr.ok && (tr.status === 401 || tr.status === 403 || tr.status < 400)) return fail('expired', 'refused', `${def.name} refused the stored access. Reconnect to continue.`);
+    if (!tr.ok) return fail(acc.status, `http_${tr.status}`, `${def.name} answered with an error (${tr.status}). Try again later.`);
+    const label = tr.label;
     await run("UPDATE connector_accounts SET status = 'connected', last_checked_at = ?, last_ok_at = ?, last_error = NULL, account_label = COALESCE(?, account_label) WHERE id = ?", t, t, label, acc.id);
     sendJson(res, 200, { ok: true, status: 'connected', account_label: label, checked_at: t });
   });

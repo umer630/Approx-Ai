@@ -72,3 +72,38 @@ run (server-enforced). Connectors are off in every chat until turned on for that
 3. You return to Approx; the account shows **Connected** only after a real API call with the new token succeeds.
 4. **Check connection** repeats that call any time; an expired or revoked grant shows **Needs reconnect**.
 5. In a chat: ⋯ → Connectors for this chat → turn it on.
+
+## Connectors Universe (2026-12-06): 36 connectors
+Everything a person or an administrator sees comes from one registry (`backend/src/connectors.js` +
+`backend/src/connectors2.js`). Each connector does real OAuth (or takes a provider-issued token), runs one real
+"prove it works" request before it is shown as **Connected**, stores tokens encrypted, refreshes them when they expire,
+revokes them on Disconnect where the provider supports it, and has tools. Read tools default to **Always allow**; tools
+that change something (`write`) default to **Needs approval** and never run when **Blocked**.
+
+Admin → Connectors (`/admin/connectors`) lists every connector, which server variables it still needs (names only),
+how many accounts use it, and an **Enabled** switch. Turning one off hides it from people who have not connected it,
+refuses new connections and stops its use in every conversation immediately.
+
+`GET /api/connectors/selftest/oauth?connector=<id>` (no sign-in) asks the provider whether it accepts this server's
+client ID + secret (`accepted` / `rejected`), returning only error codes and variable names.
+
+| Connector(s) | Server variables (Vercel → Production) | Notes |
+|---|---|---|
+| Google Docs, Sheets, Slides | same `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | enable **Google Docs API**, **Google Sheets API**, **Google Slides API**; add `documents.readonly`, `spreadsheets.readonly`, `presentations.readonly` to the consent screen |
+| Outlook Mail, OneDrive, Microsoft Teams, SharePoint, Microsoft 365 Calendar & People | `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET` (optional `MICROSOFT_OAUTH_TENANT`) | one Entra app registration; Teams channel messages and SharePoint need admin consent in the person's organization |
+| Discord | `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET` | profile + server list only (Discord allows message access for bots only) |
+| Zoom | `ZOOM_OAUTH_CLIENT_ID`, `ZOOM_OAUTH_CLIENT_SECRET` | scopes are chosen on the Zoom app |
+| GitLab | `GITLAB_OAUTH_CLIENT_ID`, `GITLAB_OAUTH_CLIENT_SECRET` (optional `GITLAB_OAUTH_BASE_URL`) | |
+| Bitbucket | `BITBUCKET_OAUTH_CLIENT_ID`, `BITBUCKET_OAUTH_CLIENT_SECRET` | OAuth consumer key / secret |
+| Jira | `ATLASSIAN_OAUTH_CLIENT_ID`, `ATLASSIAN_OAUTH_CLIENT_SECRET` | OAuth 2.0 (3LO) app |
+| Linear | `LINEAR_OAUTH_CLIENT_ID`, `LINEAR_OAUTH_CLIENT_SECRET` | |
+| Notion | `NOTION_OAUTH_CLIENT_ID`, `NOTION_OAUTH_CLIENT_SECRET` | public integration |
+| Asana, monday.com, ClickUp, Airtable | `ASANA_OAUTH_…`, `MONDAY_OAUTH_…`, `CLICKUP_OAUTH_…`, `AIRTABLE_OAUTH_…` (`_CLIENT_ID`, `_CLIENT_SECRET`) | |
+| Figma, Canva, WordPress.com | `FIGMA_OAUTH_…`, `CANVA_OAUTH_…`, `WORDPRESS_OAUTH_…` | Canva reviews public integrations |
+| HubSpot, Salesforce, Pipedrive | `HUBSPOT_OAUTH_…`, `SALESFORCE_OAUTH_…` (optional `SALESFORCE_OAUTH_LOGIN_URL`), `PIPEDRIVE_OAUTH_…` | |
+| Dropbox, Box | `DROPBOX_OAUTH_…`, `BOX_OAUTH_…` | |
+| Telegram Bot, Trello, Shopify | none (only `APPROX_CONNECTOR_KEY`) | each person pastes a credential they create at the service (bot token; API key + token; store domain + Admin API token); it is verified before saving |
+| Custom MCP servers | none | any Streamable HTTP MCP server, plus one-tap DeepWiki, Context7 and Hugging Face presets; every server is verified with a real MCP handshake |
+
+The redirect URI for every OAuth provider is `https://approx-ai.vercel.app/api/connectors/oauth/callback`.
+Until a provider's variables are added, its card says **Not set up on this server** and cannot be connected.
