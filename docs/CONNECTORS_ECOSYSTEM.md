@@ -104,9 +104,9 @@ Servers published under the vendor's own registry namespace, found on 2026-12-06
 | AWS | — | Not supported as one-click (IAM keys); community MCP servers |
 | Azure, Cloudflare | — | Via MCP (vendor servers) |
 | Google Cloud | — | Planned |
-| GitHub, GitLab, Bitbucket, Linear, Notion, Asana, monday.com, ClickUp, Airtable, Trello, Figma, Canva, WordPress, Discord, Zoom, Slack, Dropbox, Box, Telegram, Shopify | Built in. **GitHub is Available** in production; Telegram, Trello and Shopify connect with a token you paste (Available); the rest need setup | — |
+| GitHub, GitLab, Bitbucket, Linear, Notion, Asana, monday.com, ClickUp, Airtable, Trello, Figma, Canva, WordPress, Discord, Zoom, Slack, Dropbox, Box, Telegram, Shopify | Built in. Telegram, Trello and Shopify connect with a token you paste (**Available**). All the OAuth ones, GitHub included, show **Not set up on this server** in production: their `*_OAUTH_CLIENT_ID` variables are not set | — |
 
-The production state of each connector comes from `GET /api/connectors`, and the verified production check is in the release report. Which OAuth apps exist in production is the server operator's choice; this document doesn't claim any that are missing.
+Production variables on 2026-12-06 (names only): `APPROX_CONNECTOR_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. So in production the Google connectors, the Google Workspace suite and the token connectors are **Available**. Every other OAuth connector, including the Microsoft 365 suite and GitHub, is **Not set up on this server**. Adding a provider's two variables in Vercel (steps in the app) makes it Available, with no code change.
 
 ## Tests
 
