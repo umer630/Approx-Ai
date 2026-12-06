@@ -291,6 +291,9 @@ function googleSection(msg, onCredential, { onReady = () => {}, divider = true }
         } });
       const width = Math.round(Math.min(400, Math.max(200, slot.clientWidth || 320)));
       google.accounts.id.renderButton(slot, { type: 'standard', theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular', logo_alignment: 'left', width });
+      // When Google's button frame has its size, hide Google's placeholder (styled by us because the CSP blocks Google's inline styles).
+      const watch = () => { const f = slot.querySelector('iframe'); if (f && f.getBoundingClientRect().height >= 30) { slot.classList.add('gis-ready'); return true; } return false; };
+      if (!watch()) { const mo = new MutationObserver(() => { if (watch()) mo.disconnect(); }); mo.observe(slot, { subtree: true, attributes: true, childList: true }); }
     } catch (e) { slot.replaceChildren(h('div', { class: 'small muted center' }, e.message)); }
   })();
   return wrap;

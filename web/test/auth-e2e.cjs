@@ -22,8 +22,18 @@ function idToken(claims) {
 // account chooser returning that credential (times > 1 simulates a duplicate callback).
 const FAKE_GIS = `window.google = { accounts: { id: {
   initialize(o) { window.__gis = o; },
-  renderButton(el, o) { window.__gisOpts = o; const b = document.createElement('button'); b.type = 'button'; b.id = 'gsi-btn';
-    b.textContent = 'Continue with Google'; b.style.cssText = 'height:40px;width:' + o.width + 'px'; el.append(b); },
+  renderButton(el, o) { window.__gisOpts = o;
+    // Google's real markup: an injected <style> and inline style attributes (both blocked by the site's CSP), a
+    // placeholder button with a 48-unit SVG logo + a duplicate accessible label, and a 0×0 iframe sized on load.
+    const st = document.createElement('style'); st.textContent = '.x{}'; document.head.append(st);
+    el.innerHTML = '<div class="S9gUrf-YoZ4jf" style="position: relative;"><div><div tabindex="0" role="button" id="gsi-btn" aria-labelledby="button-label" style="width:' + o.width + 'px">'
+      + '<div></div><div><div><svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.6l6.7-6.7C35.6 2.4 30.2 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.8 6C12.3 13.7 17.6 9.5 24 9.5z"/></svg></div>'
+      + '<span>Continue with Google</span><span id="button-label">Continue with Google. Opens in new tab</span></div></div></div>'
+      + '<iframe title="Sign in with Google Button"></iframe></div>';
+    const f = el.querySelector('iframe'); f.style.height = '0px'; f.style.width = '0px'; f.style.border = '0px';
+    el.querySelector('#gsi-btn').addEventListener('click', () => window.__onPlaceholderClick && window.__onPlaceholderClick());
+    window.__loadFrame = () => { f.style.height = '40px'; f.style.width = o.width + 'px'; };
+  },
 } } };
 window.__pick = (credential, times = 1) => { for (let i = 0; i < times; i++) window.__gis.callback({ credential }); };`;
 
@@ -53,19 +63,26 @@ window.__pick = (credential, times = 1) => { for (let i = 0; i < times; i++) win
   let p = await newPage();
   await p.goto(BASE + '/#/login', { waitUntil: 'networkidle' }); await p.waitForSelector('#gsi-btn');
   const gb = await p.locator('#gsi-btn').boundingBox(); const eb = await p.locator('#continue-email').boundingBox();
+  const logo = await p.locator('#gsi-btn svg').boundingBox();
+  ok('Google placeholder (CSP blocks Google\'s styles): compact 40px button, 18px logo, no duplicate label', Math.round(gb.height) === 40 && logo.width <= 20 && logo.height <= 20
+    && (await p.locator('#gsi-btn').innerText()).trim() === 'Continue with Google', JSON.stringify([gb, logo, await p.locator('#gsi-btn').innerText()]));
+  ok('Google card area stays compact (slot ≤ 44px tall)', (await p.locator('.google-slot').boundingBox()).height <= 44, JSON.stringify(await p.locator('.google-slot').boundingBox()));
   ok('two options: Continue with Google + Continue with Email', await visible(p, '#gsi-btn') && (await p.locator('#continue-email').textContent()) === 'Continue with Email');
   ok('Google button: official compact style (large=40px, rectangular, continue_with, logo left)', gb.height <= 44 && JSON.stringify(await p.evaluate(() => [window.__gisOpts.size, window.__gisOpts.text, window.__gisOpts.shape, window.__gisOpts.logo_alignment])) === '["large","continue_with","rectangular","left"]');
   ok('Email button matches: 40px tall, same width, mail icon', Math.round(eb.height) === 40 && Math.abs(eb.width - gb.width) <= 2 && await p.locator('#continue-email svg').count() === 1, JSON.stringify([eb, gb]));
   ok('no email form before choosing email', !(await visible(p, '#email')));
   ok('logo is small (≤ 48px)', (await p.locator('.auth-card .logo img').boundingBox()).width <= 48);
   await p.screenshot({ path: path.join(S, 'auth-1-choice.png') });
+  await p.evaluate(() => window.__loadFrame()); await p.waitForTimeout(100);
+  ok('Google\'s button frame rendered → placeholder hidden, slot still 40px', await p.locator('.google-slot.gis-ready').count() === 1 && !(await p.locator('#gsi-btn').isVisible())
+    && Math.round((await p.locator('.google-slot').boundingBox()).height) === 40, JSON.stringify(await p.locator('.google-slot').boundingBox()));
 
   // 2. Continue with Email opens the existing form in place; back returns to the options.
   await p.click('#continue-email');
   ok('email form opens with focus on Email', await visible(p, '#email') && await p.evaluate(() => document.activeElement?.id) === 'email');
   ok('email options: password, Forgot password, Create account, Have a code', await visible(p, '#password') && await visible(p, 'a[href="#/forgot"]') && await visible(p, 'a[href="#/signup"]') && await visible(p, 'a[href="#/verify"]'));
   await p.screenshot({ path: path.join(S, 'auth-2-email.png') });
-  await p.click('.auth-back'); ok('back to the two options', await visible(p, '#gsi-btn') && !(await visible(p, '#email')));
+  await p.click('.auth-back'); ok('back to the two options', await visible(p, '.google-slot') && !(await visible(p, '#email')));
 
   // 3. Email sign-up → verification code → signed in.
   const email = `auth_${Date.now()}@example.com`; const password = 'Approx42go';

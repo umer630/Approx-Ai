@@ -1462,3 +1462,17 @@ li.am-tagli { list-style: none; margin-bottom: 2px; }
 .auth-spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
 .auth-signing-in .auth-choice .btn.auth-method, .auth-signing-in .auth-choice .or, .auth-signing-in .auth-links { display: none; }
 :root[data-theme="dark"] .btn.auth-method { border-color: var(--line-strong); }
+
+/* Google's button: the site's CSP blocks the <style> Google's script injects, so its placeholder (shown until
+   Google's button frame renders) is styled here — a compact 40px button with an 18px logo, never a giant "G". */
+.google-slot { width: 100%; }
+.google-slot > div, .google-slot > div > div { width: 100%; }
+.google-slot [role="button"] { box-sizing: border-box; width: 100% !important; max-width: 400px; margin: 0 auto; height: 40px; display: flex; align-items: center; justify-content: center; position: relative;
+  border: 1px solid #dadce0; border-radius: 4px; background: #fff; color: #3c4043; font-size: 14px; font-weight: 500; cursor: pointer; overflow: hidden; }
+.google-slot [role="button"] > div { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; padding: 0 12px; }
+.google-slot [role="button"] svg { width: 18px !important; height: 18px !important; flex: none; }
+.google-slot [role="button"] > div > div:has(svg) { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: flex; }
+.google-slot [role="button"] span + span, .google-slot [role="button"] span[id] { display: none; }   /* duplicate label (still used by aria-labelledby) */
+.google-slot iframe { display: block; max-width: 100%; margin: 0 auto; }
+.google-slot.gis-ready [role="button"] { display: none; }   /* Google's real button frame has rendered */
+.google-slot [role="button"] > div:empty { display: none; }
