@@ -218,7 +218,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('returning user lands in the chat workspace', await p.locator('#prompt').count() === 1 && !p.url().includes('login'));
     const welcome = await p.locator('.welcome').innerText().catch(() => '');
     const h1 = await p.locator('.welcome h1').innerText().catch(() => '');
-    ok('welcome: "Peace be upon you, <first name>" (owner instruction), one centred line under the Approx mark', h1 === 'Peace be upon you, Owner' && await p.locator('.welcome .welcome-mark').count() === 1, h1);
+    ok('welcome: neutral time-of-day greeting with the first name, under the Approx mark', /^(Good (morning|afternoon|evening)|Hello), Owner$/.test(h1) && await p.locator('.welcome .welcome-mark').count() === 1, h1);
     await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
     const chip0 = await p.locator('#model-chip .sub').innerText().catch(() => ''); await p.keyboard.press('Escape'); await p.waitForTimeout(150);
     const set0 = JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings)));
@@ -947,7 +947,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
       && await qp.locator('.topbar [aria-label="Close incognito chat"]').count() === 1 && await qp.evaluate(() => getComputedStyle(document.querySelector('.composer')).borderStyle) === 'dashed');
     await shot(2);
     await qp.locator('.topbar [aria-label="Close incognito chat"]').tap(); await qp.waitForTimeout(200);
-    ok('Incognito closes back to the normal home', /Peace be upon you/.test(await qp.locator('#main').innerText()));
+    ok('Incognito closes back to the normal home', /(Good (morning|afternoon|evening)|Hello), /.test(await qp.locator('#main').innerText()) && await qp.locator('.topbar [aria-label="Close incognito chat"]').count() === 0);
     await qp.locator('[aria-label="Open menu"]').tap(); await qp.waitForTimeout(400);
     ok('Sidebar (screen 3): brand + search, items, Recents with icons, avatar, New chat', await qp.locator('#drawer .drawer-brand').isVisible() && await qp.locator('#drawer .recent-item .recent-icon').count() >= 1 && await qp.locator('#drawer .drawer-foot .drawer-new').isVisible());
     await shot(3);
