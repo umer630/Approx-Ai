@@ -1643,3 +1643,54 @@ a.cx-card.cx-plan { cursor: pointer; }
 @keyframes mx-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
 @keyframes mx-glow { 50% { transform: scale(1.25); opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .mx *, .ns-tagline { animation: none !important; transition: none !important; } }
+
+/* ---------------------------------------------------------------- Meeting panel (agents + audio bridge) */
+.ag-status.s-listening, .ag-status.s-joining { background: var(--green-soft); color: var(--green-2); border-color: color-mix(in srgb, var(--green) 35%, var(--line)); }
+.ag-status.s-thinking, .ag-status.s-speaking { color: var(--green-2); border-color: var(--green); }
+.ag-status.s-error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
+.ag-status.s-idle, .ag-status.s-unavailable { color: var(--muted); }
+.mp { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mp-opts { display: flex; flex-direction: column; gap: 6px; }
+.mp-opt { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); cursor: pointer; min-width: 0; }
+.mp-opt:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+.mp-opt.on { border-color: var(--green); background: var(--green-soft); }
+.mp-opt.off { cursor: default; }
+.mp-opt.off > .grow { color: var(--muted); }
+.mp-check { flex: none; width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid var(--line-strong); display: grid; place-items: center; font-size: 12px; font-weight: 700; color: transparent; }
+.mp-check svg { width: 14px; height: 14px; }
+.mp-opt.on .mp-check { background: var(--green); border-color: var(--green); color: var(--on-green); }
+.mp-agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.mp-agent { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mp-agent.muted { opacity: .7; }
+.mp-agent.s-thinking, .mp-agent.s-speaking { border-color: var(--green); }
+.mp-agent-head { display: flex; gap: 10px; align-items: flex-start; }
+.mp-name { font-weight: 600; overflow-wrap: anywhere; }
+.mp-voice { display: flex; align-items: center; gap: 4px; }
+.mp-voice svg { width: 14px; height: 14px; }
+.mp-activity { color: var(--muted); }
+.mp-caps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-cap { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.mp-cap svg { width: 12px; height: 12px; }
+.mp-cap.ok { color: var(--green-2); background: var(--green-soft); }
+.mp-cap.no { color: var(--muted); }
+.mp-agent-actions .btn.small { font-size: 12.5px; }
+.mp-bridge { display: flex; flex-direction: column; gap: 8px; }
+.mp-bridge-head { display: flex; align-items: center; gap: 8px; }
+.mp-bridge-head b { flex: 1; }
+.mp-conv { display: flex; flex-direction: column; gap: 8px; max-height: min(60vh, 560px); overflow-y: auto; padding: 4px 2px; overscroll-behavior: contain; }
+.mp-msg { max-width: 88%; padding: 9px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); overflow-wrap: anywhere; }
+.mp-msg.user { align-self: flex-end; background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 25%, var(--line)); }
+.mp-msg.heard { border-style: dashed; }
+.mp-msg.agent { align-self: flex-start; }
+.mp-msg.private { box-shadow: inset 3px 0 0 var(--navy); }
+.mp-msg.system { align-self: center; max-width: 100%; font-size: 12.5px; color: var(--muted); background: var(--surface-2); text-align: center; }
+.mp-who { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 13px; margin-bottom: 2px; }
+.mp-who svg { width: 13px; height: 13px; }
+.mp-private { display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--navy); }
+.mp-private svg { width: 11px; height: 11px; }
+.mp-text { white-space: pre-wrap; font-size: 14.5px; line-height: 1.45; }
+.mp-composer { display: flex; flex-direction: column; gap: 8px; }
+.mp-composer textarea { resize: vertical; min-height: 56px; }
+.mp-notes { display: flex; flex-direction: column; gap: 6px; }
+:root[data-theme="dark"] .mp-msg.private { box-shadow: inset 3px 0 0 var(--teal); }
+:root[data-theme="dark"] .mp-private { color: var(--teal); }

@@ -60,6 +60,7 @@ const routes = [
   [/^#\/docs-ai(?:\?(.*))?$/, (m) => shell(() => docs.docsAiPage(new URLSearchParams(m[1] || '')), { composer: false })],
   [/^#\/meetings$/, () => shell(() => agents.meetingsPage(), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)$/, (m) => shell(() => agents.meetingPage(m[1]), { composer: false })],
+  [/^#\/meetings\/(mtg_\w+)\/live$/, (m) => shell(() => agents.meetingPanelPage(m[1]), { composer: false })],
   [/^#\/settings\/agents$/, () => shell(() => agents.agentsPage({ fromSettings: true }), { composer: false })],
   [/^#\/settings\/meet(?:\?.*)?$/, () => shell(() => agents.meetSettingsPage(), { composer: false })],
   [/^#\/settings$/, () => shell(() => pages.settingsHome(), { composer: false })],

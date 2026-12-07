@@ -4,6 +4,7 @@
 import { api, invalidate, csrfToken } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, connectorErrorText } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
+import { createMeetingPanel } from './meetpanel.js';
 
 const page = (...kids) => h('div', { class: 'page st-page ag-page' }, ...kids);
 const label = (t) => h('div', { class: 'st-label' }, t);
@@ -351,10 +352,30 @@ export async function meetingsPage() {
   st = r1.status === 'fulfilled' ? r1.value : null; ms = r2.status === 'fulfilled' ? r2.value : { meetings: [] }; agents = r3.status === 'fulfilled' ? r3.value : [];
   const loadError = [r1, r2, r3].find((r) => r.status === 'rejected')?.reason;
   if (location.hash !== here) return;
-  const usable = agents.filter((a) => !a.disabled && ['ready', 'needs_attention'].includes(a.status) && a.permissions.meetings !== 'off');
   const link = h('input', { class: 'input', placeholder: 'https://meet.google.com/abc-defg-hij', 'aria-label': 'Google Meet link', inputmode: 'url' });
   const title = h('input', { class: 'input', placeholder: 'Title (optional)', maxlength: '120', 'aria-label': 'Meeting title' });
-  const agentSel = h('select', { class: 'input', 'aria-label': 'Agent' }, h('option', { value: '' }, 'No agent'), usable.map((a) => h('option', { value: a.id }, a.name)));
+  // Agents for the meeting panel: tap to choose (in order; the first one also becomes the meeting assistant). Prepared agents
+  // whose meeting permission is "off" are listed with a one-tap "Allow in meetings" instead of being hidden.
+  const picked = [];
+  const ready = agents.filter((a) => !a.disabled && ['ready', 'needs_attention'].includes(a.status));
+  const pickBox = h('div', { class: 'mp-opts', id: 'meet-agents', role: 'group', 'aria-label': 'Agents' });
+  const startLabel = () => (picked.length ? `Start meeting with ${picked.length} agent${picked.length > 1 ? 's' : ''}` : 'Start meeting');
+  const drawPicker = () => {
+    pickBox.replaceChildren(...ready.map((a) => {
+      const allowed = a.permissions.meetings !== 'off'; const n = picked.indexOf(a.id) + 1;
+      const o = h('div', allowed ? { class: `mp-opt${n ? ' on' : ''}`, role: 'checkbox', tabindex: '0', 'aria-checked': String(!!n), 'data-agent': a.id } : { class: 'mp-opt off', 'data-agent': a.id },
+        h('span', { class: 'mp-check' }, n ? String(n) : icon('check')), agentIcon(a), h('span', { class: 'grow' }, a.name, allowed ? null : h('span', { class: 'small muted' }, ' · Not allowed in meetings')),
+        allowed ? null : h('button', { class: 'btn small', type: 'button', 'data-allow': a.id, onclick: async (e) => {
+          e.stopPropagation(); e.currentTarget.disabled = true;
+          try { const r = await api(`/api/agents/${a.id}`, { method: 'PATCH', body: { permissions: { meetings: 'ask' } } }); Object.assign(a, r.agent || {}); a.permissions = { ...a.permissions, meetings: 'ask' }; drawPicker(); }
+          catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+        } }, 'Allow in meetings'));
+      const toggle = () => { if (!allowed) return; const i = picked.indexOf(a.id); if (i >= 0) picked.splice(i, 1); else if (picked.length < 8) picked.push(a.id); else toast('Up to 8 agents can take part in one meeting.'); drawPicker(); };
+      o.addEventListener('click', toggle); o.addEventListener('keydown', (e) => { if (e.target === o && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); toggle(); } });
+      return o;
+    }));
+    if (!add.disabled) add.textContent = startLabel();
+  };
   const hint = h('div', { class: 'small muted' });
   // Checked here as you type (the same rule the server applies again when the meeting is linked).
   const check = () => {
@@ -373,39 +394,57 @@ export async function meetingsPage() {
     const ml = meetLink(link.value);
     if (!ml) { msg.className = 'alert error'; msg.textContent = 'That isn’t a Google Meet link. Paste a link like https://meet.google.com/abc-defg-hij.'; link.focus(); return; }
     msg.className = 'hidden';
+    if (picked.length) return startWithAgents(ml);
     add.disabled = true; add.classList.add('loading'); add.textContent = 'Opening Google Meet…';
     try {
       fetch('/api/meetings', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() || '' },
-        body: JSON.stringify({ url: ml.url, title: title.value.trim() || undefined, agent_id: agentSel.value || undefined }) }).catch(() => {});
+        body: JSON.stringify({ url: ml.url, title: title.value.trim() || undefined }) }).catch(() => {});
     } catch { /* recording the meeting is optional */ }
     try { openGoogleMeet(ml.url); }
     catch {
-      add.disabled = false; add.classList.remove('loading'); add.textContent = 'Start meeting';
+      add.disabled = false; add.classList.remove('loading'); add.textContent = startLabel();
       msg.className = 'alert error'; msg.textContent = 'Your browser didn’t open Google Meet.';
     }
     // If the page is still here after a moment (navigation blocked), offer a plain link the person can tap.
     setTimeout(() => {
       if (document.visibilityState === 'hidden') return;
-      add.disabled = false; add.classList.remove('loading'); add.textContent = 'Start meeting';
+      add.disabled = false; add.classList.remove('loading'); add.textContent = startLabel();
       fallback.className = 'small'; fallback.replaceChildren('Google Meet didn’t open? ', h('a', { href: ml.url, rel: 'noopener noreferrer', id: 'meet-fallback' }, 'Open Google Meet'));
     }, 2500);
   } }, 'Start meeting');
+  // With agents: Google Meet opens in a NEW tab (synchronously, inside the click, so pop-up blockers allow it) and this tab
+  // becomes the meeting panel, where the agents take part. If the new tab is blocked, the panel still opens with a link.
+  async function startWithAgents(ml) {
+    const win = window.open(ml.url, '_blank', 'noopener');
+    add.disabled = true; add.classList.add('loading'); add.textContent = 'Starting the agents…';
+    try {
+      const r = await api('/api/meetings', { method: 'POST', body: { url: ml.url, title: title.value.trim() || undefined, agent_ids: picked } });
+      if (!win) toast('Your browser blocked the new Google Meet tab — use “Open Google Meet” on the panel.');
+      go(`#/meetings/${r.meeting.id}/live`);
+    } catch (e) {
+      add.disabled = false; add.classList.remove('loading'); add.textContent = startLabel();
+      msg.className = 'alert error'; msg.textContent = e.message;
+    }
+  }
   const save = h('button', { class: 'btn block', type: 'button', onclick: async () => {
     if (!meetLink(link.value)) { msg.className = 'alert error'; msg.textContent = 'That isn’t a Google Meet link. Paste a link like https://meet.google.com/abc-defg-hij.'; return; }
     save.disabled = true;
     try {
-      const r = await api('/api/meetings', { method: 'POST', body: { url: meetLink(link.value).url, title: title.value.trim() || undefined, agent_id: agentSel.value || undefined } });
-      go(`#/meetings/${r.meeting.id}`);
+      const r = await api('/api/meetings', { method: 'POST', body: { url: meetLink(link.value).url, title: title.value.trim() || undefined, agent_ids: picked.length ? picked : undefined } });
+      go(picked.length ? `#/meetings/${r.meeting.id}/live` : `#/meetings/${r.meeting.id}`);
     } catch (e) { toast(e.message); save.disabled = false; }
   } }, 'Link without opening');
   const connected = !!st?.capabilities?.google_account_connected?.available;
   link.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+  drawPicker();
   setMain(page(
     loadError ? h('div', { class: 'alert warn' }, `Some meeting details couldn’t be loaded (${loadError.message || 'network error'}). You can still start a meeting.`) : null,
     connected ? null : h('div', { class: 'alert warn' }, 'Starting a meeting works without this. To let Approx read participants and transcripts, connect a Google account in ', h('a', { href: '#/settings/meet' }, 'Settings → Google Meet'), '.'),
     label('Link a meeting'),
     h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', {}, 'Google Meet link'), link, hint), h('div', { class: 'field' }, h('label', {}, 'Title'), title),
-      h('div', { class: 'field' }, h('label', {}, 'Agent'), agentSel, usable.length ? null : h('span', { class: 'small muted' }, 'No prepared agent may assist with meetings yet. Create a Meeting Assistant in ', h('a', { href: '#/agents/new' }, 'Agents'), '.')), msg, add, fallback, save),
+      h('div', { class: 'field' }, h('label', {}, 'Agents (optional)'), ready.length ? pickBox : null,
+        ready.length ? h('span', { class: 'small muted' }, 'Chosen agents take part in this tab’s meeting panel, where you can type or talk to them. They do not join the Google Meet call itself.')
+          : h('span', { class: 'small muted' }, 'No prepared agents yet. Create one in ', h('a', { href: '#/agents/new' }, 'Agents'), '.')), msg, add, fallback, save),
     label('Meetings'),
     ms.meetings.length ? group(ms.meetings.map((m) => h('a', { class: 'st-row', href: `#/meetings/${m.id}` }, icon('meet'),
       h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, m.title), h('span', { class: 'st-sub' }, `${m.meeting_code}${m.agent ? ` · ${m.agent.name}` : ''} · ${fmtTime(m.created_at)}`)),
@@ -475,6 +514,7 @@ export async function meetingPage(id) {
     m.error ? h('div', { class: 'alert warn' }, m.error) : null,
     h('div', { class: 'row-gap ag-actions' },
       h('a', { class: 'btn primary', href: meetLink(m.meet_url)?.url || m.meet_url, rel: 'noopener noreferrer', id: 'meet-open', onclick: (e) => { if (openGoogleMeet(m.meet_url)) e.preventDefault(); } }, icon('meet'), 'Open Google Meet'),
+      h('a', { class: 'btn', href: `#/meetings/${id}/live`, id: 'meet-panel' }, icon('bot'), 'Meeting panel'),
       ctrl(c.start, 'play', 'Start assistant', async () => { if (await startConsent()) await act('start', { consent: true }); }),
       ctrl(c.pause, 'pause', 'Pause', () => act('pause')), ctrl(c.resume, 'play', 'Resume', () => act('resume'), 'primary'), ctrl(c.stop, 'stop', 'Stop', () => act('stop')),
       ctrl(true, 'refresh', 'Check Google Meet', () => api(`/api/meetings/${id}/sync`, { method: 'POST' }).then(() => meetingPage(id))),
@@ -504,6 +544,18 @@ export async function meetingPage(id) {
     const t = setTimeout(async () => { if (location.hash !== here) return; try { await api(`/api/meetings/${id}/sync`, { method: 'POST' }); } catch { /* shown on the page next time */ } if (location.hash === here) meetingPage(id); }, 30_000);
     window.addEventListener('hashchange', () => clearTimeout(t), { once: true });
   }
+}
+// ================================================================== Meeting panel (agents + optional audio bridge)
+export async function meetingPanelPage(id) {
+  const here = location.hash;
+  setHeaderTitle('Meeting panel'); setHeaderBack(`#/meetings/${id}`);
+  const meetBtn = h('a', { class: 'btn small', id: 'mp-meet-open', target: '_blank', rel: 'noopener noreferrer', hidden: true }, icon('meet'), 'Open Google Meet');
+  const panel = createMeetingPanel({ id, alive: alive(here), onMeeting: (m) => {
+    if (location.hash !== here) return;
+    setHeaderTitle(m.title);
+    if (m.meet_url && meetBtn.hidden) { meetBtn.href = meetLink(m.meet_url)?.url || m.meet_url; meetBtn.hidden = false; }
+  } });
+  setMain(page(h('div', { class: 'row-gap ag-actions' }, meetBtn, h('a', { class: 'btn small', href: `#/meetings/${id}` }, icon('info'), 'Meeting details')), panel));
 }
 // The transcript as Google Meet returned it (speaker + text), loaded on demand, with retry and honest empty states.
 function transcriptBox(id) {
