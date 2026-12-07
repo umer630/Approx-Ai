@@ -1,0 +1,13 @@
+{
+  "name": "approx-voice-worker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Approx Voice Rooms worker: joins LiveKit rooms as the meeting's agents, transcribes each person's own audio track and speaks agent replies in their voices.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.mjs", "test": "node --test test/*.test.mjs" },
+  "dependencies": {
+    "@livekit/rtc-node": "1.2.3"
+  }
+}
