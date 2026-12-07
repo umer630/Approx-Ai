@@ -11,6 +11,7 @@ import { recordCheck, lastCheck } from '../capchecks.js';
 import { complete } from '../engine.js';
 import { agentSystem, logAction, preferredModel } from '../agents.js';
 import { activity, normalizeUsage, providerLabel } from '../activity.js';
+import { addAgents, MAX_AGENTS } from './meetagents.js';
 
 const J = (x, d) => { try { return JSON.parse(x); } catch { return d; } };
 const LIVE_AUDIO_REASON = 'Not supported: Google offers no supported API that lets a third-party agent hear meeting audio (the Meet Media API is being shut down on 15 January 2027).';
@@ -126,6 +127,10 @@ export function registerMeetRoutes(r) {
     await rateLimit(`meet-link:${u.id}`, 60, 3600_000);
     const b = await readJson(req);
     const { code, url } = parseMeetLink(b.url);
+    // Several agents for the meeting panel (agent_ids, in the order chosen); the first is also the meeting's agent.
+    const many = Array.isArray(b.agent_ids) ? [...new Set(b.agent_ids.map(String))] : null;
+    if (many && many.length > MAX_AGENTS) throw bad(`A meeting can have at most ${MAX_AGENTS} agents.`);
+    if (many?.length && !b.agent_id) b.agent_id = many[0];
     const agent = b.agent_id ? await agentOf(u.id, b.agent_id) : null;
     if (b.agent_id && !agent) throw notFound('Agent not found');
     if (agent && J(agent.permissions, {}).meetings === 'off') throw new HttpError(403, 'agent_permission_denied', `${agent.name} is not allowed to assist with meetings. Change this in Settings → Agents → Permissions.`);
@@ -138,6 +143,9 @@ export function registerMeetRoutes(r) {
     await run('INSERT INTO meetings (id,user_id,agent_id,meet_url,meeting_code,title,space_name,status,error,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       id, u.id, agent?.id || null, url, code, title, space?.name || null, 'linked', note, t, t);
     if (agent) await logAction(agent.id, u.id, 'meeting.linked', { meeting: id, code });
+    if (many?.length) {
+      try { await addAgents(u, await one('SELECT * FROM meetings WHERE id = ?', id), many); } catch (e) { await run('DELETE FROM meetings WHERE id = ?', id); throw e; }
+    }
     sendJson(res, 201, { meeting: meetingView(await one('SELECT * FROM meetings WHERE id = ?', id), agent) });
   });
   r.get('/api/meetings/:id', async (req, res, ctx, p) => {

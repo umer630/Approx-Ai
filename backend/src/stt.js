@@ -26,13 +26,13 @@ const reason = (status, body) => {
 };
 
 /** @returns {Promise<{text: string}>} */
-export async function transcribe(audio, mime, { language = 'auto', signal } = {}) {
+export async function transcribe(audio, mime, { language = 'auto', signal, names = [] } = {}) {
   const be = sttBackend();
   if (!be) throw new HttpError(503, 'voice_unavailable', 'Voice transcription is not configured on this server.');
   if (!audio?.length) throw new HttpError(400, 'empty_audio', 'The recording is empty.');
   const errs = [];
   for (const model of be.models) {
-    try { return await once(be, model, audio, mime, language, signal); } catch (e) {
+    try { return await once(be, model, audio, mime, language, signal, names); } catch (e) {
       errs.push(e);
       if (!(e instanceof HttpError) || !/^(429|404)$/.test(String(e.extra?.upstream_status))) throw e;
     }
@@ -40,11 +40,12 @@ export async function transcribe(audio, mime, { language = 'auto', signal } = {}
   throw errs.find((e) => e.extra?.upstream_status === 429) || errs[errs.length - 1];
 }
 
-async function once(be, model, audio, mime, language, signal) {
+async function once(be, model, audio, mime, language, signal, names = []) {
   const timeout = AbortSignal.timeout(45_000);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const lang = language === 'ur' ? ' The speech is most likely Urdu; write Urdu in Urdu script.' : language === 'en' ? ' The speech is most likely English.' : '';
-  const instruction = `Transcribe the speech in this audio exactly as spoken, in the language spoken.${lang} Return only the transcript text, with normal punctuation, no labels, timestamps or commentary. If the audio contains no intelligible speech, return exactly ${NO_SPEECH}.`;
+  const hint = names.length ? ` Names that may be spoken (spell them exactly like this when you hear them): ${names.slice(0, 20).join(', ')}.` : '';
+  const instruction = `Transcribe the speech in this audio exactly as spoken, in the language spoken.${lang}${hint} Return only the transcript text, with normal punctuation, no labels, timestamps or commentary. If the audio contains no intelligible speech, return exactly ${NO_SPEECH}.`;
   let r;
   try {
     r = await fetch(`${be.url}/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', signal: sig,

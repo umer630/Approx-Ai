@@ -959,6 +959,28 @@ async function migrate(c) {
     }
     await apply('2026-11-lala-verify', stmts);
   }
+  if (!applied.has('2027-07-meeting-panel')) {
+    // Multi-agent meeting panel (Option C, Google Meet mode): several agents per meeting, each with its own role, status
+    // and controls, and one shared conversation (typed, or heard through the host's audio bridge with its speaker and
+    // source). Additive only: new tables and nullable columns.
+    const stmts = [
+      { sql: `CREATE TABLE IF NOT EXISTS meeting_agents (
+        id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, role TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'initializing',
+        activity TEXT NOT NULL DEFAULT '', error TEXT, muted INTEGER NOT NULL DEFAULT 0, replies_enabled INTEGER NOT NULL DEFAULT 1,
+        initialized_at INTEGER, removed_at INTEGER, lock_until INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_meeting_agents ON meeting_agents(meeting_id, created_at)' },
+      { sql: `CREATE TABLE IF NOT EXISTS meeting_messages (
+        id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('user','agent','system')), agent_id TEXT, to_agent_id TEXT, content TEXT NOT NULL, model TEXT,
+        speaker_name TEXT, source TEXT, answered_at INTEGER, created_at INTEGER NOT NULL)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_meeting_messages ON meeting_messages(meeting_id, created_at)' },
+    ];
+    for (const [col, type] of [['notes', 'TEXT'], ['ended_at', 'INTEGER'], ['panel_lock', 'INTEGER NOT NULL DEFAULT 0']]) {
+      if (!(await hasColumn(c, 'meetings', col))) stmts.push({ sql: `ALTER TABLE meetings ADD COLUMN ${col} ${type}` });
+    }
+    await apply('2027-07-meeting-panel', stmts);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);
