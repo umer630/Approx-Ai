@@ -31,11 +31,17 @@ export async function fallbackProbe() {
   let last = null; try { last = row?.verified_detail ? JSON.parse(row.verified_detail) : null; } catch { last = null; }
   if (!row?.last_health_check || Date.now() - row.last_health_check > 10 * 60_000) {
     await registryUpsert('gaga-1.5', { display_name: 'Gaga 1.5', provider: 'external', last_health_check: Date.now() });   // claim the slot first
-    const t0 = Date.now();
-    try {
-      const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply exactly with: GAGA_15_OK' }] });
-      last = { ok: out.text.includes('GAGA_15_OK'), ms: Date.now() - t0, at: Date.now() };
-    } catch (e) { last = { ok: false, ms: Date.now() - t0, at: Date.now(), error: e.code || 'error' }; }
+    // One retry: a single slow or failed call (e.g. the first one after a cold start) must not mark the fallback
+    // unhealthy for the next 10 minutes. Both attempts failing is a real failure.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const t0 = Date.now();
+      try {
+        const out = await streamCompletion({ model: m, mode: 'low', messages: [{ role: 'user', content: 'Reply exactly with: GAGA_15_OK' }] });
+        last = { ok: out.text.includes('GAGA_15_OK'), ms: Date.now() - t0, at: Date.now(), attempts: attempt };
+      } catch (e) { last = { ok: false, ms: Date.now() - t0, at: Date.now(), error: e.code || 'error', attempts: attempt }; }
+      if (last.ok) break;
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 1000));
+    }
     // Real image check: a generated red square; the model must name the colour (it can only if it sees the pixels).
     if (last.ok) {
       const tv = Date.now();
