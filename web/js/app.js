@@ -1,7 +1,7 @@
 import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache, onSessionEnded } from './api.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
-import { firstName } from './greeting.js';
+import { greeting } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
@@ -879,7 +879,7 @@ function openChatMenu() {
 function renderMessages() {
   const list = h('div', { class: 'messages', id: 'messages' });
   if (!state.messages.length) {
-    const n = firstName({ displayName: state.user.display_name, email: state.user.email });
+    const g = greeting({ displayName: state.user.display_name, email: state.user.email });
     list.classList.add('empty');
     if (state.temporary) {
       // Incognito chat (reference screen 2): label under the header, ghost mark, what it means, Learn more.
@@ -890,7 +890,7 @@ function renderMessages() {
       // Welcome (reference screen 1): the Approx mark and one greeting line, centred.
       // In an Approx Code thread the companion is the sleeping cat; everywhere else the Approx mark.
       list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
-        h('h1', { class: 'greet' }, `Peace be upon you${n ? `, ${n}` : ''}`),
+        h('h1', { class: 'greet' }, g.title),
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }
   }

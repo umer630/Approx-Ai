@@ -51,7 +51,7 @@ const VIEWS = {
       h('div', { class: 'stats' }, stat('Active keys', o.active_keys), stat('API requests (24h)', o.requests_24h), stat('Errors (24h)', o.errors_24h),
         stat('Quota left this hour', `${o.usage.window.remaining}/${o.usage.window.limit}`, `Cycle renews ${new Date(o.usage.cycle.renews_at).toLocaleDateString()}`)),
       h('h3', {}, 'Platform versions'), h('div', { class: 'card small' }, Object.entries(o.versions).map(([k, v]) => h('div', {}, h('b', {}, k), ': ', v))),
-      h('h3', {}, 'Quick start'), h('pre', { class: 'block' }, `curl ${ORIGIN}/api/v1/chat/completions \\\n  -H "Authorization: Bearer $APPROX_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"nick-4.8","mode":"low","messages":[{"role":"user","content":"Salam! Introduce yourself."}]}'`));
+      h('h3', {}, 'Quick start'), h('pre', { class: 'block' }, `curl ${ORIGIN}/api/v1/chat/completions \\\n  -H "Authorization: Bearer $APPROX_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"nick-4.8","mode":"low","messages":[{"role":"user","content":"Hello! Introduce yourself."}]}'`));
   },
   async keys(m) {
     const r = await api('/api/developer/keys');

@@ -1185,11 +1185,11 @@ public class MainActivity extends Activity {
         w.setGravity(Gravity.CENTER_HORIZONTAL);
         w.setPadding(dp(4), dp(36), dp(4), 0);
         w.addView(logo(52));
-        boolean returning = "1".equals(store.get("seen", ""));
         store.put("seen", "1");
-        // Owner instruction: one greeting line, "Peace be upon you, <first name>" (same as the web app).
-        String gn = Greeting.firstName(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"));
-        String[] g = { gn.isEmpty() ? "Peace be upon you" : "Peace be upon you, " + gn, "" };
+        // Neutral, local-time greeting with the signed-in person's first name (same rules as the web app).
+        String[] g = Greeting.of(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"),
+            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY));
+        g[1] = "";
         TextView h = text(g[0], 26, TEXT, true);
         h.setGravity(Gravity.CENTER);
         add(w, h, 14);

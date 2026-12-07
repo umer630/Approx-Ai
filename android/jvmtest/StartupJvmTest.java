@@ -28,24 +28,20 @@ public class StartupJvmTest {
         r = ServerConfig.resolve("", "", "");
         eq(r[0], "", "unconfigured build has no server (build.sh refuses to produce one)");
 
-        String[] g = Greeting.of("Umer Khan", "u@x.com", 10, false, 0);
-        eq(g[0], "Good morning, Umer", "greeting uses first name");
+        String[] g = Greeting.of("Umer Khan", "u@x.com", 10);
+        eq(g[0], "Good morning, Umer", "greeting uses the profile first name");
         eq(g[1], "How can I help you today?", "plain subtitle");
-        eq(Greeting.of("Umer", "", 14, true, 3)[0], "Good afternoon, Umer", "afternoon");
-        eq(Greeting.of("Umer", "", 22, true, 5)[0], "Good evening, Umer", "late evening: no night-owl line");
-        eq(Greeting.of("Umer", "", 2, true, 7)[0], "Good evening, Umer", "after midnight: plain");
-        eq(Greeting.of("Umer", "", 9, true, 1)[1], "How can I help you today?", "subtitle never rotates");
-        eq(Greeting.of("", "uq866108@gmail.com", 23, true, 0)[0], "Good evening", "random handle is not used as a name");
-        // Approved rotating greetings (same 10 as the web app), first name filled in, no name → no ", Name".
-        eq(String.valueOf(Greeting.GREETINGS.length), "10", "10 approved greetings");
-        eq(Greeting.rotating("Umer Khan", "", 0)[0], "Welcome back, Umer", "greeting 1");
-        eq(Greeting.rotating("Umer", "", 3)[0], "What can we build today, Umer?", "greeting 4");
-        eq(Greeting.rotating("Umer", "", 3)[1], "", "a question greeting has no extra subtitle");
-        eq(Greeting.rotating("Umer", "", 5)[1], "How can I help you today?", "statement greeting keeps the subtitle");
-        eq(Greeting.rotating("", "uq866108@gmail.com", 9)[0], "What\u2019s on your mind?", "no usable name: name part left out");
-        eq(Greeting.rotating("", "", 0)[0], "Welcome back", "no name at all");
-        eq(String.valueOf(Greeting.SESSION_INDEX >= 0 && Greeting.SESSION_INDEX < 10), "true", "session pick in range");
-        for (int i = 0; i < 10; i++) if (Greeting.rotating("Umer", "", i)[0].contains("Peace be upon you")) throw new AssertionError("old greeting");
+        eq(Greeting.of("Umer", "", 14)[0], "Good afternoon, Umer", "afternoon");
+        eq(Greeting.of("Sara Ali", "", 18)[0], "Good evening, Sara", "evening, any name (none hardcoded)");
+        eq(Greeting.of("Umer", "", 23)[0], "Hello, Umer", "late night: Hello");
+        eq(Greeting.of("Umer", "", 2)[0], "Hello, Umer", "after midnight: Hello");
+        eq(Greeting.of("", "", 5)[0], "Good morning", "05:00 boundary, no name");
+        eq(Greeting.of("", "uq866108@gmail.com", 12)[0], "Good afternoon", "random handle is not used as a name");
+        eq(Greeting.of("", "", 22)[0], "Hello", "22:00 boundary");
+        for (int hr = 0; hr < 24; hr++) {
+            String t = Greeting.of("Umer", "", hr)[0];
+            if (!t.matches("(Good morning|Good afternoon|Good evening|Hello), Umer")) throw new AssertionError("non-neutral greeting at " + hr + ": " + t);
+        }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);
     }

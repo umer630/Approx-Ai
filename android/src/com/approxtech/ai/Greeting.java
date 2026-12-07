@@ -18,31 +18,17 @@ public final class Greeting {
 
     private static String cap(String s) { return s.isEmpty() ? s : s.substring(0, 1).toUpperCase() + s.substring(1); }
 
-    /** Plain, state-based greeting: time of day + name. No invented moods or personality lines.
+    /** The home greeting: neutral, based ONLY on the local time, with the signed-in person's own first name.
+     *  No religious, cultural or ethnicity-based phrases. Same rules as web/js/greeting.js.
+     *  05–11 Good morning · 12–16 Good afternoon · 17–21 Good evening · 22–04 Hello.
      *  @return {title, subtitle} */
-    public static String[] of(String displayName, String email, int hour, boolean returning, long day) {
+    public static String[] of(String displayName, String email, int hour) {
         String n = firstName(displayName, email);
-        String you = n.isEmpty() ? "" : ", " + n;
-        String title = hour >= 5 && hour < 12 ? "Good morning" + you : hour >= 12 && hour < 17 ? "Good afternoon" + you : "Good evening" + you;
-        return new String[]{title, "How can I help you today?"};
+        return new String[]{timeGreeting(hour) + (n.isEmpty() ? "" : ", " + n), "How can I help you today?"};
     }
 
-    private static String pick(int k, String... opts) { return opts[k % opts.length]; }
-
-    /** The approved greetings — identical to GREETINGS in web/js/greeting.js. {name} = the person's first name. */
-    public static final String[] GREETINGS = {
-        "Welcome back, {name}", "Good to see you, {name}", "Ready when you are, {name}", "What can we build today, {name}?",
-        "What are we working on today, {name}?", "Let\u2019s get started, {name}", "How can I help today, {name}?",
-        "Your workspace is ready, {name}", "Let\u2019s make something great, {name}", "What\u2019s on your mind, {name}?",
-    };
-    /** Picked once per app start (process), never stored: the greeting may change on the next open, nothing else does. */
-    public static final int SESSION_INDEX = new java.util.Random().nextInt(GREETINGS.length);
-
-    /** @return {title, subtitle}; subtitle is empty when the greeting is already a question. */
-    public static String[] rotating(String displayName, String email, int index) {
-        String n = firstName(displayName, email);
-        String tpl = GREETINGS[((index % GREETINGS.length) + GREETINGS.length) % GREETINGS.length];
-        String title = n.isEmpty() ? tpl.replaceFirst(",? ?\\{name\\}", "") : tpl.replace("{name}", n);
-        return new String[]{title, title.endsWith("?") ? "" : "How can I help you today?"};
+    public static String timeGreeting(int hour) {
+        int h = ((hour % 24) + 24) % 24;
+        return h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : h >= 17 && h < 22 ? "Good evening" : "Hello";
     }
 }
