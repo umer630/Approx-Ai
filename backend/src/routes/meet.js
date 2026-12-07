@@ -38,7 +38,7 @@ function meetingView(m, agent) {
     created_at: m.created_at, updated_at: m.updated_at, checked_at: m.checked_at || null };
 }
 async function ownMeeting(uid, id) {
-  const m = await one('SELECT * FROM meetings WHERE id = ? AND user_id = ?', id, uid);
+  const m = await one("SELECT * FROM meetings WHERE id = ? AND user_id = ? AND COALESCE(kind, 'google_meet') = 'google_meet'", id, uid);
   if (!m) throw notFound('Meeting not found');
   return m;
 }
@@ -76,8 +76,8 @@ export function registerMeetRoutes(r) {
     const def = connectorDef('google-meet'); const app = oauthApp(def);
     const acc = await one('SELECT status, account_label, scopes, created_at, expires_at FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, 'google-meet');
     const test = await lastCheck(`meet:${u.id}`);
-    const linked = (await one('SELECT COUNT(*) n FROM meetings WHERE user_id = ?', u.id)).n;
-    const tx = (await one("SELECT COUNT(*) n FROM meetings WHERE user_id = ? AND transcript_status = 'available'", u.id)).n;
+    const linked = (await one("SELECT COUNT(*) n FROM meetings WHERE user_id = ? AND COALESCE(kind, 'google_meet') = 'google_meet'", u.id)).n;
+    const tx = (await one("SELECT COUNT(*) n FROM meetings WHERE user_id = ? AND transcript_status = 'available' AND COALESCE(kind, 'google_meet') = 'google_meet'", u.id)).n;
     const connected = acc?.status === 'connected';
     const testOk = connected && !!test?.ok && (!acc || test.checked_at >= acc.created_at);
     sendJson(res, 200, {
@@ -112,7 +112,7 @@ export function registerMeetRoutes(r) {
   // Live Meetings (Approx Work)
   r.get('/api/meetings', async (req, res, ctx) => {
     const u = requireUser(ctx);
-    const rows = await all('SELECT * FROM meetings WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', u.id);
+    const rows = await all("SELECT * FROM meetings WHERE user_id = ? AND COALESCE(kind, 'google_meet') = 'google_meet' ORDER BY created_at DESC LIMIT 100", u.id);
     const agents = Object.fromEntries((await all('SELECT * FROM agents WHERE user_id = ?', u.id)).map((a) => [a.id, a]));
     sendJson(res, 200, { meetings: rows.map((m) => meetingView(m, agents[m.agent_id])) });
   });

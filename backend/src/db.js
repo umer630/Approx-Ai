@@ -981,6 +981,24 @@ async function migrate(c) {
     }
     await apply('2027-07-meeting-panel', stmts);
   }
+  if (!applied.has('2027-08-voice-rooms')) {
+    // Approx Voice Rooms (Plan A): a voice room is a meetings row with kind 'voice_room' (its agents, conversation, notes
+    // and voices reuse the meeting panel), plus who may join (members, each with their own consent) and when each agent's
+    // participant was last seen in the LiveKit room by the voice worker. Additive only.
+    const stmts = [
+      { sql: `CREATE TABLE IF NOT EXISTS voice_room_members (
+        meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL DEFAULT 'guest' CHECK (role IN ('owner','guest')), consent_at INTEGER, joined_at INTEGER, seen_at INTEGER,
+        created_at INTEGER NOT NULL, PRIMARY KEY (meeting_id, user_id))` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_voice_room_members_user ON voice_room_members(user_id, created_at)' },
+    ];
+    for (const [col, type] of [['kind', "TEXT NOT NULL DEFAULT 'google_meet'"], ['room_name', 'TEXT'], ['join_code', 'TEXT']]) {
+      if (!(await hasColumn(c, 'meetings', col))) stmts.push({ sql: `ALTER TABLE meetings ADD COLUMN ${col} ${type}` });
+    }
+    if (!(await hasColumn(c, 'meeting_agents', 'in_room_at'))) stmts.push({ sql: 'ALTER TABLE meeting_agents ADD COLUMN in_room_at INTEGER' });
+    stmts.push({ sql: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_meetings_join_code ON meetings(join_code) WHERE join_code IS NOT NULL' });
+    await apply('2027-08-voice-rooms', stmts);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

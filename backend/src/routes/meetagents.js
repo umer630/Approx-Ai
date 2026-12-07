@@ -22,6 +22,12 @@ const BUDGET_MS = 48_000;                 // stay inside one serverless request;
 export const NOT_IN_MEET = 'Not supported: your agents work in the Approx meeting panel beside the call. They are not participants in Google Meet.';
 export const NO_LIVE_AUDIO = 'Off: start the audio bridge to talk with your agents by voice through your Approx tab.';
 export const BRIDGE_AUDIO = 'On, through the audio bridge: agents are heard through the Approx tab you present in Meet, and the tab listens to your microphone and the shared call audio.';
+// Voice rooms (Plan A): the agents are real participants in the Approx voice room (LiveKit), joined by the voice worker.
+export const ROOM_PRESENCE_MS = 30_000;
+export const isRoom = (m) => m?.kind === 'voice_room';
+const IN_ROOM = 'In the voice room: the voice worker joined this agent as a participant, so it hears people and speaks in its own voice.';
+const NOT_IN_ROOM = 'Not in the voice room right now: the voice worker has not joined this agent (it joins within a few seconds when the voice service is running).';
+const ROOM_LIMITS = 'This is an Approx voice room. Agents join it as participants through the Approx voice service; each person is heard on their own microphone and identified by their Approx account. It is not a Google Meet call.';
 // Strictly increasing timestamps for rows written by this instance, so creation order is kept even within one millisecond.
 let lastTick = 0;
 const tick = () => (lastTick = Math.max(now(), lastTick + 1));
@@ -59,6 +65,7 @@ function unusable(a) {
 // ---------------------------------------------------------------- views
 function maView(ma, a, m, { bridge = false, voice = null } = {}) {
   const live = ACTIVE.includes(ma.status) && !ma.removed_at && !m.ended_at;
+  const inRoom = isRoom(m) && live && !!ma.in_room_at && now() - ma.in_room_at < ROOM_PRESENCE_MS;
   return {
     id: ma.id, agent_id: ma.agent_id, name: a?.name || 'Agent', icon: a?.icon || 'bot', type: a?.type || null, role: ma.role,
     status: ma.removed_at ? 'unavailable' : ma.status, activity: ma.activity, error: ma.error, voice,
@@ -67,8 +74,13 @@ function maView(ma, a, m, { bridge = false, voice = null } = {}) {
       initialized: { ok: !!ma.initialized_at && !ma.removed_at, note: ma.initialized_at ? 'Started with its own instructions and role' : 'Not started yet' },
       side_panel: { ok: live, note: live ? 'Taking part in this meeting panel' : 'Not taking part right now' },
       transcript: { ok: m.transcript_status === 'available', note: m.transcript_status === 'available' ? 'Google Meet transcript available' : 'Google Meet provides a transcript only after the meeting, if transcription was on' },
-      joined_google_meet: { ok: false, note: NOT_IN_MEET },
-      live_audio: bridge && live ? { ok: true, note: BRIDGE_AUDIO } : { ok: false, note: NO_LIVE_AUDIO },
+      ...(isRoom(m) ? {
+        joined_voice_room: inRoom ? { ok: true, note: IN_ROOM } : { ok: false, note: NOT_IN_ROOM },
+        live_audio: inRoom ? { ok: true, note: IN_ROOM } : { ok: false, note: NOT_IN_ROOM },
+      } : {
+        joined_google_meet: { ok: false, note: NOT_IN_MEET },
+        live_audio: bridge && live ? { ok: true, note: BRIDGE_AUDIO } : { ok: false, note: NO_LIVE_AUDIO },
+      }),
     },
   };
 }
@@ -81,7 +93,7 @@ export async function panelView(u, m) {
   const bridge = !m.ended_at && now() - lastHeard < BRIDGE_ACTIVE_MS;
   const inMeeting = new Set(rows.filter((r) => !r.removed_at).map((r) => r.agent_id));
   return {
-    meeting: { id: m.id, title: m.title, meet_url: m.meet_url, meeting_code: m.meeting_code, status: m.status, notes: m.notes || null, ended_at: m.ended_at || null },
+    meeting: { id: m.id, kind: m.kind || 'google_meet', title: m.title, meet_url: isRoom(m) ? null : m.meet_url, meeting_code: isRoom(m) ? null : m.meeting_code, status: m.status, notes: m.notes || null, ended_at: m.ended_at || null },
     agents: rows.map((r) => maView(r, agents[r.agent_id], m, { bridge, voice: voiceOf(rows, r.agent_id) })),
     messages: msgs.map((x) => ({ id: x.id, kind: x.kind, agent_id: x.agent_id, agent_name: x.agent_id ? agents[x.agent_id]?.name || 'Agent' : null,
       to_agent_id: x.to_agent_id, content: x.content, model: x.model, speaker_name: x.speaker_name, source: x.source, answered_at: x.answered_at, created_at: x.created_at })),
@@ -90,8 +102,10 @@ export async function panelView(u, m) {
       const why = unusable(a);
       return { id: a.id, name: a.name, type: a.type, reason: why, needs_permission: why === 'Not allowed in meetings' };
     }),
-    bridge: { available: !!sttBackend() && !!ttsBackend(), listening: !!sttBackend(), voices: !!ttsBackend(), active: bridge },
-    limits: { joined_google_meet: NOT_IN_MEET, live_audio: 'Live audio works only through the audio bridge in this Approx tab (your microphone and the Meet tab you share). Approx cannot hear a Google Meet call by itself.' },
+    bridge: isRoom(m) ? { available: false, listening: false, voices: !!ttsBackend(), active: false, room: true }
+      : { available: !!sttBackend() && !!ttsBackend(), listening: !!sttBackend(), voices: !!ttsBackend(), active: bridge },
+    limits: isRoom(m) ? { joined_google_meet: ROOM_LIMITS, live_audio: ROOM_LIMITS }
+      : { joined_google_meet: NOT_IN_MEET, live_audio: 'Live audio works only through the audio bridge in this Approx tab (your microphone and the Meet tab you share). Approx cannot hear a Google Meet call by itself.' },
   };
 }
 
@@ -117,6 +131,7 @@ export async function agentModel(u, a, system, text) {
 }
 
 function meetingRules(a, role, peers, m, live = false) {
+  if (isRoom(m)) return roomRules(a, role, peers, m);
   return `MEETING CONTEXT\nYou are ${a.name}, taking part in the Approx meeting panel for "${m.title}" (Google Meet ${m.meeting_code}). Your role in this meeting: ${role}.\n` +
     (peers.length ? `Other Approx agents in this panel: ${peers.map((p) => `${p.name} (${p.role})`).join('; ')}. Each of you has a different role; never answer on their behalf.\n`
       : 'You are the only Approx agent in this panel.\n') +
@@ -128,11 +143,23 @@ function meetingRules(a, role, peers, m, live = false) {
     '- If the latest message is not for you and you have nothing useful to add from your role, reply with exactly PASS.';
 }
 
+function roomRules(a, role, peers, m) {
+  return `MEETING CONTEXT\nYou are ${a.name}, a participant in the Approx voice room "${m.title}". Your role in this meeting: ${role}.\n` +
+    (peers.length ? `Other Approx agents in this room: ${peers.map((p) => `${p.name} (${p.role})`).join('; ')}. Each of you has a different role; never answer on their behalf.\n`
+      : 'You are the only Approx agent in this room.\n') +
+    'HOW TO TAKE PART\n' +
+    '- People talk in the room by voice. Lines marked "(said in the room)" were transcribed from that person\'s own microphone; the name is their Approx account name. Lines from "User" were typed by the host.\n' +
+    '- Your reply is spoken aloud in your own voice in the room. Keep it short and natural to say aloud: 1–3 sentences, no lists, no symbols. Someone may interrupt you; that is fine.\n' +
+    '- Answer from your role, concisely. Add something new; do not repeat what another agent already said.\n' +
+    '- If the latest message is not for you and you have nothing useful to add from your role, reply with exactly PASS.';
+}
+
 function transcriptOf(msgs, names, { directFor = null } = {}) {
   return msgs.filter((x) => !x.to_agent_id || directFor === '*' || x.to_agent_id === directFor || (x.kind === 'agent' && x.agent_id === directFor))
     .map((x) => {
       const who = x.kind === 'user'
-        ? (x.source === 'mic' ? `${x.speaker_name || 'Host'} (said aloud)` : x.source === 'call' ? `${x.speaker_name || UNKNOWN_SPEAKER} (heard in the call)` : 'User')
+        ? (x.source === 'mic' ? `${x.speaker_name || 'Host'} (said aloud)` : x.source === 'call' ? `${x.speaker_name || UNKNOWN_SPEAKER} (heard in the call)`
+          : x.source === 'room' ? `${x.speaker_name || 'Participant'} (said in the room)` : 'User')
         : x.kind === 'system' ? 'Panel' : names[x.agent_id] || 'Agent';
       return `${who}${x.to_agent_id ? ' [private]' : ''}: ${x.content}`;
     }).join('\n').slice(-16_000);
@@ -239,7 +266,7 @@ export async function processMeeting(u, mid) {
           const peers = rows.filter((r) => r.id !== c.id && !r.removed_at).map((r) => ({ name: names[r.agent_id], role: r.role }));
           const addressed = msg.to_agent_id || namedIn(msg.content, a.name);
           const ask = msg.to_agent_id ? `The user wrote to you privately. Reply to them directly as ${a.name}.`
-            : msg.source ? `${msg.speaker_name || UNKNOWN_SPEAKER} just said this aloud in the meeting${addressed ? ' and addressed you by name — answer it; do not reply PASS' : ''}. Reply now as ${a.name}, from your role, in words meant to be spoken. If another agent already covered it and you have nothing new, reply PASS.`
+            : msg.source ? `${msg.speaker_name || UNKNOWN_SPEAKER} just said this aloud in the ${isRoom(m) ? 'room' : 'meeting'}${addressed ? ' and addressed you by name — answer it; do not reply PASS' : ''}. Reply now as ${a.name}, from your role, in words meant to be spoken. If another agent already covered it and you have nothing new, reply PASS.`
               : `Reply now as ${a.name}, from your role, to the user's latest message.${addressed ? ' The user addressed you by name — answer it; do not reply PASS.' : ' If another agent already covered it and you have nothing new, reply PASS.'}`;
           const r = await agentModel(u, a, meetingRules(a, c.role, peers, m, !!msg.source),
             `Conversation in the meeting panel so far:\n${transcriptOf(history, names, { directFor: msg.to_agent_id ? a.id : null })}\n\n${ask}`);
@@ -342,6 +369,7 @@ const OPS = {
     requireVerified(u);
     await rateLimit(`meet-heard:${u.id}`, 900, 3600_000);
     if (m.ended_at) throw new HttpError(409, 'meeting_ended', 'This meeting has ended.');
+    if (isRoom(m)) throw new HttpError(409, 'voice_room', 'Voice rooms hear people through the voice service, not the audio bridge.');
     const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!AUDIO_TYPES.has(mime)) throw new HttpError(415, 'unsupported_audio', 'Send the phrase as WAV or WebM audio.');
     const source = req.headers['x-approx-source'] === 'call' ? 'call' : 'mic';
@@ -384,3 +412,7 @@ export function registerMeetAgentRoutes(r) {
     });
   }
 }
+
+// Shared with voice rooms (routes/voicerooms.js): same agents, conversation, routing, voices and notes.
+export { say, meetingRows, voiceOf, EVERYONE };
+export const endMeeting = (u, m) => OPS.end(u, m);

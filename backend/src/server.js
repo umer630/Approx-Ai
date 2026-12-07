@@ -34,6 +34,7 @@ import { registerMcpRoutes } from './routes/mcp.js';
 import { registerAgentRoutes } from './routes/agents.js';
 import { registerMeetRoutes } from './routes/meet.js';
 import { registerMeetAgentRoutes } from './routes/meetagents.js';
+import { registerVoiceRoomRoutes } from './routes/voicerooms.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
@@ -71,6 +72,7 @@ export function buildRouter() {
   registerAgentRoutes(r);
   registerMeetRoutes(r);
   registerMeetAgentRoutes(r);
+  registerVoiceRoomRoutes(r);
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);

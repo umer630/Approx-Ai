@@ -92,14 +92,22 @@ export async function readJson(req, limit = 1024 * 1024) {
   } catch { throw bad('Malformed JSON body'); }
 }
 
+function roomOrigins() {
+  try {
+    const u = new URL((process.env.LIVEKIT_URL || '').trim()); if (!/^wss?:$/.test(u.protocol) || /[\s;'"]/.test(u.host)) return '';
+    return `${u.protocol}//${u.host} ${u.protocol === 'wss:' ? 'https' : 'http'}://${u.host}`;
+  } catch { return ''; }
+}
 export function securityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups'); // Google sign-in popup
+  // The voice-room server (LIVEKIT_URL), when configured, is the one extra signalling origin browsers may connect to.
+  const room = roomOrigins();
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://*.googleusercontent.com; media-src 'self' blob:; connect-src 'self' https://accounts.google.com/gsi/" + (room ? ` ${room}` : '') + "; frame-src https://accounts.google.com/gsi/; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   if (config.publicUrl.startsWith('https://')) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
 }
 
