@@ -712,6 +712,8 @@ body { font-family: var(--font); }
 .recent-item .recent-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-item .recent-tag { display: none; }
 .recent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; }
+.recent-pin { flex: none; display: inline-flex; color: var(--muted); }
+.recent-pin svg { width: 14px; height: 14px; }
 .recent-item.active { background: var(--surface-2); color: var(--text); font-weight: 500; }
 .drawer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 4px 0; }
 .drawer-avatar { position: relative; width: 52px; height: 52px; border-radius: 50%; background: var(--green); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 18px; text-decoration: none; overflow: visible; flex: none; }
@@ -1721,3 +1723,21 @@ a.cx-card.cx-plan { cursor: pointer; }
 .maint p { margin: 0 0 12px; line-height: 1.55; }
 .maint-safe { display: flex; gap: 8px; align-items: flex-start; }
 .maint .btn { margin-top: 8px; }
+
+/* Session details / context sheets */
+.details { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 8px; }
+.detail-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.detail-row:last-child { border-bottom: 0; }
+.detail-val { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.detail-row .btn svg { width: 14px; height: 14px; }
+/* Messages queued while a reply streams */
+.queue-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.queue-chips:empty { display: none; }
+.chip.queued { max-width: 100%; }
+.chip.queued .q-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chip.queued svg { width: 14px; height: 14px; flex: none; }
+/* Personalization */
+.st-personal .st-row-col { flex-direction: column; align-items: stretch; cursor: default; }
+.st-instr { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 96px; }
+.st-instr-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; width: 100%; }
+.st-personal .st-group .st-row .input { flex: 1; min-width: 0; }

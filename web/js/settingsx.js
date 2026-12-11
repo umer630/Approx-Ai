@@ -95,14 +95,15 @@ export function settingsHome() {
     PLAN_TOP.includes(u.plan) ? null : h('div', { class: 'st-upgrade' }, h('b', {}, 'Want more Approx?'), h('p', {}, 'Upgrade for more usage and capabilities.'),
       h('a', { class: 'pill-dark', href: '#/settings/billing' }, 'Upgrade')),
     label('Account'),
-    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'card', title: 'Billing', right: h('span', { class: 'st-value' }, planName), href: '#/settings/billing' }),
+    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Personalization', sub: 'Instructions and memory', href: '#/settings/personalization' }), row({ ic: 'card', title: 'Billing', right: h('span', { class: 'st-value' }, planName), href: '#/settings/billing' }),
       row({ ic: 'gauge', title: 'Usage', href: '#/settings/usage' }), row({ ic: 'bell', title: 'Notifications', href: '#/settings/notifications' }),
       row({ ic: 'sunrise', title: 'Reflect', href: '#/settings/reflect' }), row({ ic: 'moonclock', title: 'Time and focus', href: '#/settings/time' }),
       row({ ic: 'shield', title: 'Privacy', href: '#/settings/privacy' }), row({ ic: 'upload', title: 'Sharing', href: '#/settings/sharing' })),
     label('App'),
     group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
       row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
-      tabRow, row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
+      tabRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
+      row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
     label('Agents'),
     group(row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' })),
     label('Integrations'),
@@ -938,7 +939,39 @@ async function pluginDetail() {
 }
 
 // ------------------------------------------------------------------ router
+
+// ------------------------------------------------------------------ Personalization: instructions + memory
+async function personalization() {
+  sub('Personalization');
+  const st = state.settings || {};
+  const instr = h('textarea', { class: 'input st-instr', rows: '4', maxlength: '1500', placeholder: 'How you’d like Approx to respond — e.g. “Keep answers short and use bullet points.”', 'aria-label': 'How you’d like Approx to respond' });
+  instr.value = st.personalization || '';
+  const count = h('span', { class: 'muted small' }, `${instr.value.length}/1500`);
+  instr.addEventListener('input', () => { count.textContent = `${instr.value.length}/1500`; });
+  const saveBtn = h('button', { class: 'btn primary', onclick: async () => { saveBtn.disabled = true; try { await saveSettings({ personalization: instr.value.trim() }); toast('Instructions saved'); } catch (e) { toast(e.message); } finally { saveBtn.disabled = false; } } }, 'Save');
+  const memList = h('div', { class: 'list' }, skel(2));
+  const add = h('input', { class: 'input', maxlength: '500', placeholder: 'Add something for Approx to remember', 'aria-label': 'New memory' });
+  const loadMem = async () => {
+    try {
+      const r = await api('/api/memory');
+      memList.replaceChildren(...(r.memories.length ? r.memories.map((m) => h('div', { class: 'list-item' }, h('span', { class: 'grow' }, m.content),
+        h('button', { class: 'icon-btn', 'aria-label': 'Forget this', title: 'Forget this', onclick: async () => { await api(`/api/memory/${m.id}`, { method: 'DELETE' }); toast('Forgotten'); loadMem(); } }, icon('trash'))))
+        : [h('p', { class: 'muted small pad' }, 'Nothing saved yet. Ask Approx to remember something, or add it here.')]));
+    } catch (e) { memList.replaceChildren(errLine(e)); }
+  };
+  setMain(page('st-personal',
+    label('Instructions'),
+    group(h('div', { class: 'st-row st-row-col' }, instr, h('div', { class: 'row st-instr-foot' }, count, saveBtn))),
+    h('p', { class: 'st-help' }, 'Your instructions apply to every new reply, in all chats.'),
+    label('Memory'),
+    group(row({ ic: 'brain', title: 'Use memory', sub: 'Approx remembers details you ask it to and uses them in replies', right: toggle(!!st.memory_enabled, (v) => saveSettings({ memory_enabled: v }), 'Use memory') })),
+    label('Saved memories'),
+    group(memList, h('div', { class: 'st-row' }, add, h('button', { class: 'btn', onclick: async () => { const t = add.value.trim(); if (!t) return; try { await api('/api/memory', { method: 'POST', body: { content: t } }); add.value = ''; toast('Saved'); loadMem(); } catch (e) { toast(e.message); } } }, 'Add')))));
+  loadMem();
+}
+
 export const SETTINGS_X = {
+  personalization,
   profile, billing, usage, notifications, reflect: () => reflect(), time: timeFocus, privacy, sharing, capabilities, code: codeSettings,
   connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), 'mcp-universe': mcpUniverse, connector: connectorDetail, voice, plugins, plugin: pluginDetail,
 };

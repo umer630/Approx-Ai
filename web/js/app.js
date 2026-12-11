@@ -579,7 +579,9 @@ function syncTabbar() {
   if (!tabbarEl) return;
   const raw = location.hash || '#/';
   // In an open conversation the composer needs the room; the tabs return on the new-chat screen.
-  const t = tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
+  // Settings → App → "Always full screen in chats": the tab bar also steps aside on the new-chat screen.
+  const full = state.settings?.prefs?.full_screen_chats && (raw === '#/' || raw === '' || raw.startsWith('#/c'));
+  const t = full ? null : tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
   tabbarEl.classList.toggle('hidden', !t);
   shellEl?.classList.toggle('has-tabbar', !!t);
   for (const a of tabbarEl.querySelectorAll('[data-tab]')) {
@@ -727,7 +729,7 @@ export function refreshRecent(force = false) {
   const ICONS = { chat: 'chat', co_approx: 'work', code: 'codebr', education: 'doc', artifact: 'layers', scheduled: 'clock' };
   const draw = (r) => recentEl.replaceChildren(...(r.recents.length ? r.recents.map((x) => h('a', { href: (LINK[x.type] || ((y) => `#/s/${y.id}`))(x),
     class: `recent-item${state.chat?.id === x.id ? ' active' : ''}`, title: `${x.title} · ${TAG[x.type] || ''}` }, h('span', { class: 'recent-icon', 'aria-hidden': 'true' }, icon(ICONS[x.type] || 'chat')),
-    h('span', { class: 'recent-title' }, x.title), x.status === 'running' ? h('span', { class: 'recent-dot', 'aria-label': 'Running' }) : null))
+    h('span', { class: 'recent-title' }, x.title), x.pinned ? h('span', { class: 'recent-pin', 'aria-label': 'Pinned', title: 'Pinned' }, icon('pin')) : null, x.status === 'running' ? h('span', { class: 'recent-dot', 'aria-label': 'Running' }) : null))
     : [h('div', { class: 'small muted pad' }, 'Nothing yet.')]));
   if (!recentEl.childElementCount) recentEl.replaceChildren(...[1, 2, 3, 4].map(() => h('div', { class: 'skeleton line' })));
   cached('/api/recents', 15_000, draw).then(draw).catch(() => recentEl.replaceChildren(h('div', { class: 'small muted pad' }, 'Could not load recents.')));
@@ -855,11 +857,77 @@ function conversationMarkdown() {
   return [`# ${state.chat?.title || 'Conversation'}`, ''].concat(state.messages.filter((m) => m.role !== 'system')
     .flatMap((m) => [`## ${m.role === 'user' ? 'You' : 'Approx AI'}`, '', m.content, ''])).join('\n');
 }
+/** Pin / unpin a chat: pinned chats stay at the top of Recents (saved in the account's preferences, max 20). */
+async function togglePin(c) {
+  const pins = [...(state.settings?.prefs?.pinned_chats || [])];
+  const on = !pins.includes(c.id);
+  const next = on ? [c.id, ...pins].slice(0, 20) : pins.filter((x) => x !== c.id);
+  const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { pinned_chats: next } } });
+  if (state.settings) state.settings.prefs = r.settings.prefs;
+  refreshRecent(true); toast(on ? 'Pinned to the top of Recents' : 'Unpinned');
+}
+/** Session details: what this conversation is, from the server's own record. */
+async function sessionDetailsSheet(c) {
+  const r = await api(`/api/chats/${c.id}`);
+  const ch = r.chat; const msgs = r.messages || [];
+  const proj = ch.project_id ? (await api('/api/projects').catch(() => ({ projects: [] }))).projects?.find((p) => p.id === ch.project_id) : null;
+  const line = (k, v) => h('div', { class: 'detail-row' }, h('span', { class: 'muted' }, k), h('span', { class: 'detail-val' }, v));
+  sheet('Session details', (s) => s.append(h('div', { class: 'details' },
+    line('Title', ch.title || 'New chat'),
+    line('Created', fmtTime(ch.created_at)), line('Last activity', fmtTime(ch.updated_at)),
+    line('Messages', String(msgs.filter((m) => m.role !== 'system').length)),
+    line('Model', ch.model_id), line('Mode', ch.mode),
+    line('Project', proj ? proj.name : 'None'),
+    line('Saved to history', ch.temporary ? 'No (incognito)' : 'Yes'),
+    h('div', { class: 'detail-row' }, h('span', { class: 'muted' }, 'Session ID'), h('button', { class: 'btn small', onclick: async () => { await navigator.clipboard.writeText(ch.id); toast('Session ID copied'); } }, icon('copy'), ch.id.slice(0, 12) + '…')))));
+}
+/** Context and usage: the size of this conversation, the provider-reported tokens of its replies, and the plan limits. */
+async function contextUsageSheet(c) {
+  const [r, u] = await Promise.all([api(`/api/chats/${c.id}`), api('/api/usage').catch(() => null)]);
+  const msgs = (r.messages || []).filter((m) => m.role !== 'system');
+  const chars = msgs.reduce((n, m) => n + (m.content || '').length, 0);
+  const tok = msgs.reduce((a, m) => ({ p: a.p + (m.usage?.prompt_tokens || 0), c: a.c + (m.usage?.completion_tokens || 0) }), { p: 0, c: 0 });
+  const meter = (title, pct, help) => { const i = h('i'); i.style.width = `${Math.max(pct, pct ? 2 : 0)}%`;
+    return h('div', { class: 'st-meter' }, h('div', { class: 'st-meter-top' }, h('span', {}, title), h('span', { class: 'muted' }, `${pct}% used`)), h('div', { class: 'st-bar' }, i), help ? h('div', { class: 'st-help' }, help) : null); };
+  const pct = (a, b) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
+  const when = (t) => (t ? new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '');
+  sheet('Context and usage', (s) => s.append(
+    h('h3', { class: 'section' }, 'This conversation'),
+    h('div', { class: 'details' },
+      h('div', { class: 'detail-row' }, h('span', { class: 'muted' }, 'Messages'), h('span', {}, String(msgs.length))),
+      h('div', { class: 'detail-row' }, h('span', { class: 'muted' }, 'Approximate size'), h('span', {}, `~${Math.ceil(chars / 4).toLocaleString()} tokens`)),
+      h('div', { class: 'detail-row' }, h('span', { class: 'muted' }, 'Tokens reported by the model'), h('span', {}, tok.p || tok.c ? `${tok.p.toLocaleString()} in · ${tok.c.toLocaleString()} out` : 'Not reported yet'))),
+    h('p', { class: 'muted small' }, 'Size is estimated from the text (about 4 characters per token). Very long conversations are trimmed to fit the model, so starting a new chat keeps answers focused.'),
+    u ? h('h3', { class: 'section' }, 'Plan usage') : null,
+    u ? meter('Current session', pct(u.window.used, u.window.limit), u.window.resets_at ? `Resets ${when(u.window.resets_at)}` : null) : null,
+    u ? meter(u.cycle.days === 7 ? 'Weekly limit' : 'Plan limit', pct(u.cycle.used, u.cycle.limit || 0), u.cycle.renews_at ? `Resets ${when(u.cycle.renews_at)}` : null) : null,
+    h('a', { class: 'btn', href: '#/settings/usage' }, 'Open Usage settings')));
+}
+/** Files in this chat: everything attached to its messages, each downloadable, plus "Download all". */
+async function chatFilesSheet(c) {
+  const r = await api(`/api/chats/${c.id}`);
+  const files = []; const seen = new Set();
+  for (const m of r.messages || []) for (const a of m.attachments || []) if (a?.id && !seen.has(a.id)) { seen.add(a.id); files.push(a); }
+  const url = (a) => `/api/files/${encodeURIComponent(a.id)}/download`;
+  const dl = (a) => { const el = h('a', { href: url(a), download: a.filename || 'file' }); document.body.append(el); el.click(); el.remove(); };
+  sheet('Files', (s) => s.append(files.length
+    ? h('div', { class: 'list' }, files.map((a) => h('div', { class: 'list-item' }, icon(a.kind === 'image' ? 'image' : 'file'),
+        h('span', { class: 'grow' }, a.filename || 'File', a.size ? h('span', { class: 'muted small' }, ` · ${fmtBytes(a.size)}`) : null),
+        h('a', { class: 'icon-btn', href: url(a), download: a.filename || 'file', 'aria-label': `Download ${a.filename || 'file'}`, title: 'Download' }, icon('download')))),
+      files.length > 1 ? h('button', { class: 'btn primary block', onclick: () => files.forEach((a, i) => setTimeout(() => dl(a), i * 400)) }, `Download ${files.length} files`) : null)
+    : h('p', { class: 'muted' }, 'No files in this chat yet. Files you attach with + appear here.')));
+}
 function openChatMenu() {
   const c = state.chat; if (!c?.id) return;
   sheet('Session', (s, close) => {
     const item = (ic, label, fn, danger) => h('button', { class: `list-item${danger ? ' danger' : ''}`, onclick: async () => { close(); try { await fn(); } catch (e) { toast(e.message); } } }, icon(ic), h('span', { class: 'grow' }, label));
+    const pins = state.settings?.prefs?.pinned_chats || [];
+    const isPinned = pins.includes(c.id);
     s.append(h('div', { class: 'list' },
+      item('info', 'Session details', () => sessionDetailsSheet(c)),
+      item('pin', isPinned ? 'Unpin' : 'Pin', () => togglePin(c)),
+      item('gauge', 'Context and usage', () => contextUsageSheet(c)),
+      item('file', 'Files in this chat', () => chatFilesSheet(c)),
       item('plus', 'New chat', () => newChat()),
       item('search', 'Search conversations', () => go('#/history?search')),
       item('folder', c.project_id ? 'Move to another project' : 'Add to project', async () => {
@@ -1184,9 +1252,12 @@ function renderComposer() {
     const voice = voiceOK && empty && !state.streaming;
     send.classList.toggle('voice', voice);
     if (!state.streaming) { send.replaceChildren(icon(voice ? 'waveform' : 'send')); send.setAttribute('aria-label', voice ? 'Voice' : 'Send'); }
+    else { send.replaceChildren(icon(empty ? 'stop' : 'send')); send.setAttribute('aria-label', empty ? 'Stop' : 'Queue message'); }
+    ta.placeholder = state.streaming ? 'Queue a message' : (ta.dataset.ph || ta.placeholder);
     send.disabled = !state.streaming && empty && !voiceOK;
   };
   ta.addEventListener('input', sync);
+  ta.dataset.ph = ta.placeholder;
   // Phones: while typing, the bottom tabs step aside for the keyboard. They return only once focus has left the
   // composer and the tap has finished, so tapping + / model / mic / send never moves the button under the finger.
   ta.addEventListener('focus', () => { if (window.matchMedia('(pointer: coarse)').matches) shellEl?.classList.add('typing'); });
@@ -1196,7 +1267,12 @@ function renderComposer() {
   }
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.matchMedia('(pointer: fine)').matches) { e.preventDefault(); if (!send.disabled) send.click(); } });
   send.addEventListener('click', () => {
-    if (state.streaming) { state.streaming.abort(); return; }
+    if (state.streaming) {
+      // While a reply is streaming: text in the box is queued and sent when the reply finishes; an empty box stops it.
+      const q = ta.value.trim();
+      if (!q) { state.streaming.abort(); return; }
+      if (state.queueChat !== state.chat?.id) state.queue = []; state.queueChat = state.chat?.id; state.queue = [...(state.queue || []), q].slice(0, 5); ta.value = ''; sync(); renderQueue(); toast('Queued — sends when this reply finishes'); return;
+    }
     const text = ta.value.trim();
     if (!text) {   // Voice: dictate now; when dictation ends with words, send and read the answer aloud
       if (!send.classList.contains('voice')) return;
@@ -1216,7 +1292,7 @@ function renderComposer() {
     state.tool = t;
     toolChip.replaceChildren(...(t ? [h('span', { class: 'tool-chip', 'data-tool': t }, icon(TOOL[t][0]), TOOL[t][1],
       h('button', { 'aria-label': `Turn off ${TOOL[t][1]}`, onclick: () => setTool(null) }, '×'))] : []));
-    ta.placeholder = PLACE[t] || PLACE.null; ta.focus();
+    ta.placeholder = PLACE[t] || PLACE.null; ta.dataset.ph = ta.placeholder; ta.focus();
   }
   setTool(state.tool || null);
   renderComposerTool = setTool;
@@ -1575,7 +1651,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
   list.classList.remove('empty');
   list.append(messageEl(userMsg));
   const tool = state.tool || null;
-  if (tool === 'image' || tool === 'video') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) p.placeholder = 'Type a message'; }
+  if (tool === 'image' || tool === 'video') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) { p.placeholder = 'Type a message'; p.dataset.ph = p.placeholder; } }
   // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
   const act = activityPanel(tool === 'research' ? { stage: 'browsing', label: 'Starting research…' } : tool === 'image' ? { stage: 'image', label: 'Preparing image…' } : tool === 'video' ? { stage: 'image', label: 'Starting video generation…' } : null);
   const body = h('div', { class: 'md' }, h('span', { class: 'typing', 'aria-label': 'Approx AI is responding' }, h('i'), h('i'), h('i')));
@@ -1587,6 +1663,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
   // Busy from the first moment: a second tap stops instead of sending a duplicate.
   const ctrl = new AbortController();
   state.streaming = ctrl; sendBtn.replaceChildren(icon('stop')); sendBtn.disabled = false; sendBtn.setAttribute('aria-label', 'Stop');
+  document.getElementById('prompt')?.dispatchEvent(new Event('input'));
   if (creating) {
     try {
       const r = await creating;
@@ -1659,7 +1736,22 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
     const b = document.querySelector('.round.send');
     if (b) { b.replaceChildren(icon('send')); b.setAttribute('aria-label', 'Send'); b.disabled = !document.getElementById('prompt')?.value.trim(); document.getElementById('prompt')?.dispatchEvent(new Event('input')); }
     const note = document.querySelector('.composer-note'); if (note) note.textContent = usageNote();
+    if (state.queue?.length) {
+      if (ctrl.signal.aborted) {   // Stop also cancels the queue: the queued text goes back into the box, nothing is sent
+        const p = document.getElementById('prompt'); if (p) { p.value = [p.value, ...state.queue].filter(Boolean).join('\n\n'); p.dispatchEvent(new Event('input')); }
+        state.queue = []; renderQueue();
+      } else if (state.queueChat && state.queueChat !== state.chat?.id) { state.queue = []; renderQueue();   // you moved to another chat: never send there
+      } else if (b) { const next = state.queue.shift(); renderQueue(); setTimeout(() => sendMessage(next, b), 50); }
+    }
   }
+}
+/** Queued messages (typed while a reply was streaming), shown above the composer; each can be removed before it sends. */
+function renderQueue() {
+  let el = document.getElementById('queue-chips');
+  const q = state.queue || [];
+  if (!el) { const ta = document.getElementById('prompt'); if (!ta) return; el = h('div', { class: 'queue-chips', id: 'queue-chips' }); ta.parentElement.insertBefore(el, ta); }
+  el.replaceChildren(...q.map((t, i) => h('span', { class: 'chip queued' }, icon('clock'), h('span', { class: 'q-text' }, t.length > 60 ? t.slice(0, 60) + '…' : t),
+    h('button', { 'aria-label': 'Remove queued message', onclick: () => { state.queue.splice(i, 1); renderQueue(); } }, '×'))));
 }
 
 async function regenerate(tool = null) {

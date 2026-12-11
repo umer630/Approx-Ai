@@ -11,6 +11,7 @@ import { complete } from '../engine.js';
 import { notify } from '../notify.js';
 import { ensureWorkspace, ownSession, createThread, KINDS } from './worksessions.js';
 import { jobEnvironment } from './codeenv.js';
+import { readPrefs } from '../prefs.js';
 
 const ts = () => now();
 const DAY = 86400_000;
@@ -123,13 +124,17 @@ export function registerHubRoutes(r) {
   r.get('/api/recents', async (req, res, ctx) => {
     const u = requireUser(ctx);
     await runDue({ limit: 1, userId: u.id }).catch(() => []);   // opportunistic: a due task of yours runs when you open Approx
+    // Pinned chats come first, in the order they were pinned; only the person's own live chats count.
+    const pinIds = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', u.id))?.prefs).pinned_chats;
+    const pinRows = pinIds.length ? await all(`SELECT id, title, updated_at at FROM chats WHERE user_id = ? AND deleted_at IS NULL AND temporary = 0 AND id IN (${pinIds.map(() => '?').join(',')})`, u.id, ...pinIds) : [];
+    const pinned = pinIds.map((id) => pinRows.find((x) => x.id === id)).filter(Boolean).map((x) => ({ type: 'chat', pinned: true, ...x }));
     const items = [
-      ...(await all("SELECT id, title, updated_at at FROM chats WHERE user_id = ? AND session_id IS NULL AND deleted_at IS NULL AND archived = 0 AND temporary = 0 ORDER BY updated_at DESC LIMIT 8", u.id)).map((x) => ({ type: 'chat', ...x })),
+      ...(await all("SELECT id, title, updated_at at FROM chats WHERE user_id = ? AND session_id IS NULL AND deleted_at IS NULL AND archived = 0 AND temporary = 0 ORDER BY updated_at DESC LIMIT 8", u.id)).filter((x) => !pinIds.includes(x.id)).map((x) => ({ type: 'chat', ...x })),
       ...(await all("SELECT id, title, kind, COALESCE(last_opened_at, updated_at) at FROM work_sessions WHERE user_id = ? AND status = 'active' ORDER BY at DESC LIMIT 8", u.id)).map((x) => ({ type: x.kind === 'work' ? 'co_approx' : x.kind, id: x.id, title: x.title, at: x.at })),
       ...(await all('SELECT id, title, updated_at at FROM artifacts WHERE user_id = ? ORDER BY updated_at DESC LIMIT 5', u.id)).map((x) => ({ type: 'artifact', ...x })),
       ...(await all('SELECT id, name title, updated_at at FROM scheduled_tasks WHERE user_id = ? ORDER BY updated_at DESC LIMIT 3', u.id)).map((x) => ({ type: 'scheduled', ...x })),
     ].sort((a, b) => b.at - a.at).slice(0, 12);
-    sendJson(res, 200, { recents: items });
+    sendJson(res, 200, { recents: [...pinned, ...items] });
   });
 
   // ---------------------------------------------------------------- session history (all workspaces)

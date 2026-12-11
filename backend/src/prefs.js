@@ -3,10 +3,11 @@
 import { HttpError } from './http.js';
 
 const B = (d) => ({ type: 'bool', d });
+const L = (max) => ({ type: 'ids', d: [], max });
 const E = (d, ...values) => ({ type: 'enum', d, values: [d, ...values.filter((v) => v !== d)] });
 export const PREFS = {
   // App
-  haptic: B(true), default_tab: E('chat', 'projects', 'code', 'artifacts'), font_style: E('default', 'system'),
+  haptic: B(true), full_screen_chats: B(false), default_tab: E('chat', 'projects', 'code', 'artifacts'), font_style: E('default', 'system'),
   // Notifications (screen 15)
   notify_replies: B(true), notify_scheduled: B(true), notify_research: B(true), notify_code_updates: B(true), notify_code_permissions: B(true), notify_product: B(false),
   // Privacy / Sharing (screens 18, 19)
@@ -15,6 +16,8 @@ export const PREFS = {
   cap_research: B(true), cap_image: B(true), cap_video: B(true), cap_connector_tools: B(true),
   // Connectors (screen 22)
   connector_discovery: B(true),
+  // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)
+  pinned_chats: L(20),
   // Approx Code appearance (screen 21)
   code_text_size: E('medium', 'small', 'large'), transcript_font: E('default', 'system', 'serif'), code_font: E('system', 'mono'), code_wrap: B(false), diff_signs: B(false),
   // Voice and dictation (screens 26–30)
@@ -32,8 +35,9 @@ export function mergePrefs(raw, patch) {
     const s = PREFS[k];
     if (!s) throw new HttpError(400, 'invalid_request', `Unknown preference: ${k}`);
     if (s.type === 'bool' && typeof v !== 'boolean') throw new HttpError(400, 'invalid_request', `${k} must be true or false`);
+    if (s.type === 'ids' && !(Array.isArray(v) && v.length <= s.max && v.every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))) throw new HttpError(400, 'invalid_request', `${k} must be a list of at most ${s.max} ids`);
     if (s.type === 'enum' && !s.values.includes(v)) throw new HttpError(400, 'invalid_request', `${k} must be one of: ${s.values.join(', ')}`);
-    cur[k] = v;
+    cur[k] = s.type === 'ids' ? [...new Set(v)] : v;
   }
   return JSON.stringify(cur);
 }
