@@ -81,6 +81,29 @@ Optional settings:
 - `-e ABORT_ERR_PCT=5 -e ABORT_P95_MS=3000` — the automatic stop limits; these are the defaults.
 - `-e QUICK=1` — every stage lasts only 10 s. Use it to check that your accounts work, not to measure anything.
 
+### Windows, step by step (PowerShell)
+
+1. Press **Start**, type `PowerShell` and open **Windows PowerShell**.
+2. Install k6 once: `winget install k6 --source winget`. Then **close PowerShell and open it again** so the `k6`
+   command is found. Check it with `k6 version`.
+3. Get this folder: download the repository as a ZIP from GitHub (branch `claude/rebuild-1796660362`) and unzip it,
+   or use `git clone`. Then go into the folder, for example:
+   `cd "$HOME\Downloads\Approx-Ai\loadtest\real"`
+4. Create your private accounts file and fill it in, then save and close Notepad:
+   `Copy-Item accounts.example.json accounts.json`
+   `notepad accounts.json`
+5. Check that the accounts work (about 1 minute, light load):
+   `k6 run --no-usage-report -e BASE_URL=https://approx-staging.vercel.app -e ACCOUNTS_FILE=accounts.json -e USERS=5 -e QUICK=1 approx-real.k6.js`
+6. The real runs, one at a time:
+   `k6 run --no-usage-report -e BASE_URL=https://approx-staging.vercel.app -e ACCOUNTS_FILE=accounts.json -e USERS=30 -e PROFILE=ramp approx-real.k6.js`
+   `k6 run --no-usage-report -e BASE_URL=https://approx-staging.vercel.app -e ACCOUNTS_FILE=accounts.json -e USERS=50 -e PROFILE=ramp approx-real.k6.js`
+   `k6 run --no-usage-report -e BASE_URL=https://approx-staging.vercel.app -e ACCOUNTS_FILE=accounts.json -e USERS=100 -e PROFILE=ramp approx-real.k6.js`
+   For the other test types, replace `ramp` with `sustain` or `stress`.
+7. Results are saved in the same folder (`approx-ramp-30vu-….txt`). Open one with `notepad <file name>`, or list
+   them with `dir approx-*.txt`.
+
+Always run the commands from inside `loadtest\real`: k6 looks for `accounts.json` next to the script.
+
 ## 4. Stop the test immediately
 
 - Press **Ctrl + C** once. k6 stops and still prints the results so far. Press it a second time to quit without
