@@ -24,7 +24,7 @@ function ghToken(over = {}, key = gh.privateKey) {
   const head = b64({ alg: 'RS256', typ: 'JWT', kid: 'gh-test-kid' }); const body = b64(c);
   return `${head}.${body}.${crypto.sign('RSA-SHA256', Buffer.from(`${head}.${body}`), key).toString('base64url')}`;
 }
-const pumpWith = (headers) => req('POST', '/api/maintenance/pump', { headers });
+const pumpWith = (headers, q = '') => req('POST', `/api/maintenance/pump${q}`, { headers });
 
 // Mock transactional mail provider (Resend-compatible JSON). Fails one address once (500 → retried) and rejects one (400).
 const got = []; let flaky = 0;
@@ -159,6 +159,15 @@ test('pump: only the scheduled workflow (GitHub OIDC) or the pump key may call i
   const ev = p.data.events.find((e) => e.kind === 'start');
   assert.deepEqual([ev.accepted, ev.failed, ev.skipped, ev.delivered], [5, 1, 4, 'not_tracked']);
   assert.ok(!JSON.stringify(p.data).includes('@'));            // counts only — no addresses
+  // Reason codes with counts, so the workflow log shows WHY notices failed / were skipped.
+  assert.equal(ev.reasons['failed:failed_422'], 1);
+  assert.equal(Object.entries(ev.reasons).filter(([k]) => k.startsWith('skipped:')).reduce((a, [, n]) => a + n, 0), 4);
+  assert.ok(Object.keys(ev.reasons).every((k) => /^(failed|skipped|blocked):[\w.-]+$/.test(k)));
+  assert.equal(p.data.mail_check, undefined);                  // only on request
+  const c = await pumpWith({ authorization: `Bearer ${ghToken()}` }, '?check_mail=1');
+  assert.equal(c.status, 200); assert.equal(c.data.mail_check.checked, false);   // HTTP provider: cannot check without sending
+  assert.equal(c.data.mail_check.code, 'not_checkable_without_sending');
+  assert.equal((await pumpWith({}, '?check_mail=1')).status, 401);               // unauthenticated callers get nothing
   process.env.MAINTENANCE_PUMP_KEY = 'pump-key-0123456789abcdef';
   assert.equal((await pumpWith({ 'x-maintenance-pump-key': 'pump-key-0123456789abcdef' })).data.caller, 'pump_key');
   delete process.env.MAINTENANCE_PUMP_KEY;

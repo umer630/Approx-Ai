@@ -206,7 +206,17 @@ export async function queueSummary() {
     if (r.status === 'queued' || r.status === 'sending') { x.queued += r.n; x.retrying += r.retrying || 0; }
     else if (r.status === 'sent') x.accepted += r.n; else x[r.status] = r.n;
   }
-  return Object.values(ev).map((x) => ({ ...x, delivered: 'not_tracked' }));
+  // Why rows failed / were skipped: short status codes with counts (e.g. failed_smtp_535: 6) — never addresses.
+  const ids = Object.keys(ev);
+  if (ids.length) {
+    const rs = await all(`SELECT event_id, status, CASE WHEN status = 'failed' THEN COALESCE(last_status, 'unknown') ELSE COALESCE(last_error, 'unknown') END code, COUNT(*) n
+      FROM maintenance_deliveries WHERE event_id IN (${ids.map(() => '?').join(',')}) AND status IN ('failed','skipped','blocked') GROUP BY event_id, status, code`, ...ids);
+    for (const r of rs) {
+      const code = String(r.code).split(/[:\s]/)[0].replace(/[^\w.-]/g, '').slice(0, 40) || 'unknown';
+      (ev[r.event_id].reasons ||= {})[`${r.status}:${code}`] = r.n;
+    }
+  }
+  return Object.values(ev).map((x) => ({ ...x, reasons: x.reasons || {}, delivered: 'not_tracked' }));
 }
 
 export const pendingCount = async () => (await one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE status IN ('queued','sending')")).n;

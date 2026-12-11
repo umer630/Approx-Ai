@@ -14,7 +14,12 @@ name: maintenance-mail-pump
 on:
   schedule:
     - cron: '*/10 * * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      check_mail:
+        description: 'Also check that the mail provider accepts the sign-in (sends no email)'
+        type: boolean
+        default: true
 
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
@@ -32,6 +37,7 @@ jobs:
       ENDPOINT: https://approx-ai.vercel.app/api/maintenance/pump
       AUDIENCE: approx-ai-maintenance-pump
       PUMP_KEY: ${{ secrets.MAINTENANCE_PUMP_KEY }}
+      CHECK_MAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.check_mail && '1' || '' }}
     steps:
       - name: Deliver queued maintenance notices
         shell: bash
@@ -41,15 +47,15 @@ jobs:
             curl -sS --fail -m 20 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
               "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" | jq -r '.value'
           }
-          call() {   # one batch; retries network errors / 5xx / 429 with backoff (3 attempts)
-            local attempt=1 code
+          call() {   # one batch; retries network errors / 5xx / 429 with backoff (3 attempts). $1 = query string
+            local attempt=1 code q="${1:-}"
             while :; do
               local t; t="$(token)" || t=""
               if [ -z "$t" ] || [ "$t" = "null" ]; then echo "::error::Could not obtain a GitHub OIDC token"; return 2; fi
               echo "::add-mask::$t"
               local hdr=(-H "Authorization: Bearer $t" -H 'content-type: application/json')
               if [ -n "${PUMP_KEY}" ]; then hdr+=(-H "x-maintenance-pump-key: ${PUMP_KEY}"); fi
-              code=$(curl -sS -m 65 -o body.json -w '%{http_code}' -X POST "${hdr[@]}" -d '{}' "$ENDPOINT") || code=000
+              code=$(curl -sS -m 65 -o body.json -w '%{http_code}' -X POST "${hdr[@]}" -d '{}' "$ENDPOINT$q") || code=000
               if [ "$code" = 200 ]; then return 0; fi
               echo "Attempt $attempt: HTTP $code $(jq -c '.error // .' body.json 2>/dev/null | head -c 300)"
               if [ "$code" = 401 ] || [ "$code" = 403 ] || [ "$code" = 404 ]; then return 2; fi   # configuration problem: do not hammer
@@ -64,16 +70,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
           for batch in 1 2 3 4; do       # up to 4 batches (~40 s each) per run
-            call; rc=$?
+            q=""; if [ "$batch" = 1 ] && [ -n "$CHECK_MAIL" ]; then q="?check_mail=1"; fi
+            call "$q"; rc=$?
             if [ $rc -ne 0 ]; then status=1; echo "::error::Pump request failed (batch $batch)"; break; fi
-            jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on, events}' body.json
+            jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on, mail_check, events}' body.json
+            # Annotations (visible on the run page and via the checks API): the result, and anything that needs attention.
+            echo "::notice title=Pump batch $batch::$(jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on}' body.json)"
+            if [ "$(jq -r '.mail_check.ok' body.json)" = false ]; then
+              status=1; echo "::error title=Mail provider sign-in failed::$(jq -c '.mail_check' body.json)"
+            elif [ "$(jq -r '.mail_check.ok' body.json)" = true ]; then
+              echo "::notice title=Mail provider::$(jq -c '.mail_check' body.json)"
+            fi
             jq -r --arg b "$batch" '"| \($b) | \(.ran) | \(.reason // "-") | \(.batch.accepted) | \(.batch.failed) | \(.batch.retry_scheduled) | \(.remaining_queued) |"' body.json >> "$GITHUB_STEP_SUMMARY"
             ran=$(jq -r '.ran' body.json); remaining=$(jq -r '.remaining_queued' body.json)
             if [ "$ran" != true ] || [ "$remaining" = 0 ]; then break; fi
           done
           if [ -f body.json ]; then
+            jq -c '.events[]? | {event, kind, finished, queued, retrying, accepted, failed, blocked, skipped, reasons, delivered}' body.json | while read -r e; do
+              if [ "$(jq -r '.failed + .blocked' <<<"$e")" != 0 ]; then echo "::warning title=Notices not accepted::$e"; else echo "::notice title=Event::$e"; fi
+            done
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "Per event (accepted = accepted by the provider; delivery is not tracked over SMTP):" >> "$GITHUB_STEP_SUMMARY"
-            jq -r '.events[]? | "- \(.kind) \(.event): queued \(.queued), retrying \(.retrying), accepted \(.accepted), failed \(.failed), blocked \(.blocked), skipped \(.skipped), delivered \(.delivered)"' body.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+            jq -r '.events[]? | "- \(.kind) \(.event): queued \(.queued), retrying \(.retrying), accepted \(.accepted), failed \(.failed), blocked \(.blocked), skipped \(.skipped), delivered \(.delivered); reasons \(.reasons // {} | tojson)"' body.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           fi
           exit $status

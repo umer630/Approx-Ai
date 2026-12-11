@@ -61,6 +61,25 @@ export function mailConfigured() {
   return false;
 }
 
+/**
+ * Checks that the configured provider would accept our sign-in, WITHOUT sending any message.
+ * SMTP: connects and authenticates (Nodemailer verify). HTTP providers cannot be checked without sending.
+ * Returns { transport, checked, ok, code, response } — never credentials.
+ */
+export async function verifyMailProvider() {
+  const m = config.mail;
+  if (m.transport !== 'smtp') return { transport: m.transport, checked: false, ok: mailConfigured() ? null : false, code: mailConfigured() ? 'not_checkable_without_sending' : 'not_configured', response: null };
+  const s = m.smtp;
+  if (!s.user || !s.pass) return { transport: 'smtp', checked: true, ok: false, code: 'not_configured', response: 'SMTP user or password is not set on the server' };
+  const t = nodemailer.createTransport({ host: s.host, port: s.port, secure: s.secure, auth: { user: s.user, pass: s.pass },
+    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });
+  try { await t.verify(); return { transport: 'smtp', checked: true, ok: true, code: 'auth_ok', response: null }; }
+  catch (e) {
+    return { transport: 'smtp', checked: true, ok: false, code: String(e.responseCode || e.code || 'error').slice(0, 20),
+      response: String(e.response || e.message || '').replace(/\s+/g, ' ').replace(/[^\s@]+@[^\s@]+/g, '[address]').slice(0, 200) };
+  } finally { t.close(); }
+}
+
 // One short-lived connection per message (no pool): serverless instances are frozen between requests, so a
 // pooled socket would be dead on the next invocation. Timeouts keep a slow SMTP server inside the function limit.
 async function sendSmtp(to, subject, body) {

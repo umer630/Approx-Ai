@@ -8,6 +8,7 @@ import { requireRole, rateLimit } from '../security.js';
 import { verifyGithubOidc } from '../ghoidc.js';
 import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary } from '../maintenance.js';
 import { HttpError } from '../http.js';
+import { verifyMailProvider } from '../mail.js';
 
 // Who may call the pump: the scheduled workflow, proven by a GitHub Actions OIDC token (no stored secret), or a caller
 // holding MAINTENANCE_PUMP_KEY when that optional key is set on the server.
@@ -50,11 +51,13 @@ export function registerMaintenanceRoutes(r) {
     await rateLimit(`maintenance-pump:${clientIp(req)}`, 120, 3600_000);
     const caller = await pumpCaller(req);
     const started = Date.now();
+    // ?check_mail=1: also confirm the provider accepts our sign-in (no message is sent). Used by manual runs.
+    const mailCheck = new URL(req.url, 'http://x').searchParams.get('check_mail') === '1' ? await verifyMailProvider() : undefined;
     const out = await pump({ budgetMs: 40_000 });
     const result = { ok: true, caller: caller.split(':')[0], ran: out.ran, reason: out.reason || null,
       batch: { accepted: out.accepted ?? 0, failed: out.failed ?? 0, retry_scheduled: out.retry ?? 0, ms: Date.now() - started },
-      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on };
-    console.log(JSON.stringify({ event: 'maintenance_pump', caller, ...result.batch, ran: result.ran, reason: result.reason, remaining: result.remaining_queued }));
+      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on, ...(mailCheck ? { mail_check: mailCheck } : {}) };
+    console.log(JSON.stringify({ event: 'maintenance_pump', caller, ...result.batch, ran: result.ran, reason: result.reason, remaining: result.remaining_queued, mail_check: mailCheck?.code }));
     sendJson(res, 200, result);
   });
 
@@ -74,6 +77,8 @@ export function registerMaintenanceRoutes(r) {
   // Deliver now (the admin report calls this while open; the background pump does the same without the page).
   r.post('/api/admin/maintenance/deliver', async (req, res, ctx) => {
     requireRole(ctx, ...ADMIN);
+    // ?check_mail=1: also confirm the provider accepts our sign-in (no message is sent). Used by manual runs.
+    const mailCheck = new URL(req.url, 'http://x').searchParams.get('check_mail') === '1' ? await verifyMailProvider() : undefined;
     const out = await pump({ budgetMs: 40_000 });
     sendJson(res, 200, { ...(await adminView()), run: out });
   });
