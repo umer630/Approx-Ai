@@ -3,8 +3,28 @@
 // Admin (admin session; every change audited): status + notification reports, switch ON/OFF, deliver, retry, test email.
 import { all, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, clientIp } from '../http.js';
+import crypto from 'node:crypto';
 import { requireRole, rateLimit } from '../security.js';
-import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail } from '../maintenance.js';
+import { verifyGithubOidc } from '../ghoidc.js';
+import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary } from '../maintenance.js';
+import { HttpError } from '../http.js';
+
+// Who may call the pump: the scheduled workflow, proven by a GitHub Actions OIDC token (no stored secret), or a caller
+// holding MAINTENANCE_PUMP_KEY when that optional key is set on the server.
+export const PUMP_AUDIENCE = 'approx-ai-maintenance-pump';
+const PUMP_REPO = () => (process.env.MAINTENANCE_PUMP_REPO || 'umer630/Approx-Ai').trim();
+const PUMP_WORKFLOW = '.github/workflows/maintenance-mail-pump.yml';
+const PUMP_REF = () => (process.env.MAINTENANCE_PUMP_REF || 'refs/heads/ccr-b9e70091-57vl48').trim();
+async function pumpCaller(req) {
+  const key = (process.env.MAINTENANCE_PUMP_KEY || '').trim(); const got = String(req.headers['x-maintenance-pump-key'] || '');
+  if (key && got && got.length === key.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(key))) return 'pump_key';
+  const auth = String(req.headers.authorization || '');
+  if (auth.startsWith('Bearer ')) {
+    try { const c = await verifyGithubOidc(auth.slice(7), { audience: PUMP_AUDIENCE, repository: PUMP_REPO(), workflowPath: PUMP_WORKFLOW, ref: PUMP_REF() }); return `github_actions:${c.run_id || '?'}`; }
+    catch (e) { throw new HttpError(401, 'pump_unauthorized', `GitHub Actions identity rejected (${e.message}).`); }
+  }
+  throw new HttpError(401, 'pump_unauthorized', 'The maintenance pump needs a GitHub Actions identity token or the pump key.');
+}
 
 const ADMIN = ['admin', 'superadmin'];
 const text = (v, name, max) => { if (v == null || v === '') return null; if (typeof v !== 'string') throw bad(`${name} must be text`); const t = v.trim(); if (t.length > max) throw bad(`${name} is too long (max ${max})`); return t || null; };
@@ -25,10 +45,17 @@ export function registerMaintenanceRoutes(r) {
     if (Date.now() - lastKick > 20_000) { lastKick = Date.now(); afterResponse(pendingCount().then((n) => (n ? pump() : null))); }
   });
 
+  // One delivery batch for the scheduled workflow. Never sends anything an admin did not queue; each notice at most once.
   r.post('/api/maintenance/pump', async (req, res) => {
-    await rateLimit(`maintenance-pump:${clientIp(req)}`, 30, 3600_000);
-    const out = await pump({ budgetMs: 45_000 });
-    sendJson(res, 200, { ok: true, ran: out.ran, reason: out.reason || null, accepted: out.accepted ?? 0, failed: out.failed ?? 0, retry: out.retry ?? 0 });
+    await rateLimit(`maintenance-pump:${clientIp(req)}`, 120, 3600_000);
+    const caller = await pumpCaller(req);
+    const started = Date.now();
+    const out = await pump({ budgetMs: 40_000 });
+    const result = { ok: true, caller: caller.split(':')[0], ran: out.ran, reason: out.reason || null,
+      batch: { accepted: out.accepted ?? 0, failed: out.failed ?? 0, retry_scheduled: out.retry ?? 0, ms: Date.now() - started },
+      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on };
+    console.log(JSON.stringify({ event: 'maintenance_pump', caller, ...result.batch, ran: result.ran, reason: result.reason, remaining: result.remaining_queued }));
+    sendJson(res, 200, result);
   });
 
   r.get('/api/admin/maintenance', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); sendJson(res, 200, await adminView()); });

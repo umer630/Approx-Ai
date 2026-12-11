@@ -9,6 +9,22 @@ import { req, makeUser, asAdmin, close, db, supabase } from './helpers.js';
 import { config } from '../src/config.js';
 import { resetMaintenanceCache } from '../src/maintenance.js';
 import { PROHIBITED_GREETING } from '../src/greetingguard.js';
+import crypto from 'node:crypto';
+import { setJwksFetcher } from '../src/ghoidc.js';
+
+// A stand-in for GitHub's OIDC signing key: tokens are signed exactly like GitHub's (RS256 + kid from JWKS).
+const gh = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const ghJwk = { ...gh.publicKey.export({ format: 'jwk' }), kid: 'gh-test-kid', alg: 'RS256', use: 'sig' };
+setJwksFetcher(async () => [ghJwk]);
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+function ghToken(over = {}, key = gh.privateKey) {
+  const t = Math.floor(Date.now() / 1000);
+  const c = { iss: 'https://token.actions.githubusercontent.com', aud: 'approx-ai-maintenance-pump', repository: 'umer630/Approx-Ai', ref: 'refs/heads/ccr-b9e70091-57vl48',
+    workflow_ref: 'umer630/Approx-Ai/.github/workflows/maintenance-mail-pump.yml@refs/heads/ccr-b9e70091-57vl48', run_id: '123', iat: t, nbf: t - 5, exp: t + 300, ...over };
+  const head = b64({ alg: 'RS256', typ: 'JWT', kid: 'gh-test-kid' }); const body = b64(c);
+  return `${head}.${body}.${crypto.sign('RSA-SHA256', Buffer.from(`${head}.${body}`), key).toString('base64url')}`;
+}
+const pumpWith = (headers) => req('POST', '/api/maintenance/pump', { headers });
 
 // Mock transactional mail provider (Resend-compatible JSON). Fails one address once (500 → retried) and rejects one (400).
 const got = []; let flaky = 0;
@@ -126,11 +142,42 @@ test('provider configured later: retry delivers to every eligible user, with ret
   assert.match(m.text, /account, chats and files are safe/); assert.ok(!PROHIBITED_GREETING.test(m.text));
 });
 
-test('public pump: moves only queued notices, never duplicates', async () => {
+test('pump: only the scheduled workflow (GitHub OIDC) or the pump key may call it; never duplicates', async () => {
+  assert.equal((await pumpWith({})).status, 401);
+  const bad = { 'wrong repository': { repository: 'someone/else', workflow_ref: 'someone/else/.github/workflows/maintenance-mail-pump.yml@refs/heads/main' },
+    'wrong workflow': { workflow_ref: 'umer630/Approx-Ai/.github/workflows/other.yml@refs/heads/ccr-b9e70091-57vl48' },
+    'wrong branch': { ref: 'refs/heads/feature' }, 'wrong audience': { aud: 'something-else' }, expired: { exp: Math.floor(Date.now() / 1000) - 600 } };
+  for (const [why, over] of Object.entries(bad)) assert.equal((await pumpWith({ authorization: `Bearer ${ghToken(over)}` })).status, 401, why);
+  const forged = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const f = await pumpWith({ authorization: `Bearer ${ghToken({}, forged)}` });
+  assert.equal(f.status, 401); assert.match(f.data.error.message, /bad_signature/);
+  assert.equal((await pumpWith({ 'x-maintenance-pump-key': 'guess' })).status, 401);
   const before = got.length;
-  const p = await req('POST', '/api/maintenance/pump');
-  assert.equal(p.status, 200); assert.equal(p.data.ran, false); assert.equal(p.data.reason, 'nothing_queued');
+  const p = await pumpWith({ authorization: `Bearer ${ghToken()}` });
+  assert.equal(p.status, 200); assert.equal(p.data.caller, 'github_actions'); assert.equal(p.data.ran, false); assert.equal(p.data.reason, 'nothing_queued');
+  assert.equal(p.data.remaining_queued, 0);
+  const ev = p.data.events.find((e) => e.kind === 'start');
+  assert.deepEqual([ev.accepted, ev.failed, ev.skipped, ev.delivered], [5, 1, 4, 'not_tracked']);
+  assert.ok(!JSON.stringify(p.data).includes('@'));            // counts only — no addresses
+  process.env.MAINTENANCE_PUMP_KEY = 'pump-key-0123456789abcdef';
+  assert.equal((await pumpWith({ 'x-maintenance-pump-key': 'pump-key-0123456789abcdef' })).data.caller, 'pump_key');
+  delete process.env.MAINTENANCE_PUMP_KEY;
   assert.equal(got.length, before);
+});
+
+test('pump delivers a queued batch and a parallel run waits (lease)', async () => {
+  const ev0 = (await req('GET', '/api/admin/maintenance', { token: ADMIN.token })).data.events.find((e) => e.kind === 'start');
+  // Simulate a stuck queue: re-queue the one failed (bounce) notice; accepted ones are never resent.
+  await req('POST', `/api/admin/maintenance/events/${ev0.id}/retry`, { token: ADMIN.token });
+  const before = got.length;
+  await db.run("UPDATE maintenance_deliveries SET status = 'queued', attempts = 0, next_at = NULL WHERE event_id = ? AND status = 'failed'", ev0.id);
+  await db.run("UPDATE platform_settings SET value = ? WHERE key = 'maintenance.pump'", String(Date.now() + 30_000));
+  const busy = await pumpWith({ authorization: `Bearer ${ghToken()}` });
+  assert.deepEqual([busy.data.ran, busy.data.reason, busy.data.remaining_queued], [false, 'another_runner_active', 1]);
+  await db.run("UPDATE platform_settings SET value = '0' WHERE key = 'maintenance.pump'");
+  const p = await pumpWith({ authorization: `Bearer ${ghToken()}` });
+  assert.equal(p.data.ran, true); assert.deepEqual([p.data.batch.accepted, p.data.batch.failed], [0, 1]); assert.equal(p.data.remaining_queued, 0);
+  assert.equal(got.length, before);                              // the bounce is rejected again; nobody got a second copy
 });
 
 test('duplicate prevention: switching ON again or delivering again sends nothing new', async () => {

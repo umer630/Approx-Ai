@@ -195,6 +195,20 @@ async function finishIfDone(id) {
   if (!left.n) await run('UPDATE maintenance_events SET finished_at = COALESCE(finished_at, ?) WHERE id = ?', now(), id);
 }
 
+/** Counts across events that are still being delivered (and the latest one) — numbers only, never addresses. */
+export async function queueSummary() {
+  const rows = await all(`SELECT e.id, e.kind, e.finished_at, d.status, COUNT(*) n, SUM(CASE WHEN d.status = 'queued' AND d.attempts > 0 THEN 1 ELSE 0 END) retrying
+    FROM maintenance_events e JOIN maintenance_deliveries d ON d.event_id = e.id
+    WHERE e.finished_at IS NULL OR e.id = (SELECT id FROM maintenance_events ORDER BY created_at DESC LIMIT 1) GROUP BY e.id, d.status`);
+  const ev = {};
+  for (const r of rows) {
+    const x = (ev[r.id] ||= { event: r.id, kind: r.kind, finished: !!r.finished_at, queued: 0, retrying: 0, accepted: 0, failed: 0, blocked: 0, skipped: 0 });
+    if (r.status === 'queued' || r.status === 'sending') { x.queued += r.n; x.retrying += r.retrying || 0; }
+    else if (r.status === 'sent') x.accepted += r.n; else x[r.status] = r.n;
+  }
+  return Object.values(ev).map((x) => ({ ...x, delivered: 'not_tracked' }));
+}
+
 export const pendingCount = async () => (await one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE status IN ('queued','sending')")).n;
 
 /**

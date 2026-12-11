@@ -1,0 +1,79 @@
+# Maintenance Mode email pump. Every 10 minutes (and on demand) it asks production to deliver the next batch of
+# maintenance / "live again" notices that an administrator's ON/OFF already queued.
+#
+# Authentication: a GitHub Actions OIDC identity token (permissions: id-token: write), minted by GitHub for THIS run,
+# audience "approx-ai-maintenance-pump". The server verifies GitHub's signature, this repository, this workflow file and
+# the production branch. No long-lived secret is involved. If the optional repository secret MAINTENANCE_PUMP_KEY is set
+# (and the same value is set on the server), it is sent as well. No other secret is used or printed.
+#
+# Safety: the server sends only already-queued notices, each at most once (per-row claim), one runner at a time (a
+# database lease) — and this workflow never runs twice at once (concurrency group). It never turns maintenance on or
+# off and never starts a new notification campaign. "accepted" = accepted by the mail provider, NOT delivered.
+name: maintenance-mail-pump
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  id-token: write   # GitHub OIDC token for the production endpoint
+  contents: none
+
+concurrency:
+  group: maintenance-mail-pump
+  cancel-in-progress: false
+
+jobs:
+  pump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      ENDPOINT: https://approx-ai.vercel.app/api/maintenance/pump
+      AUDIENCE: approx-ai-maintenance-pump
+      PUMP_KEY: ${{ secrets.MAINTENANCE_PUMP_KEY }}
+    steps:
+      - name: Deliver queued maintenance notices
+        shell: bash
+        run: |
+          set -uo pipefail
+          token() {
+            curl -sS --fail -m 20 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" | jq -r '.value'
+          }
+          call() {   # one batch; retries network errors / 5xx / 429 with backoff (3 attempts)
+            local attempt=1 code
+            while :; do
+              local t; t="$(token)" || t=""
+              if [ -z "$t" ] || [ "$t" = "null" ]; then echo "::error::Could not obtain a GitHub OIDC token"; return 2; fi
+              echo "::add-mask::$t"
+              local hdr=(-H "Authorization: Bearer $t" -H 'content-type: application/json')
+              if [ -n "${PUMP_KEY}" ]; then hdr+=(-H "x-maintenance-pump-key: ${PUMP_KEY}"); fi
+              code=$(curl -sS -m 65 -o body.json -w '%{http_code}' -X POST "${hdr[@]}" -d '{}' "$ENDPOINT") || code=000
+              if [ "$code" = 200 ]; then return 0; fi
+              echo "Attempt $attempt: HTTP $code $(jq -c '.error // .' body.json 2>/dev/null | head -c 300)"
+              if [ "$code" = 401 ] || [ "$code" = 403 ] || [ "$code" = 404 ]; then return 2; fi   # configuration problem: do not hammer
+              if [ "$attempt" -ge 3 ]; then return 1; fi
+              sleep $((attempt * 15)); attempt=$((attempt + 1))
+            done
+          }
+          {
+            echo "### Maintenance mail pump"
+            echo "| batch | ran | reason | accepted | failed | retry scheduled | remaining queued |"
+            echo "|---|---|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for batch in 1 2 3 4; do       # up to 4 batches (~40 s each) per run
+            call; rc=$?
+            if [ $rc -ne 0 ]; then status=1; echo "::error::Pump request failed (batch $batch)"; break; fi
+            jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on, events}' body.json
+            jq -r --arg b "$batch" '"| \($b) | \(.ran) | \(.reason // "-") | \(.batch.accepted) | \(.batch.failed) | \(.batch.retry_scheduled) | \(.remaining_queued) |"' body.json >> "$GITHUB_STEP_SUMMARY"
+            ran=$(jq -r '.ran' body.json); remaining=$(jq -r '.remaining_queued' body.json)
+            if [ "$ran" != true ] || [ "$remaining" = 0 ]; then break; fi
+          done
+          if [ -f body.json ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Per event (accepted = accepted by the provider; delivery is not tracked over SMTP):" >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.events[]? | "- \(.kind) \(.event): queued \(.queued), retrying \(.retrying), accepted \(.accepted), failed \(.failed), blocked \(.blocked), skipped \(.skipped), delivered \(.delivered)"' body.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          fi
+          exit $status
