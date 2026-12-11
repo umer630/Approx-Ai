@@ -22,7 +22,7 @@ const SUMMARY = /\b(summar(y|i[sz]e)|tl;?dr|key points|main points)\b/i;
 const TRANSLATE = /\btranslat(e|ion)\b|\bin (urdu|english|arabic|french|spanish|german|hindi|chinese)\b/i;
 const SCIENCE = /\b(physics|chemistry|biology|quantum|molecul|thermodynamic|photosynthesis|velocity|acceleration|newton|atom|genetic|evolution)\b/i;
 const DATA = /\b(csv|spreadsheet|excel|dataset|pivot|chart|plot|analy[sz]e (the |this |my )?data)\b/i;
-const GREETING = /^\s*(hi|hello|hey|salam|assalam[- ]?o[- ]?alaikum|peace be upon you|thanks|thank you|good (morning|evening|night))\b[\s!.,]*$/i;
+const GREETING = /^\s*(hi|hello|hey|salam|assalam[- ]?o[- ]?alaikum|peace be upon you|thanks|thank you|good (morning|evening|night))\b[\s!.,]*$/i;   // greeting-guard: input (recognises a short greeting the USER typed; Approx never replies with these)
 
 /** step labels per category: [first step (type, label), writing step (type, label)] */
 const LABELS = {

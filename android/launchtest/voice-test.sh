@@ -53,7 +53,7 @@ EXPECT='Please summarise the quarterly report.'
 # The test APK must be the one session-test.sh installed and signed in with.
 adb shell pm grant $PKG android.permission.RECORD_AUDIO 2>/dev/null
 adb shell am force-stop $PKG; adb logcat -c; adb shell am start -W -n $PKG/.MainActivity >/dev/null 2>&1
-wait_for 'Peace be upon you' 30 >/dev/null || { note "FAIL — home screen not reached; on screen: $(texts)"; exit 1; }
+wait_for '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 30 >/dev/null || { note "FAIL — home screen not reached; on screen: $(texts)"; exit 1; }
 
 # 1 + 2 — centre microphone with speech on the emulator microphone
 n0=$(lines); play; sleep 2

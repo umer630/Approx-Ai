@@ -254,7 +254,7 @@ test('users cannot read or modify another user\'s chats, projects, files, memory
 test('chat streams route → delta → done and persists history', async () => {
   const u = await makeUser();
   const c = await req('POST', '/api/chats', { token: u.token, body: { model: 'auto', mode: 'high' } });
-  const r = await req('POST', `/api/chats/${c.data.chat.id}/messages`, { token: u.token, body: { content: 'Salam! Kya haal hai?', model: 'auto', mode: 'high' } });
+  const r = await req('POST', `/api/chats/${c.data.chat.id}/messages`, { token: u.token, body: { content: 'Hello! Kya haal hai?', model: 'auto', mode: 'high' } });
   const ev = parseSse(r.data);
   assert.equal(ev[0].event, 'route');
   assert.equal(ev[0].data.mode, 'high');
@@ -263,7 +263,7 @@ test('chat streams route → delta → done and persists history', async () => {
   const full = await req('GET', `/api/chats/${c.data.chat.id}`, { token: u.token });
   assert.equal(full.data.messages.length, 2);
   assert.equal(full.data.messages[1].mode, 'high');
-  assert.equal(full.data.chat.title, 'Salam! Kya haal hai?');
+  assert.equal(full.data.chat.title, 'Hello! Kya haal hai?');
 });
 
 test('modes are validated and are not models', async () => {

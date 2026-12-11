@@ -23,8 +23,8 @@ export const TEMPLATES = {
     name: 'Python CLI',
     description: 'Python 3 command-line tool with argparse and unittest.',
     files: {
-      'app.py': 'import argparse\n\n\ndef greet(name: str) -> str:\n    return f"Salam, {name}!"\n\n\nif __name__ == "__main__":\n    p = argparse.ArgumentParser(description="{{name}}")\n    p.add_argument("name")\n    print(greet(p.parse_args().name))\n',
-      'test_app.py': 'import unittest\nfrom app import greet\n\n\nclass T(unittest.TestCase):\n    def test_greet(self):\n        self.assertEqual(greet("Ali"), "Salam, Ali!")\n\n\nif __name__ == "__main__":\n    unittest.main()\n',
+      'app.py': 'import argparse\n\n\ndef greet(name: str) -> str:\n    return f"Hello, {name}!"\n\n\nif __name__ == "__main__":\n    p = argparse.ArgumentParser(description="{{name}}")\n    p.add_argument("name")\n    print(greet(p.parse_args().name))\n',
+      'test_app.py': 'import unittest\nfrom app import greet\n\n\nclass T(unittest.TestCase):\n    def test_greet(self):\n        self.assertEqual(greet("Ali"), "Hello, Ali!")\n\n\nif __name__ == "__main__":\n    unittest.main()\n',
     },
   },
 };
