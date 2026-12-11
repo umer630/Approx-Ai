@@ -70,6 +70,16 @@ export async function verifyMailProvider() {
   const m = config.mail;
   if (m.transport !== 'smtp') return { transport: m.transport, checked: false, ok: mailConfigured() ? null : false, code: mailConfigured() ? 'not_checkable_without_sending' : 'not_configured', response: null };
   const s = m.smtp;
+  // What the server is using, described without revealing it: a Gmail App Password is exactly 16 letters.
+  const [u, d] = s.user.split('@');
+  const shape = { host: s.host, port: s.port, user: d ? `${u.slice(0, 1)}***@${d}` : (s.user ? '***' : null), user_source: s.userSource,
+    pass_set: s.passRaw?.set ?? !!s.pass, pass_length: s.pass.length, pass_looks_like_app_password: /^[a-z]{16}$/i.test(s.pass),
+    pass_had_spaces: !!s.passRaw?.had_spaces, pass_had_quotes: !!s.passRaw?.had_quotes };
+  const res = await verifySmtp(s);
+  return { ...res, config: shape };
+}
+
+async function verifySmtp(s) {
   if (!s.user || !s.pass) return { transport: 'smtp', checked: true, ok: false, code: 'not_configured', response: 'SMTP user or password is not set on the server' };
   const t = nodemailer.createTransport({ host: s.host, port: s.port, secure: s.secure, auth: { user: s.user, pass: s.pass },
     connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000 });

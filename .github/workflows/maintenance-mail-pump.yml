@@ -20,6 +20,14 @@ on:
         description: 'Also check that the mail provider accepts the sign-in (sends no email)'
         type: boolean
         default: true
+      test_email:
+        description: 'Send ONE test email to the configured admin address (only if the sign-in check passes)'
+        type: boolean
+        default: false
+      retry_event:
+        description: 'Maintenance event id (mev_...) whose FAILED notices to re-queue (only if the sign-in check passes; accepted ones are never re-sent)'
+        type: string
+        default: ''
 
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
@@ -38,6 +46,8 @@ jobs:
       AUDIENCE: approx-ai-maintenance-pump
       PUMP_KEY: ${{ secrets.MAINTENANCE_PUMP_KEY }}
       CHECK_MAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.check_mail && '1' || '' }}
+      TEST_EMAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.test_email && '1' || '' }}
+      RETRY_EVENT: ${{ github.event_name == 'workflow_dispatch' && inputs.retry_event || '' }}
     steps:
       - name: Deliver queued maintenance notices
         shell: bash
@@ -70,16 +80,33 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
           for batch in 1 2 3 4; do       # up to 4 batches (~40 s each) per run
-            q=""; if [ "$batch" = 1 ] && [ -n "$CHECK_MAIL" ]; then q="?check_mail=1"; fi
+            q=""
+            if [ "$batch" = 1 ]; then   # manual options apply to the first request only
+              p=()
+              [ -n "$CHECK_MAIL" ] && p+=("check_mail=1")
+              [ -n "$TEST_EMAIL" ] && p+=("test_email=1")
+              if [ -n "$RETRY_EVENT" ]; then
+                if [[ "$RETRY_EVENT" =~ ^mev_[A-Za-z0-9]+$ ]]; then p+=("retry_event=$RETRY_EVENT"); else echo "::error::retry_event must look like mev_..."; status=1; break; fi
+              fi
+              if [ ${#p[@]} -gt 0 ]; then q="?$(IFS='&'; echo "${p[*]}")"; fi
+            fi
             call "$q"; rc=$?
             if [ $rc -ne 0 ]; then status=1; echo "::error::Pump request failed (batch $batch)"; break; fi
-            jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on, mail_check, events}' body.json
+            jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on, mail_check, test_email, retry, events}' body.json
             # Annotations (visible on the run page and via the checks API): the result, and anything that needs attention.
             echo "::notice title=Pump batch $batch::$(jq -c '{caller, ran, reason, batch, remaining_queued, maintenance_on}' body.json)"
             if [ "$(jq -r '.mail_check.ok' body.json)" = false ]; then
               status=1; echo "::error title=Mail provider sign-in failed::$(jq -c '.mail_check' body.json)"
             elif [ "$(jq -r '.mail_check.ok' body.json)" = true ]; then
               echo "::notice title=Mail provider::$(jq -c '.mail_check' body.json)"
+            fi
+            if [ "$(jq -r '.test_email != null' body.json)" = true ]; then
+              if [ "$(jq -r '.test_email.accepted' body.json)" = true ]; then echo "::notice title=Test email accepted by provider (not proof of inbox delivery)::$(jq -c '.test_email' body.json)"
+              else status=1; echo "::error title=Test email not sent::$(jq -c '.test_email' body.json)"; fi
+            fi
+            if [ "$(jq -r '.retry != null' body.json)" = true ]; then
+              if [ "$(jq -r '.retry.skipped // empty' body.json)" != "" ]; then status=1; echo "::error title=Retry not started::$(jq -c '.retry' body.json)"
+              else echo "::notice title=Retry::$(jq -c '.retry' body.json)"; fi
             fi
             jq -r --arg b "$batch" '"| \($b) | \(.ran) | \(.reason // "-") | \(.batch.accepted) | \(.batch.failed) | \(.batch.retry_scheduled) | \(.remaining_queued) |"' body.json >> "$GITHUB_STEP_SUMMARY"
             ran=$(jq -r '.ran' body.json); remaining=$(jq -r '.remaining_queued' body.json)

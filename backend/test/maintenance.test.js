@@ -11,6 +11,7 @@ import { resetMaintenanceCache } from '../src/maintenance.js';
 import { PROHIBITED_GREETING } from '../src/greetingguard.js';
 import crypto from 'node:crypto';
 import { setJwksFetcher } from '../src/ghoidc.js';
+import { SMTPServer } from 'smtp-server';
 
 // A stand-in for GitHub's OIDC signing key: tokens are signed exactly like GitHub's (RS256 + kid from JWKS).
 const gh = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -187,6 +188,51 @@ test('pump delivers a queued batch and a parallel run waits (lease)', async () =
   const p = await pumpWith({ authorization: `Bearer ${ghToken()}` });
   assert.equal(p.data.ran, true); assert.deepEqual([p.data.batch.accepted, p.data.batch.failed], [0, 1]); assert.equal(p.data.remaining_queued, 0);
   assert.equal(got.length, before);                              // the bounce is rejected again; nobody got a second copy
+});
+
+test('SMTP 535: manual run diagnoses the sign-in, and test email / retry wait until the provider accepts it', async () => {
+  // A real SMTP server that answers like Gmail: wrong password → 535 5.7.8; right password → accepted.
+  const smtpGot = [];
+  const srv = new SMTPServer({ authOptional: false, allowInsecureAuth: true, disabledCommands: ['STARTTLS'], logger: false,
+    onAuth: (a, _s, cb) => (a.username === 'sender@mailbox.dev' && a.password === 'abcdefghijklmnop' ? cb(null, { user: a.username })
+      : cb(Object.assign(new Error('5.7.8 Username and Password not accepted'), { responseCode: 535 }))),
+    onData: (stream, s, cb) => { stream.resume(); stream.on('end', () => { smtpGot.push(s.envelope.rcptTo.map((x) => x.address)); cb(null, 'Message queued as test-1'); }); } });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const saved = structuredClone(config.mail);
+  Object.assign(config.mail, { transport: 'smtp', from: 'Approx AI <sender@mailbox.dev>' });
+  Object.assign(config.mail.smtp, { host: '127.0.0.1', port: srv.server.address().port, secure: false, user: 'sender@mailbox.dev', pass: 'wrongpasswordxyz', userSource: 'MAIL_SMTP_USER', passRaw: { set: true, had_spaces: false, had_quotes: false } });
+  try {
+    const ev0 = (await req('GET', '/api/admin/maintenance', { token: ADMIN.token })).data.events.find((e) => e.kind === 'start');
+    const failedBefore = ev0.failed; assert.ok(failedBefore > 0);
+    const bad = await pumpWith({ authorization: `Bearer ${ghToken()}` }, `?test_email=1&retry_event=${ev0.id}`);
+    assert.equal(bad.status, 200);
+    assert.deepEqual([bad.data.mail_check.ok, bad.data.mail_check.code], [false, '535']);
+    assert.match(bad.data.mail_check.response, /Username and Password not accepted/);
+    assert.deepEqual(bad.data.mail_check.config, { host: '127.0.0.1', port: config.mail.smtp.port, user: 's***@mailbox.dev', user_source: 'MAIL_SMTP_USER',
+      pass_set: true, pass_length: 16, pass_looks_like_app_password: true, pass_had_spaces: false, pass_had_quotes: false });
+    assert.ok(!JSON.stringify(bad.data).includes('wrongpassword'));          // never the value
+    assert.deepEqual([bad.data.test_email, bad.data.retry], [{ skipped: 'mail_sign_in_not_ok' }, { skipped: 'mail_sign_in_not_ok' }]);
+    assert.equal(smtpGot.length, 0);                                           // nothing sent, nothing re-queued
+    assert.equal((await req('GET', '/api/admin/maintenance', { token: ADMIN.token })).data.events.find((e) => e.id === ev0.id).failed, failedBefore);
+    // An unknown event id is refused once sign-in works.
+    config.mail.smtp.pass = 'abcdefghijklmnop';
+    assert.equal((await pumpWith({ authorization: `Bearer ${ghToken()}` }, '?retry_event=mev_nope')).status, 404);
+    // The owner fixed the App Password: sign-in OK → one test email to the configured admin address, then only failed rows retried.
+    const ok = await pumpWith({ authorization: `Bearer ${ghToken()}` }, `?test_email=1&retry_event=${ev0.id}`);
+    assert.deepEqual([ok.data.mail_check.ok, ok.data.mail_check.code], [true, 'auth_ok']);
+    assert.equal(ok.data.test_email.accepted, true); assert.equal(ok.data.test_email.status, 'sent');
+    assert.match(ok.data.test_email.provider_response, /250 .*Message queued as test-1/); assert.ok(ok.data.test_email.message_id);
+    assert.deepEqual(ok.data.retry, { event: ev0.id, requeued: failedBefore });
+    assert.deepEqual([ok.data.batch.accepted, ok.data.batch.failed, ok.data.remaining_queued], [failedBefore, 0, 0]);
+    assert.equal(smtpGot.length, 1 + failedBefore);                            // 1 test + only the previously failed notices
+    const ev = ok.data.events.find((e) => e.event === ev0.id);
+    assert.deepEqual([ev.accepted, ev.failed, ev.delivered], [ev0.accepted + failedBefore, 0, 'not_tracked']);
+    // Running the retry again re-sends nothing (accepted notices are never re-queued).
+    const again = await pumpWith({ authorization: `Bearer ${ghToken()}` }, `?retry_event=${ev0.id}`);
+    assert.equal(again.data.retry.requeued, 0); assert.equal(smtpGot.length, 1 + failedBefore);
+  } finally {
+    Object.assign(config.mail, saved); config.mail.smtp = saved.smtp; srv.close();
+  }
 });
 
 test('duplicate prevention: switching ON again or delivering again sends nothing new', async () => {

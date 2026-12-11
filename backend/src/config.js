@@ -119,7 +119,11 @@ export const config = {
       secure: bool(env.MAIL_SMTP_SECURE, true),
       user: (env.MAIL_SMTP_USER || env.APPROX_BOOTSTRAP_SUPERADMIN_EMAIL || '').trim(),
       // Google shows App Passwords as four groups of four letters; the spaces are not part of the password.
-      pass: (env.MAIL_SMTP_PASS || '').replace(/\s+/g, ''),
+      // Surrounding quotes pasted into the Vercel field are not part of it either.
+      pass: (env.MAIL_SMTP_PASS || '').replace(/\s+/g, '').replace(/^(["'])(.*)\1$/, '$2'),
+      // Non-secret facts for diagnosing a rejected sign-in (never the value itself).
+      userSource: env.MAIL_SMTP_USER ? 'MAIL_SMTP_USER' : env.APPROX_BOOTSTRAP_SUPERADMIN_EMAIL ? 'APPROX_BOOTSTRAP_SUPERADMIN_EMAIL' : 'unset',
+      passRaw: { set: !!env.MAIL_SMTP_PASS, had_spaces: /\s/.test(env.MAIL_SMTP_PASS || ''), had_quotes: /^\s*["'].*["']\s*$/.test(env.MAIL_SMTP_PASS || '') },
     },
     httpEndpoint: env.MAIL_HTTP_ENDPOINT || '', // e.g. a transactional mail provider API
     httpApiKey: env.MAIL_HTTP_API_KEY || '',
