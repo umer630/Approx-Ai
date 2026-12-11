@@ -11,6 +11,7 @@ import { complete } from '../engine.js';
 import { agentSystem, preferredModel, logAction } from '../agents.js';
 import { transcribe, sttBackend, STT_MAX_BYTES, AUDIO_TYPES } from '../stt.js';
 import { speak, ttsBackend, VOICES, wavFile } from '../tts.js';
+import { botView, botInCall, BOT_NAME } from './meetbot.js';
 
 const J = (x, d) => { try { return typeof x === 'string' ? JSON.parse(x) : x ?? d; } catch { return d; } };
 export const MAX_AGENTS = 8;
@@ -27,6 +28,7 @@ export const ROOM_PRESENCE_MS = 30_000;
 export const isRoom = (m) => m?.kind === 'voice_room';
 const IN_ROOM = 'In the voice room: the voice worker joined this agent as a participant, so it hears people and speaks in its own voice.';
 const NOT_IN_ROOM = 'Not in the voice room right now: the voice worker has not joined this agent (it joins within a few seconds when the voice service is running).';
+const IN_MEET = 'In the Google Meet call through the Approx Meet agent (one visible participant named "Approx (AI agents)"): it reads live captions and posts this agent\'s replies in the Meet chat.';
 const ROOM_LIMITS = 'This is an Approx voice room. Agents join it as participants through the Approx voice service; each person is heard on their own microphone and identified by their Approx account. It is not a Google Meet call.';
 // Strictly increasing timestamps for rows written by this instance, so creation order is kept even within one millisecond.
 let lastTick = 0;
@@ -78,7 +80,7 @@ function maView(ma, a, m, { bridge = false, voice = null } = {}) {
         joined_voice_room: inRoom ? { ok: true, note: IN_ROOM } : { ok: false, note: NOT_IN_ROOM },
         live_audio: inRoom ? { ok: true, note: IN_ROOM } : { ok: false, note: NOT_IN_ROOM },
       } : {
-        joined_google_meet: { ok: false, note: NOT_IN_MEET },
+        joined_google_meet: botInCall(m) ? { ok: true, note: IN_MEET } : { ok: false, note: NOT_IN_MEET },
         live_audio: bridge && live ? { ok: true, note: BRIDGE_AUDIO } : { ok: false, note: NO_LIVE_AUDIO },
       }),
     },
@@ -104,8 +106,9 @@ export async function panelView(u, m) {
     }),
     bridge: isRoom(m) ? { available: false, listening: false, voices: !!ttsBackend(), active: false, room: true }
       : { available: !!sttBackend() && !!ttsBackend(), listening: !!sttBackend(), voices: !!ttsBackend(), active: bridge },
+    bot: isRoom(m) ? null : botView(m),
     limits: isRoom(m) ? { joined_google_meet: ROOM_LIMITS, live_audio: ROOM_LIMITS }
-      : { joined_google_meet: NOT_IN_MEET, live_audio: 'Live audio works only through the audio bridge in this Approx tab (your microphone and the Meet tab you share). Approx cannot hear a Google Meet call by itself.' },
+      : { joined_google_meet: botInCall(m) ? IN_MEET : `${NOT_IN_MEET} To bring them into the call, ask the Approx Meet agent to join (it appears as "${BOT_NAME}").`, live_audio: 'Live audio works only through the audio bridge in this Approx tab (your microphone and the Meet tab you share). Approx cannot hear a Google Meet call by itself.' },
   };
 }
 
@@ -159,7 +162,8 @@ function transcriptOf(msgs, names, { directFor = null } = {}) {
     .map((x) => {
       const who = x.kind === 'user'
         ? (x.source === 'mic' ? `${x.speaker_name || 'Host'} (said aloud)` : x.source === 'call' ? `${x.speaker_name || UNKNOWN_SPEAKER} (heard in the call)`
-          : x.source === 'room' ? `${x.speaker_name || 'Participant'} (said in the room)` : 'User')
+          : x.source === 'room' ? `${x.speaker_name || 'Participant'} (said in the room)`
+          : x.source === 'meet_caption' ? `${x.speaker_name || UNKNOWN_SPEAKER} (Meet live caption)` : 'User')
         : x.kind === 'system' ? 'Panel' : names[x.agent_id] || 'Agent';
       return `${who}${x.to_agent_id ? ' [private]' : ''}: ${x.content}`;
     }).join('\n').slice(-16_000);

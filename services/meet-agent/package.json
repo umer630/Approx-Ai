@@ -1,0 +1,13 @@
+{
+  "name": "approx-meet-agent",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Approx Google Meet Agent One: joins a Google Meet call as one visible participant at the owner's request, reads live captions, and posts the agents' replies in the Meet chat.",
+  "type": "module",
+  "main": "index.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.mjs", "login": "node index.mjs --login", "test": "node --test test/*.test.mjs" },
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

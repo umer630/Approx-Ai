@@ -999,6 +999,16 @@ async function migrate(c) {
     stmts.push({ sql: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_meetings_join_code ON meetings(join_code) WHERE join_code IS NOT NULL' });
     await apply('2027-08-voice-rooms', stmts);
   }
+  if (!applied.has('2027-09-meet-bot')) {
+    // Google Meet Agent One (Plan B): the Approx Meet agent (services/meet-agent) joins a Google Meet call as one visible
+    // participant when the meeting owner asks and consents, reads Meet's live captions and replies in the Meet chat.
+    // These columns hold what the agent last reported, so presence in the panel is never claimed without a live report.
+    const stmts = [];
+    for (const [col, type] of [['bot_status', 'TEXT'], ['bot_seen_at', 'INTEGER'], ['bot_error', 'TEXT'], ['bot_consent_at', 'INTEGER'], ['bot_requested_at', 'INTEGER']]) {
+      if (!(await hasColumn(c, 'meetings', col))) stmts.push({ sql: `ALTER TABLE meetings ADD COLUMN ${col} ${type}` });
+    }
+    await apply('2027-09-meet-bot', stmts);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

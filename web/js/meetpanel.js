@@ -1,7 +1,8 @@
 // Multi-agent meeting panel (Plan C): several Approx agents take part in one meeting conversation inside this tab,
 // and — with the host's explicit consent — the audio bridge lets them hear the host (and a shared Google Meet tab) and
 // answer aloud in their own voices. Everything shown comes from /api/meetings/:id/panel; nothing here is simulated.
-// Agents never join Google Meet as participants; the panel says so plainly.
+// Agents are not Google Meet participants unless the owner asks the Approx Meet agent to join (Plan B, below); the panel
+// shows "joined Google Meet" only while that agent keeps reporting it is in the call.
 import { api } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, fmtTime } from './ui.js';
 import { createBridge } from './meetbridge.js';
@@ -56,7 +57,7 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
   function schedule() {
     clearTimeout(timer);
     if (!alive()) { bridge.stop(); return; }
-    const fast = st?.pending || st?.agents?.some((a) => ['initializing', 'thinking', 'speaking'].includes(a.status)) || bridge.running;
+    const fast = st?.pending || ['requested', 'joining', 'waiting_admission', 'in_call'].includes(st?.bot?.status) || st?.agents?.some((a) => ['initializing', 'thinking', 'speaking'].includes(a.status)) || bridge.running;
     timer = setTimeout(async () => {
       if (!alive()) { bridge.stop(); return; }
       if (!busy) { try { apply(st?.pending ? await post(`${base}/process`) : await api(`${base}/panel`)); } catch { /* next tick */ } }
@@ -111,11 +112,11 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
   const nameOf = (aid) => st.agents.find((a) => a.agent_id === aid)?.name || 'Agent';
   function bubble(m) {
     if (m.kind === 'system') return h('div', { class: 'mp-msg system', 'data-id': m.id }, m.content);
-    const heard = m.kind === 'user' && (m.source === 'mic' || m.source === 'call');
+    const heard = m.kind === 'user' && (m.source === 'mic' || m.source === 'call' || m.source === 'meet_caption');
     const who = m.kind === 'agent' ? m.agent_name : heard ? m.speaker_name : 'You';
     const priv = m.to_agent_id ? h('span', { class: 'mp-private' }, icon('lock'), m.kind === 'agent' ? ' Private reply' : ` Private to ${nameOf(m.to_agent_id)}`) : null;
     return h('div', { class: `mp-msg ${m.kind}${heard ? ' heard' : ''}${m.to_agent_id ? ' private' : ''}`, 'data-id': m.id, 'data-source': m.source || 'typed', 'data-agent': m.agent_id || '' },
-      h('div', { class: 'mp-who' }, heard ? icon('mic') : null, h('b', {}, who), priv, h('span', { class: 'small muted' }, ` · ${fmtTime(m.created_at)}`)),
+      h('div', { class: 'mp-who' }, heard ? icon(m.source === 'meet_caption' ? 'meet' : 'mic') : null, h('b', {}, who), m.source === 'meet_caption' ? h('span', { class: 'small muted' }, ' (Meet caption)') : null, priv, h('span', { class: 'small muted' }, ` · ${fmtTime(m.created_at)}`)),
       h('div', { class: 'mp-text' }, m.content));
   }
 
@@ -167,6 +168,33 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
     ].filter(Boolean));
   }
 
+  // ------------------------------------------------------------------ Approx Meet agent (Plan B)
+  const BOT_STATUS = { off: 'Not in the call', requested: 'Joining soon', joining: 'Joining', waiting_admission: 'Waiting for the host to admit it', in_call: 'In the call',
+    leave_requested: 'Leaving', left: 'Left the call', failed: 'Could not join', not_responding: 'Not responding' };
+  let botConsent = false;
+  const botBox = h('div', { class: 'card mp-bot', id: 'mp-bot' });
+  function renderBot() {
+    const b = st?.bot; if (!b) { botBox.hidden = true; return; }
+    const ended = !!st.meeting.ended_at;
+    botBox.dataset.status = b.status; botBox.dataset.inCall = b.in_call ? '1' : '0';
+    const head = h('div', { class: 'mp-bridge-head' }, icon('meet'), h('b', {}, 'Approx Meet agent'),
+      h('span', { class: `ag-status ${b.in_call ? 's-listening' : 's-idle'}`, id: 'mp-bot-status' }, BOT_STATUS[b.status] || b.status));
+    if (!b.available) { botBox.replaceChildren(head, h('p', { class: 'small muted', id: 'mp-bot-note' }, b.note)); return; }
+    const active = ['requested', 'joining', 'waiting_admission', 'in_call', 'not_responding'].includes(b.status);
+    const cb = h('input', { type: 'checkbox', id: 'mp-bot-consent', checked: botConsent, disabled: ended });
+    cb.addEventListener('change', () => { botConsent = cb.checked; renderBot(); });
+    const act = (action) => guard(async () => { await post(`${base}/bot`, { action, consent: action === 'join' ? botConsent : undefined }); return api(`${base}/panel`); });
+    botBox.replaceChildren(...[head,
+      h('p', { class: 'small muted' }, `Brings your agents into the Google Meet call as one visible participant named “${b.name}”. The host must admit it. It turns on Meet’s live captions, sends what people say to your agents (speaker names as Meet shows them), and posts their replies in the Meet chat. It does not speak aloud in Meet.`),
+      h('p', { class: 'small muted' }, `On joining it posts: “${b.disclosure}”`),
+      b.error ? h('div', { class: 'alert warn small', id: 'mp-bot-error' }, b.error) : null,
+      active || ended ? null : h('label', { class: 'check-row', for: 'mp-bot-consent' }, cb, h('span', {}, 'I will tell everyone in the call that an AI participant is reading the captions and replying, and I agree to it joining.')),
+      ended ? null : h('div', { class: 'row-gap' }, active
+        ? h('button', { class: 'btn danger', type: 'button', id: 'mp-bot-leave', onclick: () => act('leave') }, icon('stop'), 'Remove from the call')
+        : h('button', { class: 'btn primary', type: 'button', id: 'mp-bot-join', disabled: !botConsent, onclick: () => act('join') }, icon('meet'), 'Join the Google Meet call')),
+    ].filter(Boolean));
+  }
+
   // ------------------------------------------------------------------ render
   const conv = h('div', { class: 'mp-conv', id: 'mp-conv', 'aria-live': 'polite' });
   function render() {
@@ -182,7 +210,7 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
     [input, toSel, sendBtn].forEach((el) => { el.disabled = ended; });
     sendBtn.classList.toggle('loading', busy);
     root.dataset.pending = st.pending ? '1' : '0';
-    renderBridge();
+    renderBridge(); renderBot();
     top.replaceChildren(...[
       h('div', { class: 'alert info small', id: 'mp-limits' }, icon('info'), ' ', st.limits.joined_google_meet),
       ended ? h('div', { class: 'alert', id: 'mp-ended' }, `This meeting ended ${fmtTime(m.ended_at)}. The conversation is saved.`) : null,
@@ -191,7 +219,7 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
     agentsLabel.textContent = `Agents (${live.length})`;
     agentsBox.replaceChildren(...live.map(agentCard));
     addBtn.hidden = ended || live.length >= 8;
-    bridgeBox.hidden = ended; composer.hidden = ended; endBtn.hidden = ended;
+    bridgeBox.hidden = ended; botBox.hidden = !st.bot; composer.hidden = ended; endBtn.hidden = ended;
     thinking.hidden = !st.pending;
   }
   const top = h('div', { class: 'mp-top' });
@@ -206,7 +234,7 @@ export function createMeetingPanel({ id, alive = () => true, onMeeting = () => {
     guard(() => post(`${base}/end`));
   } }, icon('stop'), 'End meeting');
   root.append(h('div', { class: 'skeleton line' }));
-  const mount = () => root.replaceChildren(top, agentsLabel, agentsBox, addBtn, bridgeBox, h('div', { class: 'st-label' }, 'Conversation'), conv, composer, endBtn);
+  const mount = () => root.replaceChildren(top, agentsLabel, agentsBox, addBtn, botBox, bridgeBox, h('div', { class: 'st-label' }, 'Conversation'), conv, composer, endBtn);
 
   load().then(schedule);
   return root;
