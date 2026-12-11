@@ -11,8 +11,10 @@ import { getModel, modelStatus, fallbackChain, listModels } from '../models.js';
 import { catalogModel, REGISTRY_FIELDS, TRAINING_STATUSES, RUNTIME_TYPES } from '../catalog.js';
 
 /**
- * Real fallback probe (for /api/health): at most once per 10 minutes across instances, one exact-reply generation
- * through the internal fallback. Public output is only { configured, ok, latency_ms, checked_at, serving } — no model
+ * Real fallback probe: one exact-reply generation (plus one image check) through the internal fallback. From the public
+ * /api/health it runs at most once per 12 hours across instances (enough to keep the "image understanding" evidence
+ * under its 24-hour freshness limit) — basic health must not keep calling a paid model. Admin → API Health → "Run full
+ * AI diagnostic" forces one (rate-limited there). Public output is only { configured, ok, latency_ms, checked_at, serving } — no model
  * name, provider or key. Evidence is stored in model_registry (gaga-1.5 row).
  */
 /** A 32×32 solid red PNG (built here, no files). */
@@ -23,13 +25,14 @@ function redSquarePng() {
   const raw = Buffer.alloc((w * 3 + 1) * w); for (let y = 0; y < w; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) raw.set([230, 20, 20], y * (w * 3 + 1) + 1 + x * 3); }
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
-export async function fallbackProbe() {
+export const FALLBACK_PROBE_EVERY_MS = 12 * 3600_000;
+export async function fallbackProbe({ force = false } = {}) {
   const m = await getModel('gaga-1.5');
   const up = m ? upstreamFor(m) : null;
   if (!up) return { configured: false, ok: false };
   const row = await one("SELECT verified_at, verified_detail, last_health_check FROM model_registry WHERE model_id = 'gaga-1.5'");
   let last = null; try { last = row?.verified_detail ? JSON.parse(row.verified_detail) : null; } catch { last = null; }
-  if (!row?.last_health_check || Date.now() - row.last_health_check > 10 * 60_000) {
+  if (force || !row?.last_health_check || Date.now() - row.last_health_check > FALLBACK_PROBE_EVERY_MS) {
     await registryUpsert('gaga-1.5', { display_name: 'Gaga 1.5', provider: 'external', last_health_check: Date.now() });   // claim the slot first
     // One retry: a single slow or failed call (e.g. the first one after a cold start) must not mark the fallback
     // unhealthy for the next 10 minutes. Both attempts failing is a real failure.

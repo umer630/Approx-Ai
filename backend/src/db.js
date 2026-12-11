@@ -1046,6 +1046,32 @@ async function migrate(c) {
       { sql: 'CREATE INDEX IF NOT EXISTS idx_loadtest_runs_status ON loadtest_runs(status)' },
     ]);
   }
+  if (!applied.has('2027-12-incidents')) {
+    // Emergency incident response: up to 12 verified alert contacts, incidents (one per fingerprint while open), one
+    // alert row per incident × contact (no duplicate alerts), single-use expiring emergency tokens, monitor check
+    // history (recovery monitoring) and per-minute server-error counts (crash detection). New tables only.
+    await apply('2027-12-incidents', [
+      { sql: `CREATE TABLE IF NOT EXISTS emergency_contacts (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT, role TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending','active','disabled')), verify_token_hash TEXT UNIQUE, verify_expires_at INTEGER,
+        verify_sent_at INTEGER, verify_send_status TEXT, verified_at INTEGER, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)` },
+      { sql: `CREATE TABLE IF NOT EXISTS incidents (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, kind TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK (severity IN ('critical','major','minor')), title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL CHECK (status IN ('open','resolved')), opened_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, resolved_at INTEGER,
+        resolved_by TEXT, recovery_checks INTEGER NOT NULL DEFAULT 0, root_cause TEXT, notes TEXT, maintenance_activated_at INTEGER, maintenance_activated_by TEXT)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status, fingerprint)' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_incidents_opened ON incidents(opened_at)' },
+      { sql: `CREATE TABLE IF NOT EXISTS incident_alerts (incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE, contact_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('alert','recovered')), email TEXT NOT NULL, status TEXT NOT NULL, provider_message_id TEXT, provider_response TEXT,
+        created_at INTEGER NOT NULL, sent_at INTEGER, PRIMARY KEY (incident_id, contact_id, kind))` },
+      { sql: `CREATE TABLE IF NOT EXISTS emergency_tokens (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, incident_id TEXT NOT NULL,
+        contact_id TEXT, action TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, used_by TEXT, result TEXT)` },
+      { sql: `CREATE TABLE IF NOT EXISTS incident_checks (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL, ok INTEGER NOT NULL,
+        detail TEXT NOT NULL DEFAULT '{}')` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_incident_checks_at ON incident_checks(at)' },
+      { sql: `CREATE TABLE IF NOT EXISTS server_error_minutes (minute INTEGER NOT NULL, route TEXT NOT NULL, code TEXT NOT NULL, n INTEGER NOT NULL,
+        PRIMARY KEY (minute, route, code))` },
+    ]);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

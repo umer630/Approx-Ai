@@ -170,6 +170,7 @@ export function registerVoiceRoomRoutes(r) {
   // Rooms the worker should be in: open rooms, their room names, agents (with voice) and the people who consented.
   r.get('/api/voice-worker/rooms', async (req, res) => {
     requireWorker(req);
+    await (await import('../healthstatus.js')).workerSeen('voice_worker');   // Admin → API Health: "Running" from real polls
     const rooms = await all("SELECT * FROM meetings WHERE kind = 'voice_room' AND ended_at IS NULL AND created_at > ? ORDER BY created_at", now() - ROOM_TTL_MS);
     sendJson(res, 200, { rooms: await Promise.all(rooms.map(async (m) => {
       const rows = (await meetingRows(m.id)).filter((x) => !x.removed_at);

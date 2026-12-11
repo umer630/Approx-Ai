@@ -2,6 +2,8 @@
 // the server checks the admin session on every /api/admin request. Hiding a button here is cosmetic only.
 import { h, icon, toast, confirmDialog, promptDialog } from '/js/ui.js';
 import { loadPerformancePage } from './loadtest.js';
+import { apiHealthPage } from './health.js';
+import { incidentsPage, emergencyPage } from './incidents.js';
 
 const root = document.getElementById('admin');
 let csrf = '';
@@ -17,7 +19,11 @@ async function api(path, { method = 'GET', body } = {}) {
   try { res = await fetch(path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, credentials: 'same-origin', signal: AbortSignal.timeout(30_000) }); }
   catch { throw new AdminError(0, { error: { message: 'Cannot reach the server. Check your connection.' } }); }
   const data = (res.headers.get('content-type') || '').includes('json') ? await res.json() : null;
-  if (res.status === 401 && path !== '/api/admin/auth/login') { me = null; csrf = ''; navigate('/admin/login', { replace: true, expired: true }); throw new AdminError(401, data); }
+  if (res.status === 401 && path !== '/api/admin/auth/login') {
+    // An emergency link from an alert email opened while signed out comes back to its confirmation page after sign-in.
+    if (location.pathname === '/admin/emergency') { try { sessionStorage.setItem('admin_next', location.pathname + location.search); } catch { /* storage unavailable */ } }
+    me = null; csrf = ''; navigate('/admin/login', { replace: true, expired: true }); throw new AdminError(401, data);
+  }
   if (!res.ok) throw new AdminError(res.status, data);
   return data;
 }
@@ -53,9 +59,12 @@ const ROUTES = [
   [/^\/admin\/audit\/?$/, () => page('Audit log', auditPage)],
   [/^\/admin\/maintenance\/?$/, () => page('Maintenance', maintenanceAdminPage)],
   [/^\/admin\/load\/?$/, () => page('Load & Performance', (el) => loadPerformancePage(el, { api }))],
+  [/^\/admin\/health\/?$/, () => page('API Health', (el) => apiHealthPage(el, { api }))],
+  [/^\/admin\/incidents\/?$/, () => page('Incidents & Alerts', (el) => incidentsPage(el, { api, me }))],
+  [/^\/admin\/emergency\/?$/, () => page('Emergency action', (el) => emergencyPage(el, { api }), '/admin/incidents')],
 ];
 const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'], ['/admin/connectors', 'Connectors', 'blocks'],
-  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool'], ['/admin/load', 'Load & Performance', 'waveform']];
+  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool'], ['/admin/load', 'Load & Performance', 'waveform'], ['/admin/health', 'API Health', 'checkbadge'], ['/admin/incidents', 'Incidents & Alerts', 'bell']];
 let flash = null;
 
 function navigate(path, { replace = false, expired = false } = {}) {
@@ -97,7 +106,8 @@ function loginPage() {
       const r = await api('/api/admin/auth/login', { method: 'POST', body: { email: email.value.trim(), password: password.value } });
       password.value = '';
       me = r.admin; csrf = r.csrf_token;
-      navigate('/admin', { replace: true });
+      let next = null; try { next = sessionStorage.getItem('admin_next'); sessionStorage.removeItem('admin_next'); } catch { next = null; }
+      navigate(next && /^\/admin\/emergency(\?token=[\w%.~-]*)?$/.test(next) ? next : '/admin', { replace: true });
     } catch (err) {
       password.value = '';
       const text = err.status === 429 ? 'Too many attempts. Please wait a few minutes and try again.'
@@ -277,10 +287,11 @@ async function maintenanceAdminPage(main) {
     h('div', {}, h('b', {}, e.kind === 'start' ? 'Maintenance notice' : '“Live again” notice'), h('span', { class: 'meta' }, ` · ${when(e.created_at)}${e.finished_at ? ' · finished' : ' · in progress'}`)),
     h('div', { class: 'adm-grid' }, stat('Registered users', e.registered_users), stat('Eligible', e.eligible, true), stat('Queued', e.queued), stat('Accepted by provider', e.accepted),
       h('div', { class: 'adm-stat' }, h('div', { class: 'k' }, 'Delivered'), h('div', { class: 'v' }, e.delivered == null ? 'not tracked' : num(e.delivered))),
-      stat('Retrying', e.retrying), stat('Failed', e.failed), stat('Blocked (no provider)', e.blocked), stat('Skipped', e.skipped)),
+      stat('Retrying', e.retrying), stat('Failed', e.failed), stat('Blocked or held', e.blocked), stat('Skipped', e.skipped)),
     e.verification_synced != null ? h('p', { class: 'small muted' }, `Email verification refreshed from Supabase: ${e.verification_synced} account(s) updated.`) : null,
     e.reasons.length ? h('p', { class: 'small muted' }, 'Reasons: ', e.reasons.map((r) => `${r.status} · ${r.reason}: ${r.n}`).join(' · ')) : null,
     e.recent_failures.length ? h('ul', { class: 'feed small' }, e.recent_failures.map((f) => h('li', {}, `${f.to} — ${f.error} (${f.attempts} attempt${f.attempts === 1 ? '' : 's'})`))) : null,
+    e.reasons.some((r) => r.reason === 'held_until_admin_sends') ? h('p', { class: 'alert warn small', 'data-held': '' }, 'This notice was created by the emergency switch and has not been emailed to users. Press “Retry failed / blocked” only when you want users to receive it.') : null,
     e.failed || e.blocked ? h('button', { class: 'btn small', onclick: async () => { try { st = await api(`/api/admin/maintenance/events/${e.id}/retry`, { method: 'POST' }); toast('Retrying'); draw(); keepDelivering(); } catch (err) { toast(err.message); } } }, icon('refresh'), 'Retry failed / blocked') : null);
   const testCard = () => {
     const to = h('input', { class: 'input', id: 'mt-test-to', type: 'email', placeholder: me?.email || 'you@example.com', value: me?.email || '' });

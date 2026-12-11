@@ -11,6 +11,7 @@ import { HttpError } from '../http.js';
 import { verifyMailProvider } from '../mail.js';
 import { featureConfigStatus } from '../featurestatus.js';
 import { config } from '../config.js';
+import { setPlatformSetting } from '../admin.js';
 
 // Who may call the pump: the scheduled workflow, proven by a GitHub Actions OIDC token (no stored secret), or a caller
 // holding MAINTENANCE_PUMP_KEY when that optional key is set on the server.
@@ -57,6 +58,8 @@ export function registerMaintenanceRoutes(r) {
     const qs = new URL(req.url, 'http://x').searchParams;
     const wantTest = qs.get('test_email') === '1'; const retryId = (qs.get('retry_event') || '').trim();
     const mailCheck = (qs.get('check_mail') === '1' || wantTest || retryId) ? await verifyMailProvider() : undefined;
+    // Remember the last sign-in result (ok + code only) for Admin → Incidents → readiness report.
+    if (mailCheck) await setPlatformSetting('mail.last_check', JSON.stringify({ ok: !!mailCheck.ok, checked: !!mailCheck.checked, code: mailCheck.code || null, at: Date.now() }), 'pump').catch(() => {});
     // Manual runs only, and only once the provider has accepted our sign-in in THIS request:
     //  test_email=1   → one test message to the configured admin address (never an address from the request).
     //  retry_event=ID → re-queue that event's failed / blocked notices; accepted ones are never re-sent.

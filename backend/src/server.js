@@ -7,7 +7,7 @@ import { getDb } from './db.js';
 import { Router, sendJson, sendError, securityHeaders, applyCors, newId, notFound, HttpError } from './http.js';
 import { resolveAuth, enforceCsrf, enforceSameOrigin } from './security.js';
 const TOKEN_AUTH_PATHS = new Set(['/api/auth/forgot-password', '/api/auth/reset-password', '/api/auth/verify-email',
-  '/api/auth/resend-verification', '/api/auth/confirm-email-change']);
+  '/api/auth/resend-verification', '/api/auth/confirm-email-change', '/api/emergency-contacts/verify']);
 // Sign-in / sign-up / sign-out: authorised by the credentials in the body (or ending the caller's own session), so they
 // are checked by origin (enforceSameOrigin), never by the old session cookie's CSRF token.
 const CREDENTIAL_PATHS = new Set(['/api/auth/login', '/api/auth/signup', '/api/auth/google', '/api/auth/google/handoff', '/api/auth/handoff', '/api/auth/logout']);
@@ -39,6 +39,8 @@ import { registerVoiceRoomRoutes } from './routes/voicerooms.js';
 import { registerMeetBotRoutes } from './routes/meetbot.js';
 import { registerMaintenanceRoutes } from './routes/maintenance.js';
 import { registerLoadtestRoutes } from './routes/loadtest.js';
+import { registerHealthRoutes } from './routes/health.js';
+import { registerIncidentRoutes } from './routes/incidents.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
@@ -80,6 +82,8 @@ export function buildRouter() {
   registerMeetBotRoutes(r);
   registerMaintenanceRoutes(r);
   registerLoadtestRoutes(r);
+  registerHealthRoutes(r);
+  registerIncidentRoutes(r);
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);
@@ -159,6 +163,9 @@ export function createHandler() {
       for (const h of m.route.handlers) await h(req, res, ctx, m.params, url);
     } catch (err) {
       sendError(res, err, requestId);
+      // Crash detection for the incident monitor: count 5xx answers (maintenance 503s excluded). Never throws.
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status >= 500) (await import('./incidents.js')).recordServerError(new URL(req.url, 'http://local').pathname, status, err?.code || err?.name).catch(() => {});
     }
   };
 }

@@ -241,3 +241,27 @@ table.adm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .lt-endpoints .adm-table td, .lt-endpoints .adm-table th { white-space: nowrap; }
 .lt-endpoints .adm-table tbody tr, .lt-table .adm-table tbody tr { cursor: default; }
 @media (max-width: 640px) { .lt-break dl { grid-template-columns: 1fr; } .lt-break dt { margin-top: 4px; } }
+
+/* Admin → API Health */
+.hl-actions { gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.hl-summary .row { gap: 10px; align-items: center; margin-bottom: 8px; }
+.hl-table td:nth-child(2) { white-space: nowrap; }
+.pill.hl-st { text-transform: none; }
+.pill.hl-st::before { display: none; }
+.pill.hl-st.operational, .pill.hl-st.running { color: var(--green-2); background: var(--green-soft); }
+.pill.hl-st.configured, .pill.hl-st.not_verified { color: var(--warn); background: var(--warn-soft); }
+.pill.hl-st.not_configured, .pill.hl-st.not_running { color: var(--muted); background: var(--surface-3); }
+.pill.hl-st.error { color: var(--danger); background: var(--danger-soft); }
+
+/* Admin → Incidents & Alerts */
+.ic-actions { gap: 8px; flex-wrap: wrap; }
+.ic-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px; margin-top: 10px; }
+.ic-edit { display: grid; gap: 8px; }
+.ic-row { cursor: pointer; }
+.ic-row:hover, .ic-row:focus-visible { background: var(--surface-2); }
+.pill.ic-st { text-transform: none; }
+.pill.ic-st.ok { color: var(--green-2); background: var(--green-soft); }
+.pill.ic-st.warn { color: var(--warn); background: var(--warn-soft); }
+.pill.ic-st.bad { color: var(--danger); background: var(--danger-soft); }
+.pill.ic-st.neutral { color: var(--muted); background: var(--surface-3); }
+#ic-detail textarea { width: 100%; margin: 4px 0 10px; }

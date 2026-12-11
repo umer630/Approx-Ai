@@ -53,6 +53,8 @@ export async function enforceMaintenance(pathname) {
   if (OPEN.has(pathname)) return;
   // The load-test runner (GitHub Actions identity, no user session) reports results even during maintenance.
   if (pathname === '/api/loadtest/claim' || /^\/api\/loadtest\/runs\/[\w-]+\/(progress|result)$/.test(pathname)) return;
+  // The incident monitor and emergency-contact confirmations must work during an outage or maintenance.
+  if (pathname === '/api/incidents/monitor' || pathname === '/api/emergency-contacts/verify') return;
   const s = await maintenanceState();
   if (!s.on) return;
   throw new HttpError(503, 'maintenance', 'Approx AI is temporarily undergoing scheduled maintenance. Your account and data are safe.',
@@ -121,7 +123,7 @@ function emailFor(ev) {
 
 // ------------------------------------------------------------------ events
 /** Creates the event and one delivery row per user (eligible → queued / blocked when no provider; others → skipped). */
-async function createEvent(kind, s, by) {
+async function createEvent(kind, s, by, { hold = false } = {}) {
   const id = newId('mev_'); const t = now(); const ready = mailConfigured();
   const synced = await syncVerificationFromSupabase();
   await run(`INSERT INTO maintenance_events (id,kind,message,return_window,updates,created_by,created_at,provider_ready,verification_synced)
@@ -133,7 +135,9 @@ async function createEvent(kind, s, by) {
     const rows = chunk.map((u) => {
       const why = ineligible(u);
       if (why) skipped++; else eligible++;
-      return [id, u.id, u.email, why ? 'skipped' : ready ? 'queued' : 'blocked', why || (ready ? null : 'no_mail_provider'), t];
+      // hold: an emergency switch (from an incident alert) records the notice but does not email users until an
+      // administrator sends it (Retry on the event re-queues held rows).
+      return [id, u.id, u.email, why ? 'skipped' : hold ? 'blocked' : ready ? 'queued' : 'blocked', why || (hold ? 'held_until_admin_sends' : ready ? null : 'no_mail_provider'), t];
     });
     await run(`INSERT OR IGNORE INTO maintenance_deliveries (event_id,user_id,email,status,last_error,created_at) VALUES ${rows.map(() => '(?,?,?,?,?,?)').join(',')}`, ...rows.flat());
   }
@@ -270,13 +274,13 @@ export async function eventReport(id) {
 }
 
 /** Switch maintenance ON/OFF. Creates at most one notification event per real transition. */
-export async function setMaintenance({ on, message = null, return_window = null, updates = null }, admin) {
+export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false }, admin) {
   const cur = await maintenanceState({ fresh: true });
   const by = `admin:${admin.id}`;
   let eventId = null;
   if (on) {
     const next = { on: true, message, return_window, since: cur.on ? cur.since : now(), by, event_id: cur.on ? cur.event_id : null };
-    if (!cur.on) next.event_id = await createEvent('start', next, by);
+    if (!cur.on) next.event_id = await createEvent('start', next, by, { hold: hold_notice });
     await setPlatformSetting(KEY, JSON.stringify(next), admin.id);
     eventId = cur.on ? null : next.event_id;
   } else {

@@ -85,6 +85,7 @@ export function registerMeetBotRoutes(r) {
   // ---------------------------------------------------------------- Meet agent worker API (x-meet-bot-key)
   r.get('/api/meet-bot/jobs', async (req, res) => {
     requireBot(req);
+    await (await import('../healthstatus.js')).workerSeen('meet_agent');     // Admin → API Health: "Running" from real polls
     const rows = await all(`SELECT * FROM meetings WHERE COALESCE(kind,'google_meet') = 'google_meet' AND bot_status IN ('requested','joining','waiting_admission','in_call','leave_requested')
       AND bot_requested_at > ? ORDER BY bot_requested_at LIMIT 20`, now() - 12 * 3600_000);
     sendJson(res, 200, { name: BOT_NAME, disclosure: DISCLOSURE, jobs: await Promise.all(rows.map(async (m) => {

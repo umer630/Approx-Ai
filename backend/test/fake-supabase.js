@@ -57,6 +57,7 @@ export async function startFakeSupabase({ publishableKey = 'sb_publishable_test_
     const me = sessions.has(bearer) ? users.get(sessions.get(bearer)) : null;
     const redirectTo = url.searchParams.get('redirect_to') || '';
 
+    if (req.method === 'GET' && p === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ name: 'GoTrue', version: 'fake' })); }
     if (req.method === 'POST' && p === '/signup') {
       const email = String(body.email || '').toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err(res, 400, 'email_address_invalid', 'Email address is invalid');
