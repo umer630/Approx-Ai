@@ -104,8 +104,9 @@ let navSeq = 0, mainSeq = 0; // navigation and draw counters (instant-feedback s
 window.addEventListener('hashchange', render);
 window.addEventListener('hashchange', () => syncTabbar());   // also when a new chat gets its #/c/ address
 
-// Maintenance Mode (server-controlled): checked once per page load, and again whenever an API call answers 503
-// maintenance. Admins signed in to the app are let through by the server, so they never see this page.
+// Maintenance Mode (server-controlled): checked at page load, every minute and when the tab becomes visible, and
+// whenever an API call answers 503 maintenance. The server blocks every client session (admins use /admin), so this
+// page is only the presentation of a server-side block.
 let inMaintenance = false; let maintenanceChecked = false;
 function showMaintenance(m) {
   if (inMaintenance) return;
@@ -113,17 +114,20 @@ function showMaintenance(m) {
   app.replaceChildren(maintenancePage(m, { onBack: () => { inMaintenance = false; maintenanceChecked = false; location.reload(); } }));
 }
 onMaintenance(showMaintenance);
+async function checkMaintenance() {
+  if (inMaintenance) return;
+  try { const m = await api('/api/maintenance'); if (m.on) showMaintenance(m); } catch { /* unknown: the API gate still applies */ }
+}
+setInterval(checkMaintenance, 60_000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkMaintenance(); });
 
 async function render() {
   const hash = location.hash || '#/';
   if (inMaintenance) return;
   if (!maintenanceChecked) {
     maintenanceChecked = true;
-    try {
-      const m = await api('/api/maintenance');
-      // Only an admin's session passes the gate; everyone else gets the page.
-      if (m.on) { try { await api('/api/auth/me'); } catch { return showMaintenance(m); } }
-    } catch { /* status unknown: carry on; any blocked call shows the page */ }
+    try { const m = await api('/api/maintenance'); if (m.on) return showMaintenance(m); }
+    catch { /* status unknown: carry on; any blocked call shows the page */ }
     if (inMaintenance) return;
   }
   closeDrawer();

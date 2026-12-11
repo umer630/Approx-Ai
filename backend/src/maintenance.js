@@ -1,31 +1,37 @@
 // Maintenance Mode (backend-controlled, permanent). The state is stored in platform_settings ('maintenance'), so it
 // survives deployments, restarts and refreshes, and every server instance reads it (cached for a few seconds).
 //
-// While ON: every client API request gets 503 {error.code:'maintenance'} (with Retry-After when a return time is set),
-// except health checks, the public status endpoint, sign-out, the admin API (separate branch in server.js), and
-// requests from signed-in administrators. The web app shows a maintenance page when it sees that response. No data is
-// touched: accounts, chats and files stay as they are.
+// While ON: every client API request gets 503 {error.code:'maintenance'} (with Retry-After), for every session —
+// including administrators' client-app sessions — except health checks, the public status endpoint, the queue pump and
+// sign-out. The admin dashboard uses the separate admin API (/api/admin/*, admin session cookie) and keeps working.
+// The web app shows its maintenance page on that response and re-checks the status every minute, so open tabs switch
+// too. No data is touched: accounts, chats and files stay as they are.
 //
 // Notifications: switching ON creates one 'start' event and switching OFF (after ON) one 'end' event. Each event gets
-// exactly one delivery row per user (PRIMARY KEY (event_id, user_id)), so nobody can get the same notice twice. Rows
-// are delivered in batches, inside the admin's requests (serverless functions cannot run after responding), and the
-// admin panel keeps calling /deliver until nothing is left. Failed sends are retried with backoff up to MAX_ATTEMPTS.
-// A row counts as "sent" only when the mail provider accepted it (SMTP 250 / HTTP 2xx) — never on the outbox
-// transport, which delivers nothing.
+// exactly one delivery row per registered user (PRIMARY KEY (event_id, user_id)), so nobody gets the same notice twice.
+// Delivery runs in the background: after the admin's request (Vercel waitUntil), on visits to the status endpoint, on
+// a scheduled GitHub Action (POST /api/maintenance/pump) and while the admin report is open. A lease makes sure only one
+// runner sends at a time. Failed sends are retried with backoff up to MAX_ATTEMPTS.
+//
+// Counting is honest: 'accepted' = the mail provider accepted the message (SMTP 250 / HTTP 2xx) and gave a message id.
+// That is NOT delivery to the inbox; 'delivered' is only reported from provider delivery confirmations (none are
+// available over SMTP, so it stays "not tracked").
 import { one, all, run, now } from './db.js';
 import { HttpError, newId } from './http.js';
 import { platformSetting, setPlatformSetting } from './admin.js';
-import { sendMail, mailConfigured, appLink } from './mail.js';
+import { sendMailDetailed, mailConfigured, appLink } from './mail.js';
+import { sb } from './supabase.js';
 import { config } from './config.js';
 
 const KEY = 'maintenance';
+const PUMP_KEY = 'maintenance.pump';
 const CACHE_MS = 5000;
 export const MAX_ATTEMPTS = 4;
 const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
 const CLAIM_STALE_MS = 3 * 60_000;
-const ADMIN_ROLES = new Set(['admin', 'superadmin']);
-// Client API paths that stay open during maintenance (health, the public status, sign-out).
-const OPEN = new Set(['/healthz', '/api/health', '/api/maintenance', '/api/auth/logout', '/api/version']);
+const PUMP_LEASE_MS = 55_000;
+// Client API paths that stay open during maintenance.
+const OPEN = new Set(['/healthz', '/api/health', '/api/maintenance', '/api/maintenance/pump', '/api/auth/logout', '/api/version']);
 
 let cache = { at: 0, state: null };
 const OFF = { on: false };
@@ -42,12 +48,11 @@ export const resetMaintenanceCache = () => { cache = { at: 0, state: null }; };
 /** Public view (no admin identities). */
 export const publicView = (s) => ({ on: !!s.on, message: s.on ? s.message || null : null, return_window: s.on ? s.return_window || null : null, since: s.on ? s.since || null : null });
 
-/** Gate for client API requests (called after the session is resolved). */
-export async function enforceMaintenance(pathname, auth) {
+/** Gate for client API requests (called after the session is resolved). No session bypasses it. */
+export async function enforceMaintenance(pathname) {
   if (OPEN.has(pathname)) return;
   const s = await maintenanceState();
   if (!s.on) return;
-  if (auth?.user && ADMIN_ROLES.has(auth.user.role) && auth.kind !== 'api_key') return;
   throw new HttpError(503, 'maintenance', 'Approx AI is temporarily undergoing scheduled maintenance. Your account and data are safe.',
     { maintenance: publicView(s), retryAfter: 300 });
 }
@@ -65,6 +70,29 @@ export function ineligible(u) {
   if (TEST_DOMAIN.test(u.email)) return 'test_address';
   if (!u.email_verified) return 'email_not_verified';
   return null;
+}
+
+/**
+ * Brings local email verification up to date from Supabase Auth (the source of truth): someone who confirmed their
+ * address but has not signed in since is still unverified locally. Needs SUPABASE_SECRET_KEY; otherwise skipped.
+ * Returns how many accounts were updated, or null when Supabase could not be read.
+ */
+export async function syncVerificationFromSupabase() {
+  if (!config.supabase.secretKey || !config.supabase.url) return null;
+  const confirmed = new Set();
+  try {
+    for (let page = 1; page <= 50; page++) {
+      const r = await sb.adminListUsers(page, 1000);
+      const users = Array.isArray(r) ? r : r?.users || [];
+      for (const u of users) if (u.email && (u.email_confirmed_at || u.confirmed_at)) confirmed.add(String(u.email).toLowerCase());
+      if (users.length < 1000) break;
+    }
+  } catch { return null; }
+  let n = 0;
+  for (const u of await all('SELECT id, email FROM users WHERE email_verified = 0')) {
+    if (confirmed.has(String(u.email).toLowerCase())) { await run('UPDATE users SET email_verified = 1, updated_at = ? WHERE id = ?', now(), u.id); n++; }
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ email content (no greeting of any kind)
@@ -93,8 +121,9 @@ function emailFor(ev) {
 /** Creates the event and one delivery row per user (eligible → queued / blocked when no provider; others → skipped). */
 async function createEvent(kind, s, by) {
   const id = newId('mev_'); const t = now(); const ready = mailConfigured();
-  await run(`INSERT INTO maintenance_events (id,kind,message,return_window,updates,created_by,created_at,provider_ready)
-    VALUES (?,?,?,?,?,?,?,?)`, id, kind, s.message || null, s.return_window || null, kind === 'end' ? s.updates || null : null, by, t, ready ? 1 : 0);
+  const synced = await syncVerificationFromSupabase();
+  await run(`INSERT INTO maintenance_events (id,kind,message,return_window,updates,created_by,created_at,provider_ready,verification_synced)
+    VALUES (?,?,?,?,?,?,?,?,?)`, id, kind, s.message || null, s.return_window || null, kind === 'end' ? s.updates || null : null, by, t, ready ? 1 : 0, synced);
   const users = await all('SELECT id, email, status, approval_status, email_verified FROM users ORDER BY created_at');
   let eligible = 0; let skipped = 0;
   for (let i = 0; i < users.length; i += 50) {
@@ -110,11 +139,19 @@ async function createEvent(kind, s, by) {
   return id;
 }
 
-const transient = (st) => /^failed_(network|429|5\d\d|smtp_(4\d\d|E[A-Z]+|error))$/.test(st);
+// Provider answers worth retrying: network errors, rate limits, 5xx, SMTP 4xx / connection errors. Authentication
+// failures (535 / EAUTH) and 5xx SMTP rejections are permanent until the configuration is fixed.
+const transient = (st) => /^failed_(network|429|5\d\d|smtp_(4\d\d|ECONNECTION|ETIMEDOUT|ESOCKET|EDNS|error))$/.test(st);
+const explain = (st, response) => {
+  if (st === 'stored') return 'no_mail_provider';
+  if (/^failed_smtp_(535|534|EAUTH)/.test(st)) return `smtp_auth_failed: the SMTP server rejected the sign-in (for Gmail, the App Password is wrong or revoked)${response ? ` — ${response}` : ''}`.slice(0, 300);
+  if (/^failed_smtp_(550|552|553|554)/.test(st)) return `rejected_by_smtp: ${response || st}`.slice(0, 300);
+  return response ? `${st}: ${response}`.slice(0, 300) : st;
+};
 
 /** Delivers queued / due-for-retry rows until the time budget runs out. Returns counts for this run. */
-export async function deliver({ eventId = null, budgetMs = 20_000, concurrency = 4 } = {}) {
-  const until = Date.now() + budgetMs; const done = { sent: 0, failed: 0, retry: 0 };
+export async function deliver({ eventId = null, budgetMs = 20_000, concurrency = config.mail.transport === 'smtp' ? 2 : 4 } = {}) {
+  const until = Date.now() + budgetMs; const done = { accepted: 0, failed: 0, retry: 0 };
   // Rows stuck in 'sending' (an instance died mid-send) go back to the queue.
   await run("UPDATE maintenance_deliveries SET status = 'queued' WHERE status = 'sending' AND claimed_at < ?", now() - CLAIM_STALE_MS);
   const events = new Map();
@@ -130,14 +167,21 @@ export async function deliver({ eventId = null, budgetMs = 20_000, concurrency =
       if (!c.changes) continue;
       if (!events.has(row.event_id)) events.set(row.event_id, await one('SELECT * FROM maintenance_events WHERE id = ?', row.event_id));
       const ev = events.get(row.event_id); const m = emailFor(ev);
-      let st;
-      try { st = await sendMail(row.email, m.subject, m.body); } catch { st = 'failed_network'; }
-      const attempts = row.attempts + 1;
-      if (st === 'sent') { await run("UPDATE maintenance_deliveries SET status = 'sent', last_status = ?, last_error = NULL, sent_at = ? WHERE event_id = ? AND user_id = ?", st, now(), row.event_id, row.user_id); done.sent++; }
-      else if (transient(st) && attempts < MAX_ATTEMPTS) {
-        await run("UPDATE maintenance_deliveries SET status = 'queued', last_status = ?, last_error = ?, next_at = ? WHERE event_id = ? AND user_id = ?", st, st, now() + RETRY_MS[Math.min(attempts - 1, RETRY_MS.length - 1)], row.event_id, row.user_id); done.retry++;
+      let r;
+      try { r = await sendMailDetailed(row.email, m.subject, m.body); } catch (e) { r = { status: 'failed_network', response: e?.name || null }; }
+      const attempts = row.attempts + 1; const st = r.status;
+      if (st === 'sent') {
+        await run("UPDATE maintenance_deliveries SET status = 'sent', last_status = ?, last_error = NULL, provider_message_id = ?, provider_response = ?, sent_at = ? WHERE event_id = ? AND user_id = ?",
+          st, r.messageId || null, r.response || null, now(), row.event_id, row.user_id);
+        done.accepted++;
+      } else if (transient(st) && attempts < MAX_ATTEMPTS) {
+        await run("UPDATE maintenance_deliveries SET status = 'queued', last_status = ?, last_error = ?, provider_response = ?, next_at = ? WHERE event_id = ? AND user_id = ?",
+          st, explain(st, r.response), r.response || null, now() + RETRY_MS[Math.min(attempts - 1, RETRY_MS.length - 1)], row.event_id, row.user_id);
+        done.retry++;
       } else {
-        await run("UPDATE maintenance_deliveries SET status = 'failed', last_status = ?, last_error = ? WHERE event_id = ? AND user_id = ?", st, st === 'stored' ? 'no_mail_provider' : st, row.event_id, row.user_id); done.failed++;
+        await run("UPDATE maintenance_deliveries SET status = 'failed', last_status = ?, last_error = ?, provider_response = ? WHERE event_id = ? AND user_id = ?",
+          st, explain(st, r.response), r.response || null, row.event_id, row.user_id);
+        done.failed++;
       }
     }
   };
@@ -151,7 +195,30 @@ async function finishIfDone(id) {
   if (!left.n) await run('UPDATE maintenance_events SET finished_at = COALESCE(finished_at, ?) WHERE id = ?', now(), id);
 }
 
-/** Re-queues failed and blocked rows of an event (e.g. after the mail provider was configured). Sent rows are never resent. */
+export const pendingCount = async () => (await one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE status IN ('queued','sending')")).n;
+
+/**
+ * One background delivery run, if no other runner holds the lease (so the SMTP server sees one sender at a time).
+ * Safe to trigger from anywhere: it only sends rows an administrator's ON/OFF already queued, at most once each.
+ */
+export async function pump({ budgetMs = 40_000 } = {}) {
+  if (!(await pendingCount())) return { ran: false, reason: 'nothing_queued' };
+  const t = now();
+  await run("INSERT OR IGNORE INTO platform_settings (key,value,updated_by,updated_at) VALUES (?, '0', 'system', ?)", PUMP_KEY, t);
+  const lease = await run('UPDATE platform_settings SET value = ?, updated_at = ? WHERE key = ? AND CAST(value AS INTEGER) < ?', String(t + PUMP_LEASE_MS), t, PUMP_KEY, t);
+  if (!lease.changes) return { ran: false, reason: 'another_runner_active' };
+  try { return { ran: true, ...(await deliver({ budgetMs: Math.min(budgetMs, PUMP_LEASE_MS - 10_000) })) }; }
+  finally { await run("UPDATE platform_settings SET value = '0', updated_at = ? WHERE key = ?", now(), PUMP_KEY); }
+}
+
+/** Keep working after the response (Vercel functions: waitUntil); elsewhere the promise simply runs on. */
+export function afterResponse(promise) {
+  const p = Promise.resolve(promise).catch((e) => console.error('[maintenance] background delivery failed:', e?.message || e));
+  try { globalThis[Symbol.for('@vercel/request-context')]?.get?.()?.waitUntil?.(p); } catch { /* not on Vercel */ }
+  return p;
+}
+
+/** Re-queues failed and blocked rows of an event (e.g. after the mail provider was fixed). Accepted rows are never resent. */
 export async function retryEvent(id) {
   if (!mailConfigured()) throw new HttpError(409, 'mail_not_configured', 'No email provider is configured on the server, so nothing can be delivered.');
   const r = await run("UPDATE maintenance_deliveries SET status = 'queued', attempts = 0, next_at = NULL WHERE event_id = ? AND status IN ('failed','blocked')", id);
@@ -165,13 +232,15 @@ export async function eventReport(id) {
   if (!ev) return null;
   const counts = Object.fromEntries((await all('SELECT status, COUNT(*) n FROM maintenance_deliveries WHERE event_id = ? GROUP BY status', id)).map((x) => [x.status, x.n]));
   const reasons = await all("SELECT status, COALESCE(last_error, 'unknown') reason, COUNT(*) n FROM maintenance_deliveries WHERE event_id = ? AND status IN ('failed','skipped','blocked') GROUP BY status, reason ORDER BY n DESC", id);
-  const recentFailures = (await all("SELECT email, last_error, attempts FROM maintenance_deliveries WHERE event_id = ? AND status = 'failed' ORDER BY claimed_at DESC LIMIT 10", id))
+  const recentFailures = (await all("SELECT email, last_error, attempts FROM maintenance_deliveries WHERE event_id = ? AND (status = 'failed' OR (status = 'queued' AND attempts > 0)) ORDER BY claimed_at DESC LIMIT 10", id))
     .map((x) => ({ to: maskEmail(x.email), error: x.last_error, attempts: x.attempts }));
   const retrying = (await one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE event_id = ? AND status = 'queued' AND attempts > 0", id)).n;
+  const withId = (await one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE event_id = ? AND status = 'sent' AND provider_message_id IS NOT NULL", id)).n;
   return { id: ev.id, kind: ev.kind, created_at: ev.created_at, finished_at: ev.finished_at, return_window: ev.return_window, message: ev.message, updates: ev.updates,
-    provider_ready: !!ev.provider_ready, registered_users: ev.total_users, eligible: ev.eligible,
-    queued: (counts.queued || 0) + (counts.sending || 0), retrying, sent: counts.sent || 0, failed: counts.failed || 0, blocked: counts.blocked || 0, skipped: counts.skipped || 0,
-    reasons, recent_failures: recentFailures };
+    provider_ready: !!ev.provider_ready, verification_synced: ev.verification_synced, registered_users: ev.total_users, eligible: ev.eligible,
+    queued: (counts.queued || 0) + (counts.sending || 0), retrying, accepted: counts.sent || 0, accepted_with_message_id: withId,
+    delivered: null, delivered_note: 'Inbox delivery is not confirmed by SMTP; only provider acceptance is counted.',
+    failed: counts.failed || 0, blocked: counts.blocked || 0, skipped: counts.skipped || 0, reasons, recent_failures: recentFailures };
 }
 
 /** Switch maintenance ON/OFF. Creates at most one notification event per real transition. */
@@ -192,4 +261,13 @@ export async function setMaintenance({ on, message = null, return_window = null,
   return { state: await maintenanceState({ fresh: true }), event_id: eventId, changed: cur.on !== !!on };
 }
 
-export const mailStatus = () => ({ configured: mailConfigured(), transport: config.mail.transport });
+/** A single test message to one address chosen by the admin; returns the provider's exact answer. */
+export async function testEmail(to) {
+  if (!VALID.test(to || '')) throw new HttpError(400, 'invalid_email', 'Enter a valid email address.');
+  const r = await sendMailDetailed(to, 'Approx AI test email', 'This is a test message from the Approx AI admin dashboard, to check that service emails can be sent.\n\n— The Approx AI team');
+  return { to: maskEmail(to), transport: config.mail.transport, configured: mailConfigured(), accepted: r.status === 'sent', status: r.status,
+    message_id: r.messageId || null, provider_response: r.response || null, explanation: r.status === 'sent' ? 'Accepted by the provider. Check the inbox (and spam folder) to confirm delivery.' : explain(r.status, r.response) };
+}
+
+export const mailStatus = () => ({ configured: mailConfigured(), transport: config.mail.transport, from_domain: (/@([^>\s]+)/.exec(config.mail.from) || [])[1] || null,
+  supabase_sync: !!config.supabase.secretKey });

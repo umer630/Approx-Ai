@@ -152,7 +152,7 @@ export function createHandler() {
         else if (!TOKEN_AUTH_PATHS.has(url.pathname)) await enforceCsrf(req, ctx.auth);
         if (ctx.auth?.renewCookie) res.setHeader('Set-Cookie', ctx.auth.renewCookie);   // sliding session renewal
         enforceAccountStatus(url.pathname, ctx.auth);   // pending / suspended / rejected / disabled accounts
-        await enforceMaintenance(url.pathname, ctx.auth);   // Maintenance Mode: 503 for everyone but admins
+        await enforceMaintenance(url.pathname);   // Maintenance Mode: 503 for every client session (admins use /api/admin)
       }
       for (const h of m.route.handlers) await h(req, res, ctx, m.params, url);
     } catch (err) {

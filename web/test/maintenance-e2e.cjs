@@ -24,14 +24,14 @@ const BAD = /peace be upon|assalam|salaam|\bsalam\b|allah hafiz|khuda hafiz|nama
   const app = createServer(); await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const BASE = `http://127.0.0.1:${app.address().port}`;
   const password = 'Maintain42x';
-  const signup = async (email) => { await db.run("DELETE FROM rate_buckets WHERE key LIKE 'signup%' OR key LIKE 'login%'"); await fetch(BASE + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) }); supabase.confirm(email); };
+  const signup = async (email, confirm = true) => { await db.run("DELETE FROM rate_buckets WHERE key LIKE 'signup%' OR key LIKE 'login%'"); await fetch(BASE + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) }); if (confirm) supabase.confirm(email); };
   for (let i = 0; i < N; i++) await signup(`person${i}@mailbox.dev`);
   await signup(adminEmail);
   await fetch(BASE + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: adminEmail, password }) });
   await db.run("DELETE FROM rate_buckets");
   for (let i = 0; i < N; i++) await fetch(BASE + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `person${i}@mailbox.dev`, password }) });
   await db.run("UPDATE users SET role = 'superadmin' WHERE email = ?", adminEmail);
-  await signup('notverified@mailbox.dev'); await db.run("UPDATE users SET email_verified = 0 WHERE email = 'notverified@mailbox.dev'");
+  await signup('notverified@mailbox.dev', false);
   const registered = (await db.one('SELECT COUNT(*) n FROM users')).n;
   await db.run('DELETE FROM rate_buckets');
 
@@ -58,10 +58,14 @@ const BAD = /peace be upon|assalam|salaam|\bsalam\b|allah hafiz|khuda hafiz|nama
   ok('email copy: no greeting, expected return, data safe', notice.every((m) => !BAD.test(m.text)) && /Expected return: about 2 hours/.test(notice[0].text) && /safe/.test(notice[0].text));
   await a.reload(); await a.waitForSelector('.mt-event[data-kind="start"]');
   const rep = await a.locator('.mt-event[data-kind="start"]').innerText();
-  ok('admin report shows real counts (eligible / sent / skipped)', rep.includes(`Eligible\n${N + 1}`) && rep.includes(`Sent (provider accepted)\n${N + 1}`) && rep.includes('Skipped\n1'), rep.replace(/\n/g, ' | '));
+  ok('admin report shows real counts (eligible / sent / skipped)', rep.includes(`Eligible\n${N + 1}`) && rep.includes(`Accepted by provider\n${N + 1}`) && rep.includes('Delivered\nnot tracked') && rep.includes('Skipped\n1'), rep.replace(/\n/g, ' | '));
 
-  // user side
+  // user side: the already-open tab switches by itself (status re-check), without a reload
+  await u.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await u.waitForSelector('#maintenance-page', { timeout: 15000 });
+  ok('an already-open tab switches to the maintenance page without a reload', true);
   await u.reload(); await u.waitForSelector('#maintenance-page', { timeout: 15000 });
+  ok('refreshing does not restore access', await u.locator('#prompt').count() === 0);
   const page = await u.locator('#maintenance-page').innerText();
   ok('signed-in user sees the maintenance page with the expected return', page.includes('Approx AI is temporarily undergoing scheduled maintenance.') && page.includes('about 2 hours') && /safe/.test(page));
   ok('maintenance page has no greeting of any kind', !BAD.test(page) && !/good (morning|afternoon|evening)|hello|welcome/i.test(page));
@@ -69,12 +73,20 @@ const BAD = /peace be upon|assalam|salaam|\bsalam\b|allah hafiz|khuda hafiz|nama
   ok('a visitor (signed out) sees the maintenance page too', await visitor.locator('#maintenance-page').count() === 1);
   const api503 = await u.evaluate(async () => (await fetch('/api/chats', { credentials: 'same-origin' })).status);
   ok('app API answers 503 to the user', api503 === 503);
+  const adminApp = await (await browser.newContext()).newPage();
+  await adminApp.goto(BASE + '/#/login?method=email', { waitUntil: 'networkidle' });
+  ok('the admin\'s own CLIENT app is blocked too (no bypass)', await adminApp.locator('#maintenance-page').count() === 1
+    && await adminApp.evaluate(async ([e, pw]) => (await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e, password: pw }) })).status, [adminEmail, password]) === 503);
   ok('health checks stay up', (await fetch(BASE + '/api/health')).status === 200 && (await fetch(BASE + '/healthz')).status === 200);
   await a.click('a[href="/admin/clients"]'); await a.waitForSelector('table');
   ok('admin keeps dashboard access during maintenance', await a.locator('table tbody tr').count() >= N);
   await a.click('a[href="/admin"]'); await a.waitForSelector('#adm-maint-banner');
   ok('dashboard banner says ON', (await a.locator('#adm-maint-banner').innerText()).includes('ON'));
 
+  await a.click('a[href="/admin/maintenance"]'); await a.waitForSelector('#mt-test-send');
+  await a.fill('#mt-test-to', 'owner@mailbox.dev'); await a.click('#mt-test-send'); await a.waitForSelector('#mt-test-result .alert');
+  ok('admin test email shows the provider answer (accepted + message id)', /Accepted · sent · message id m/.test(await a.locator('#mt-test-result').innerText()), await a.locator('#mt-test-result').innerText());
+  mails.splice(mails.findIndex((m) => m.subject === 'Approx AI test email'), 1);
   // reopen
   await a.click('a[href="/admin/maintenance"]'); await a.waitForSelector('#mt-off');
   await a.fill('#mt-updates', '- Multi-agent meeting panel with voice');

@@ -168,6 +168,11 @@ export async function startFakeSupabase({ publishableKey = 'sb_publishable_test_
       }
     }
     if (req.method === 'POST' && p === '/logout') { sessions.delete(bearer); res.writeHead(204); return res.end(); }
+    if (req.method === 'GET' && admin && p === '/admin/users') {
+      const page = Number(url.searchParams.get('page') || 1); const per = Number(url.searchParams.get('per_page') || 50);
+      const list = [...users.values()].slice((page - 1) * per, page * per).map((u) => ({ id: u.id, email: u.email, email_confirmed_at: u.confirmed_at, confirmed_at: u.confirmed_at }));
+      res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ users: list, aud: 'authenticated' }));
+    }
     if (req.method === 'DELETE' && admin && p.startsWith('/admin/users/')) {
       const id = decodeURIComponent(p.split('/').pop());
       for (const [e, u] of users) if (u.id === id) users.delete(e);

@@ -243,7 +243,7 @@ async function maintenanceAdminPage(main) {
   let st = await api('/api/admin/maintenance');
   const draw = () => {
     const m = st.maintenance; const on = m.on;
-    const msg = h('textarea', { class: 'input', id: 'mt-message', rows: 2, maxlength: 600, placeholder: 'Optional note for users (shown on the page and in the email)' }, on ? m.message || '' : '');
+    const msg = h('textarea', { class: 'input', id: 'mt-message', rows: 3, maxlength: 2000, placeholder: 'Optional note for users (shown on the page and in the email)' }, on ? m.message || '' : '');
     const ret = h('input', { class: 'input', id: 'mt-return', maxlength: 120, placeholder: 'Optional, e.g. "about 2 hours" or "by 18:00 PKT"', value: on ? m.return_window || '' : '' });
     const upd = h('textarea', { class: 'input', id: 'mt-updates', rows: 4, maxlength: 1500, placeholder: 'Only updates that are deployed and verified, one per line' });
     const switchBtn = h('button', { class: `btn ${on ? 'primary' : 'danger'}`, id: on ? 'mt-off' : 'mt-on', onclick: async () => {
@@ -260,22 +260,39 @@ async function maintenanceAdminPage(main) {
     main.replaceChildren(
       head('Maintenance', h('span', { class: `pill ${on ? 'suspended' : 'approved'}`, id: 'mt-state' }, on ? 'ON' : 'OFF')),
       card(['Maintenance Mode'],
-        h('p', {}, on ? `ON since ${when(m.since)}. Users see the maintenance page; the client API answers 503. Admins, health checks and this dashboard keep working.` : 'OFF. The app is open to users.'),
+        h('p', {}, on ? `ON since ${when(m.since)}. Everyone using the app sees the maintenance page and the client API answers 503 (your own app session too). This dashboard and health checks keep working.` : 'OFF. The app is open to users.'),
+        h('p', { class: 'small muted', id: 'mt-mail' }, `Email: ${st.mail.transport}${st.mail.from_domain ? ` · sender domain ${st.mail.from_domain}` : ''} · ${st.mail.configured ? 'configured' : 'NOT configured'} · email verification ${st.mail.supabase_sync ? 'refreshed from Supabase at each notice' : 'from sign-ins only (SUPABASE_SECRET_KEY not set)'}`),
         st.mail.configured ? null : h('div', { class: 'alert warn', id: 'mt-no-mail' }, `No email provider is configured on the server (MAIL_TRANSPORT is "${st.mail.transport}"), so notices cannot be delivered. They are recorded as blocked and can be sent later with “Retry”.`),
         on ? null : h('label', { class: 'field' }, h('span', {}, 'Expected return (optional)'), ret),
         h('label', { class: 'field' }, h('span', {}, 'Note for users (optional)'), msg),
         on ? h('label', { class: 'field' }, h('span', {}, 'What is new (for the “live again” email, optional)'), upd) : null,
         switchBtn),
-      card(['Notification reports'], st.events.length ? h('div', { class: 'mt-events' }, st.events.map(eventCard)) : empty('No maintenance notices yet.')));
+      card(['Notification reports'], h('p', { class: 'small muted' }, '“Accepted” means the mail provider accepted the message and returned a message id. It is not proof of inbox delivery — SMTP gives no delivery confirmation, so “Delivered” is not tracked.'),
+        st.events.length ? h('div', { class: 'mt-events' }, st.events.map(eventCard)) : empty('No maintenance notices yet.')),
+      testCard());
   };
   const eventCard = (e) => h('div', { class: 'mt-event', 'data-event': e.id, 'data-kind': e.kind },
     h('div', {}, h('b', {}, e.kind === 'start' ? 'Maintenance notice' : '“Live again” notice'), h('span', { class: 'meta' }, ` · ${when(e.created_at)}${e.finished_at ? ' · finished' : ' · in progress'}`)),
-    h('div', { class: 'adm-grid' }, stat('Registered users', e.registered_users), stat('Eligible', e.eligible, true), stat('Sent (provider accepted)', e.sent), stat('Queued', e.queued),
+    h('div', { class: 'adm-grid' }, stat('Registered users', e.registered_users), stat('Eligible', e.eligible, true), stat('Queued', e.queued), stat('Accepted by provider', e.accepted),
+      h('div', { class: 'adm-stat' }, h('div', { class: 'k' }, 'Delivered'), h('div', { class: 'v' }, e.delivered == null ? 'not tracked' : num(e.delivered))),
       stat('Retrying', e.retrying), stat('Failed', e.failed), stat('Blocked (no provider)', e.blocked), stat('Skipped', e.skipped)),
+    e.verification_synced != null ? h('p', { class: 'small muted' }, `Email verification refreshed from Supabase: ${e.verification_synced} account(s) updated.`) : null,
     e.reasons.length ? h('p', { class: 'small muted' }, 'Reasons: ', e.reasons.map((r) => `${r.status} · ${r.reason}: ${r.n}`).join(' · ')) : null,
     e.recent_failures.length ? h('ul', { class: 'feed small' }, e.recent_failures.map((f) => h('li', {}, `${f.to} — ${f.error} (${f.attempts} attempt${f.attempts === 1 ? '' : 's'})`))) : null,
     e.failed || e.blocked ? h('button', { class: 'btn small', onclick: async () => { try { st = await api(`/api/admin/maintenance/events/${e.id}/retry`, { method: 'POST' }); toast('Retrying'); draw(); keepDelivering(); } catch (err) { toast(err.message); } } }, icon('refresh'), 'Retry failed / blocked') : null);
-  // Serverless functions only work during a request, so this page keeps the queue moving while it is open.
+  const testCard = () => {
+    const to = h('input', { class: 'input', id: 'mt-test-to', type: 'email', placeholder: me?.email || 'you@example.com', value: me?.email || '' });
+    const out = h('div', { id: 'mt-test-result' });
+    return card(['Send a test email'], h('p', { class: 'small muted' }, 'Sends one test message through the configured provider and shows its exact answer.'),
+      h('div', { class: 'row-gap' }, to, h('button', { class: 'btn', id: 'mt-test-send', onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { const r = await api('/api/admin/maintenance/test-email', { method: 'POST', body: { to: to.value } });
+          out.replaceChildren(h('div', { class: `alert ${r.accepted ? 'info' : 'warn'}` }, `${r.accepted ? 'Accepted' : 'Not accepted'} · ${r.status}${r.message_id ? ` · message id ${r.message_id}` : ''} · ${r.explanation}${r.provider_response && !r.accepted ? '' : r.provider_response ? ` · ${r.provider_response}` : ''}`)); }
+        catch (e) { out.replaceChildren(h('div', { class: 'alert warn' }, e.message)); }
+        ev.target.disabled = false;
+      } }, icon('mail'), 'Send test')), out);
+  };
+  // The server also delivers in the background; this page additionally moves the queue while it is open.
   const keepDelivering = () => {
     clearTimeout(maintTimer);
     if (!st.events.some((e) => e.queued > 0) || !document.body.contains(main)) return;

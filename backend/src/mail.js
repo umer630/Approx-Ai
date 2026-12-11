@@ -7,10 +7,19 @@ import { newId } from './http.js';
 import { config } from './config.js';
 
 export async function sendMail(to, subject, body) {
+  return (await sendMailDetailed(to, subject, body)).status;
+}
+
+/**
+ * Sends one message and returns what the provider said: { status: 'sent' | 'stored' | 'failed_…', messageId, response }.
+ * 'sent' means the provider ACCEPTED the message (SMTP 250 / HTTP 2xx) — it is not proof of delivery to the inbox.
+ * `response` is the provider's short reply or error text (never credentials).
+ */
+export async function sendMailDetailed(to, subject, body) {
   const id = newId('mail_');
-  let status = 'stored';
+  let status = 'stored'; let messageId = null; let response = null;
   if (config.mail.transport === 'smtp') {
-    status = await sendSmtp(to, subject, body);
+    ({ status, messageId, response } = await sendSmtp(to, subject, body));
   } else if (config.mail.transport === 'brevo' && config.mail.httpApiKey) {
     // Brevo (free plan; can send from a single verified sender address — no domain of your own needed).
     const m = /^\s*(?:"?([^"<]*?)"?\s*)?<?([^<>\s]+@[^<>\s]+)>?\s*$/.exec(config.mail.from) || [];
@@ -22,7 +31,9 @@ export async function sendMail(to, subject, body) {
         signal: AbortSignal.timeout(10_000),
       });
       status = r.ok ? 'sent' : `failed_${r.status}`;
-    } catch { status = 'failed_network'; }
+      const j = await r.json().catch(() => null);
+      messageId = j?.messageId || null; response = r.ok ? null : String(j?.message || j?.code || r.statusText || '').slice(0, 200);
+    } catch (e) { status = 'failed_network'; response = e.name; }
   } else if (config.mail.transport === 'http' && config.mail.httpEndpoint && config.mail.httpApiKey) {
     try {
       const r = await fetch(config.mail.httpEndpoint, {
@@ -32,11 +43,13 @@ export async function sendMail(to, subject, body) {
         signal: AbortSignal.timeout(10_000),
       });
       status = r.ok ? 'sent' : `failed_${r.status}`;
-    } catch { status = 'failed_network'; }
+      const j = await r.json().catch(() => null);
+      messageId = j?.id || null; response = r.ok ? null : String(j?.message || j?.name || r.statusText || '').slice(0, 200);
+    } catch (e) { status = 'failed_network'; response = e.name; }
   }
   await run('INSERT INTO mail_outbox (id,to_email,subject,body,status,created_at) VALUES (?,?,?,?,?,?)', id, to, subject, body, status, now());
   if (config.env === 'development' && status === 'stored') console.log(`[mail:outbox] to=${to} subject="${subject}"\n${body}\n`);
-  return status;
+  return { status, messageId, response };
 }
 
 /** True when the selected transport has what it needs to actually deliver mail. */
@@ -54,19 +67,20 @@ async function sendSmtp(to, subject, body) {
   const s = config.mail.smtp;
   if (!s.user || !s.pass) {
     console.error('[mail] MAIL_TRANSPORT=smtp but MAIL_SMTP_USER/APPROX_BOOTSTRAP_SUPERADMIN_EMAIL or MAIL_SMTP_PASS is not set');
-    return 'failed_not_configured';
+    return { status: 'failed_not_configured', messageId: null, response: 'SMTP user or password is not set on the server' };
   }
   const transporter = nodemailer.createTransport({
     host: s.host, port: s.port, secure: s.secure, auth: { user: s.user, pass: s.pass },
     connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000,
   });
   try {
-    await transporter.sendMail({ from: config.mail.from, to, subject, text: body });
-    return 'sent';
+    const info = await transporter.sendMail({ from: config.mail.from, to, subject, text: body });
+    if (info.rejected?.length) return { status: 'failed_smtp_rejected', messageId: info.messageId || null, response: String(info.response || 'recipient rejected').slice(0, 200) };
+    return { status: 'sent', messageId: info.messageId || null, response: String(info.response || '').slice(0, 200) };
   } catch (e) {
     // Log the SMTP code/response only — never the credentials (Nodemailer does not include them in errors).
     console.error(`[mail] SMTP send failed: ${e.code || 'error'} ${e.responseCode || ''} ${String(e.response || e.message || '').slice(0, 200)}`);
-    return `failed_smtp_${e.responseCode || e.code || 'error'}`.slice(0, 40);
+    return { status: `failed_smtp_${e.responseCode || e.code || 'error'}`.slice(0, 40), messageId: null, response: String(e.response || e.message || e.code || '').replace(/\s+/g, ' ').slice(0, 200) };
   } finally {
     transporter.close();
   }

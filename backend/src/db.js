@@ -1023,6 +1023,15 @@ async function migrate(c) {
       { sql: 'CREATE INDEX IF NOT EXISTS idx_maintenance_deliveries_status ON maintenance_deliveries(status, next_at)' },
     ]);
   }
+  if (!applied.has('2027-11-maintenance-mail')) {
+    // Provider message ids and replies per notice; whether verification was refreshed from Supabase. Additive only.
+    const stmts = [];
+    for (const [col, type] of [['provider_message_id', 'TEXT'], ['provider_response', 'TEXT']]) {
+      if (!(await hasColumn(c, 'maintenance_deliveries', col))) stmts.push({ sql: `ALTER TABLE maintenance_deliveries ADD COLUMN ${col} ${type}` });
+    }
+    if (!(await hasColumn(c, 'maintenance_events', 'verification_synced'))) stmts.push({ sql: 'ALTER TABLE maintenance_events ADD COLUMN verification_synced INTEGER' });
+    await apply('2027-11-maintenance-mail', stmts);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

@@ -83,6 +83,8 @@ export const sb = {
   mfaChallenge: (accessToken, factorId) => call('POST', `/factors/${encodeURIComponent(factorId)}/challenge`, { bearer: accessToken, body: {} }),
   mfaVerify: (accessToken, factorId, challengeId, code) => call('POST', `/factors/${encodeURIComponent(factorId)}/verify`, { bearer: accessToken, body: { challenge_id: challengeId, code } }),
   mfaUnenroll: (accessToken, factorId) => call('DELETE', `/factors/${encodeURIComponent(factorId)}`, { bearer: accessToken }),
+  /** One page of Supabase Auth users (admin API; needs SUPABASE_SECRET_KEY). Used to read who confirmed their email. */
+  adminListUsers: (page = 1, perPage = 1000) => call('GET', '/admin/users', { admin: true, query: { page, per_page: perPage } }),
   adminDeleteUser: (id) => (config.supabase.secretKey ? call('DELETE', `/admin/users/${encodeURIComponent(id)}`, { admin: true }) : null),
 };
 
