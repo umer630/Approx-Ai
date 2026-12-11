@@ -1711,3 +1711,13 @@ a.cx-card.cx-plan { cursor: pointer; }
 .vr-invite { display: flex; flex-direction: column; gap: 6px; }
 .vr-invite input { min-width: 0; }
 .vr-controls:empty { display: none; }
+
+/* Maintenance page (Maintenance Mode) */
+.maint { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); }
+.maint-card { max-width: 520px; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px; box-shadow: 0 8px 30px rgba(0,0,0,.06); }
+.maint-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 1.1rem; }
+.maint-brand img { border-radius: 10px; }
+.maint h1 { font-size: 1.35rem; line-height: 1.35; margin: 0 0 12px; }
+.maint p { margin: 0 0 12px; line-height: 1.55; }
+.maint-safe { display: flex; gap: 8px; align-items: flex-start; }
+.maint .btn { margin-top: 8px; }

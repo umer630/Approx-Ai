@@ -13,6 +13,9 @@ export class ApiError extends Error {
 // Called when the server says the session is gone (401 on an account endpoint): the app signs out locally.
 let sessionEnded = null;
 export const onSessionEnded = (fn) => { sessionEnded = fn; };
+// Maintenance Mode: the server answers 503 {error.code:'maintenance'}; the app shows its maintenance page.
+let maintenance = null;
+export const onMaintenance = (fn) => { maintenance = fn; };
 const isAuthPath = (p) => p.startsWith('/api/auth/');
 /**
  * The CSRF token belongs to the session in the cookie. If another tab signed in again (new cookie) or the page kept an
@@ -52,6 +55,7 @@ export async function api(path, { method = 'GET', body, headers = {}, raw, _retr
   if (!res.ok) {
     if (await csrfRecovery(res, data, _retried) === 'retry') return api(path, { method, body, headers, raw, _retried: true });
     if (res.status === 401 && !isAuthPath(path)) sessionEnded?.();
+    if (res.status === 503 && data?.error?.code === 'maintenance') maintenance?.(data.error.maintenance || {});
     const friendly = res.status >= 500 && !(typeof data === 'object' && data?.error?.message)
       ? 'Approx AI is having trouble right now. Please try again in a moment.' : String(data).slice(0, 200);
     throw new ApiError(res.status, typeof data === 'object' ? data : { error: { message: friendly } });

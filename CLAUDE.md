@@ -19,3 +19,12 @@ How it is enforced — keep all of these when changing code:
 - Regression tests that must stay green: `backend/test/greetingguard.test.js`, `web/test/greeting.test.mjs`
   (repository-wide scan), `web/test/greeting-e2e.cjs`, `android/robotest/.../AppScreensTest.java`.
 - Recognising a greeting the USER typed is allowed only on lines marked `// greeting-guard: input`.
+
+## Maintenance Mode (permanent; owner requirement)
+- State is server-side in `platform_settings('maintenance')` (`backend/src/maintenance.js`). Never make it frontend-only.
+- `enforceMaintenance()` in `backend/src/server.js` returns 503 `maintenance` to every client API call except health,
+  `/api/maintenance`, sign-out, the admin API and signed-in admins. The web app shows `web/js/maintenance.js`.
+- Switching ON or OFF in Admin → Maintenance creates ONE notification event. Each event has one delivery row per user
+  (primary key, so no duplicates), retries, and an admin report. Count "sent" only on provider acceptance. Never send
+  to a hardcoded list.
+- Tests that must stay green: `backend/test/maintenance.test.js`, `web/test/maintenance-e2e.cjs`.

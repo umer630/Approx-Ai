@@ -50,9 +50,10 @@ const ROUTES = [
   [/^\/admin\/connectors\/?$/, () => page('Connectors', connectorsPage)],
   [/^\/admin\/activity\/?$/, () => page('Activity', activityPage)],
   [/^\/admin\/audit\/?$/, () => page('Audit log', auditPage)],
+  [/^\/admin\/maintenance\/?$/, () => page('Maintenance', maintenanceAdminPage)],
 ];
 const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'], ['/admin/connectors', 'Connectors', 'blocks'],
-  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield']];
+  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool']];
 let flash = null;
 
 function navigate(path, { replace = false, expired = false } = {}) {
@@ -208,8 +209,11 @@ function hbars(items, { labelOf, valueOf, extra }) {
 async function dashboard(main) {
   const o = await api('/api/admin/overview');
   const c = o.clients;
+  const mt = await api('/api/admin/maintenance').catch(() => null);
   main.replaceChildren(
     head('Dashboard', h('span', { class: 'hint' }, `Live data · ${when(Date.now())}`)),
+    mt ? h('a', { href: '/admin/maintenance', 'data-nav': '', class: `adm-maint-banner ${mt.maintenance.on ? 'on' : 'off'}`, id: 'adm-maint-banner' }, icon('tool'),
+      mt.maintenance.on ? ` Maintenance Mode is ON since ${when(mt.maintenance.since)} — users see the maintenance page.` : ' Maintenance Mode is OFF — the app is open to users.') : null,
     h('div', { class: 'adm-grid' }, stat('Total clients', c.total, true), stat('Active (30 days)', c.active_30d), stat('New (7 days)', c.new_7d), stat('Online now', c.online_now),
       stat('Verified', c.verified), stat('Unverified', c.unverified), stat('Pending approval', c.pending), stat('Suspended', c.suspended)),
     h('div', { class: 'adm-grid' }, stat('Requests total', o.requests.total, true), stat('Requests today', o.requests.today), stat('Requests this month', o.requests.month),
@@ -228,6 +232,56 @@ async function approvalSetting() {
     catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
   } });
   return card(['Platform'], h('label', { class: 'check-row' }, box, h('span', {}, 'Require admin approval for new sign-ups')));
+}
+
+// ---------------- maintenance ----------------
+// Server-controlled: the switch calls PUT /api/admin/maintenance; the server stores the state, gates the client API with
+// 503 and queues one email per eligible user per ON/OFF event. Counts shown are the server's delivery records.
+let maintTimer = null;
+async function maintenanceAdminPage(main) {
+  clearTimeout(maintTimer);
+  let st = await api('/api/admin/maintenance');
+  const draw = () => {
+    const m = st.maintenance; const on = m.on;
+    const msg = h('textarea', { class: 'input', id: 'mt-message', rows: 2, maxlength: 600, placeholder: 'Optional note for users (shown on the page and in the email)' }, on ? m.message || '' : '');
+    const ret = h('input', { class: 'input', id: 'mt-return', maxlength: 120, placeholder: 'Optional, e.g. "about 2 hours" or "by 18:00 PKT"', value: on ? m.return_window || '' : '' });
+    const upd = h('textarea', { class: 'input', id: 'mt-updates', rows: 4, maxlength: 1500, placeholder: 'Only updates that are deployed and verified, one per line' });
+    const switchBtn = h('button', { class: `btn ${on ? 'primary' : 'danger'}`, id: on ? 'mt-off' : 'mt-on', onclick: async () => {
+      const ok = await confirmDialog(on ? 'Turn Maintenance Mode OFF?' : 'Turn Maintenance Mode ON?',
+        on ? 'The app opens to everyone immediately, and every eligible user is emailed that Approx AI is live again.'
+          : 'Users will see the maintenance page and the app API answers 503 (admins keep access). Every eligible user is emailed once about the maintenance.',
+        on ? 'Turn OFF and notify users' : 'Turn ON and notify users', !on);
+      if (!ok) return;
+      switchBtn.disabled = true;
+      try { st = await api('/api/admin/maintenance', { method: 'PUT', body: on ? { on: false, message: msg.value, updates: upd.value } : { on: true, message: msg.value, return_window: ret.value } }); toast(st.maintenance.on ? 'Maintenance Mode is ON' : 'Maintenance Mode is OFF'); }
+      catch (e) { toast(e.message); }
+      draw(); keepDelivering();
+    } }, icon('tool'), on ? 'Turn OFF (reopen) and notify users' : 'Turn ON and notify users');
+    main.replaceChildren(
+      head('Maintenance', h('span', { class: `pill ${on ? 'suspended' : 'approved'}`, id: 'mt-state' }, on ? 'ON' : 'OFF')),
+      card(['Maintenance Mode'],
+        h('p', {}, on ? `ON since ${when(m.since)}. Users see the maintenance page; the client API answers 503. Admins, health checks and this dashboard keep working.` : 'OFF. The app is open to users.'),
+        st.mail.configured ? null : h('div', { class: 'alert warn', id: 'mt-no-mail' }, `No email provider is configured on the server (MAIL_TRANSPORT is "${st.mail.transport}"), so notices cannot be delivered. They are recorded as blocked and can be sent later with “Retry”.`),
+        on ? null : h('label', { class: 'field' }, h('span', {}, 'Expected return (optional)'), ret),
+        h('label', { class: 'field' }, h('span', {}, 'Note for users (optional)'), msg),
+        on ? h('label', { class: 'field' }, h('span', {}, 'What is new (for the “live again” email, optional)'), upd) : null,
+        switchBtn),
+      card(['Notification reports'], st.events.length ? h('div', { class: 'mt-events' }, st.events.map(eventCard)) : empty('No maintenance notices yet.')));
+  };
+  const eventCard = (e) => h('div', { class: 'mt-event', 'data-event': e.id, 'data-kind': e.kind },
+    h('div', {}, h('b', {}, e.kind === 'start' ? 'Maintenance notice' : '“Live again” notice'), h('span', { class: 'meta' }, ` · ${when(e.created_at)}${e.finished_at ? ' · finished' : ' · in progress'}`)),
+    h('div', { class: 'adm-grid' }, stat('Registered users', e.registered_users), stat('Eligible', e.eligible, true), stat('Sent (provider accepted)', e.sent), stat('Queued', e.queued),
+      stat('Retrying', e.retrying), stat('Failed', e.failed), stat('Blocked (no provider)', e.blocked), stat('Skipped', e.skipped)),
+    e.reasons.length ? h('p', { class: 'small muted' }, 'Reasons: ', e.reasons.map((r) => `${r.status} · ${r.reason}: ${r.n}`).join(' · ')) : null,
+    e.recent_failures.length ? h('ul', { class: 'feed small' }, e.recent_failures.map((f) => h('li', {}, `${f.to} — ${f.error} (${f.attempts} attempt${f.attempts === 1 ? '' : 's'})`))) : null,
+    e.failed || e.blocked ? h('button', { class: 'btn small', onclick: async () => { try { st = await api(`/api/admin/maintenance/events/${e.id}/retry`, { method: 'POST' }); toast('Retrying'); draw(); keepDelivering(); } catch (err) { toast(err.message); } } }, icon('refresh'), 'Retry failed / blocked') : null);
+  // Serverless functions only work during a request, so this page keeps the queue moving while it is open.
+  const keepDelivering = () => {
+    clearTimeout(maintTimer);
+    if (!st.events.some((e) => e.queued > 0) || !document.body.contains(main)) return;
+    maintTimer = setTimeout(async () => { try { st = await api('/api/admin/maintenance/deliver', { method: 'POST' }); draw(); } catch { /* next tick */ } keepDelivering(); }, 3000);
+  };
+  draw(); keepDelivering();
 }
 
 // ---------------- clients ----------------

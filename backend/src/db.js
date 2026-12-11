@@ -1009,6 +1009,20 @@ async function migrate(c) {
     }
     await apply('2027-09-meet-bot', stmts);
   }
+  if (!applied.has('2027-10-maintenance')) {
+    // Maintenance Mode notifications: one event per real ON/OFF transition, one delivery row per user per event
+    // (the primary key prevents duplicate notices). The state itself lives in platform_settings('maintenance').
+    await apply('2027-10-maintenance', [
+      { sql: `CREATE TABLE IF NOT EXISTS maintenance_events (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('start','end')),
+        message TEXT, return_window TEXT, updates TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, provider_ready INTEGER NOT NULL DEFAULT 0,
+        total_users INTEGER NOT NULL DEFAULT 0, eligible INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0, finished_at INTEGER)` },
+      { sql: `CREATE TABLE IF NOT EXISTS maintenance_deliveries (event_id TEXT NOT NULL REFERENCES maintenance_events(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('queued','sending','sent','failed','skipped','blocked')),
+        attempts INTEGER NOT NULL DEFAULT 0, last_status TEXT, last_error TEXT, next_at INTEGER, claimed_at INTEGER, sent_at INTEGER,
+        created_at INTEGER NOT NULL, PRIMARY KEY (event_id, user_id))` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_maintenance_deliveries_status ON maintenance_deliveries(status, next_at)' },
+    ]);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

@@ -12,6 +12,7 @@ const TOKEN_AUTH_PATHS = new Set(['/api/auth/forgot-password', '/api/auth/reset-
 // are checked by origin (enforceSameOrigin), never by the old session cookie's CSRF token.
 const CREDENTIAL_PATHS = new Set(['/api/auth/login', '/api/auth/signup', '/api/auth/google', '/api/auth/google/handoff', '/api/auth/handoff', '/api/auth/logout']);
 import { resolveAdmin, enforceAdminCsrf, enforceAccountStatus } from './admin.js';
+import { enforceMaintenance } from './maintenance.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerFileRoutes } from './routes/files.js';
@@ -36,6 +37,7 @@ import { registerMeetRoutes } from './routes/meet.js';
 import { registerMeetAgentRoutes } from './routes/meetagents.js';
 import { registerVoiceRoomRoutes } from './routes/voicerooms.js';
 import { registerMeetBotRoutes } from './routes/meetbot.js';
+import { registerMaintenanceRoutes } from './routes/maintenance.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
@@ -75,6 +77,7 @@ export function buildRouter() {
   registerMeetAgentRoutes(r);
   registerVoiceRoomRoutes(r);
   registerMeetBotRoutes(r);
+  registerMaintenanceRoutes(r);
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);
@@ -149,6 +152,7 @@ export function createHandler() {
         else if (!TOKEN_AUTH_PATHS.has(url.pathname)) await enforceCsrf(req, ctx.auth);
         if (ctx.auth?.renewCookie) res.setHeader('Set-Cookie', ctx.auth.renewCookie);   // sliding session renewal
         enforceAccountStatus(url.pathname, ctx.auth);   // pending / suspended / rejected / disabled accounts
+        await enforceMaintenance(url.pathname, ctx.auth);   // Maintenance Mode: 503 for everyone but admins
       }
       for (const h of m.route.handlers) await h(req, res, ctx, m.params, url);
     } catch (err) {

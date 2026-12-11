@@ -154,3 +154,9 @@ table.adm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .reg-form { border: 1px solid var(--border, #e3e8ef); border-radius: 12px; padding: 12px; margin-top: 10px; }
 .reg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
 .reg-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.adm-maint-banner { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-radius: 10px; margin: 0 0 14px; text-decoration: none; font-weight: 600; }
+.adm-maint-banner.on { background: #fff4e5; color: #8a4b00; border: 1px solid #f5c27a; }
+.adm-maint-banner.off { background: #eef8f1; color: #1f6b3a; border: 1px solid #b9e2c6; }
+.mt-event { border-top: 1px solid var(--line, #e5e7eb); padding: 12px 0; }
+.mt-event:first-child { border-top: 0; }
+.field { display: grid; gap: 6px; margin: 10px 0; }

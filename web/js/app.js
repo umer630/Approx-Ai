@@ -1,4 +1,5 @@
-import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache, onSessionEnded } from './api.js';
+import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache, onSessionEnded, onMaintenance } from './api.js';
+import { maintenancePage } from './maintenance.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
 import { greeting } from './greeting.js';
@@ -103,8 +104,28 @@ let navSeq = 0, mainSeq = 0; // navigation and draw counters (instant-feedback s
 window.addEventListener('hashchange', render);
 window.addEventListener('hashchange', () => syncTabbar());   // also when a new chat gets its #/c/ address
 
+// Maintenance Mode (server-controlled): checked once per page load, and again whenever an API call answers 503
+// maintenance. Admins signed in to the app are let through by the server, so they never see this page.
+let inMaintenance = false; let maintenanceChecked = false;
+function showMaintenance(m) {
+  if (inMaintenance) return;
+  inMaintenance = true; hideSplash(); document.title = 'Maintenance · Approx AI';
+  app.replaceChildren(maintenancePage(m, { onBack: () => { inMaintenance = false; maintenanceChecked = false; location.reload(); } }));
+}
+onMaintenance(showMaintenance);
+
 async function render() {
   const hash = location.hash || '#/';
+  if (inMaintenance) return;
+  if (!maintenanceChecked) {
+    maintenanceChecked = true;
+    try {
+      const m = await api('/api/maintenance');
+      // Only an admin's session passes the gate; everyone else gets the page.
+      if (m.on) { try { await api('/api/auth/me'); } catch { return showMaintenance(m); } }
+    } catch { /* status unknown: carry on; any blocked call shows the page */ }
+    if (inMaintenance) return;
+  }
   closeDrawer();
   if (!state.user && !PUBLIC.test(hash)) {
     // One session check per page load: a returning user goes straight to the workspace (no login screen).
