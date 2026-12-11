@@ -1,0 +1,8 @@
+{
+  "users": [
+    { "email": "yourname+lt1@gmail.com", "password": "test-account-password-1" },
+    { "email": "yourname+lt2@gmail.com", "password": "test-account-password-2" },
+    { "email": "yourname+lt3@gmail.com", "password": "test-account-password-3" }
+  ],
+  "admin": { "email": "staging-admin@example.com", "password": "staging-admin-password" }
+}
