@@ -1,0 +1,21 @@
+# Approx AI — permanent product requirements
+
+## Neutral greetings only (permanent; owner requirement)
+Approx AI must never greet or sign off with a religious, cultural, ethnic or identity-based phrase — for example
+"Peace be upon you", "Assalam o Alaikum", "Salam", "Allah Hafiz", "Khuda Hafiz", "Namaste", "Shalom", "God bless",
+"Insha'Allah", "Eid Mubarak" — in any language, anywhere: web, Android, desktop, onboarding, login, home, sample
+messages, templates, seeds, fallback text, agent or AI-generated replies.
+
+Allowed greetings: **Good morning, Good afternoon, Good evening, Hello, Welcome back**. Do not replace a removed greeting
+with another religious or cultural one, and do not ask the owner to choose one.
+
+How it is enforced — keep all of these when changing code:
+- `web/js/greeting.js` and `android/src/com/approxtech/ai/Greeting.java`: the home greeting is time of day + the
+  signed-in profile's first name.
+- `backend/src/models.js` `identityPrompt()`: every model is told the rule.
+- `backend/src/greetingguard.js`, applied in `backend/src/providers/index.js` `streamCompletion()`: every model output
+  (chat, agents, meetings, voice) has a prohibited opening replaced with "Hello" and a closing farewell replaced with
+  "Goodbye", while streaming and in the saved text.
+- Regression tests that must stay green: `backend/test/greetingguard.test.js`, `web/test/greeting.test.mjs`
+  (repository-wide scan), `web/test/greeting-e2e.cjs`, `android/robotest/.../AppScreensTest.java`.
+- Recognising a greeting the USER typed is allowed only on lines marked `// greeting-guard: input`.

@@ -93,7 +93,7 @@ sudo docker compose -f deploy/nick-gpu-compose.yml logs -f --tail=50   # wait fo
 curl -s localhost:8000/health | python3 -m json.tool                    # details.nick-4.8.adapter_sha256 = 2faae216…09c34c4
 KEY=$(grep '^INFERENCE_API_KEY=' deploy/inference.env | cut -d= -f2-)
 curl -s localhost:8000/v1/chat/completions -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
-  -d '{"model":"nick-4.8","stream":false,"max_tokens":80,"messages":[{"role":"user","content":"Assalam o Alaikum! Apna taaruf do jumlon mein karwao."}]}' | python3 -m json.tool
+  -d '{"model":"nick-4.8","stream":false,"max_tokens":80,"messages":[{"role":"user","content":"Hello! Apna taaruf do jumlon mein karwao."}]}' | python3 -m json.tool
 curl -s -o /dev/null -w "no key → %{http_code} (expect 401)\n" localhost:8000/v1/chat/completions -d '{}'
 unset KEY
 ```

@@ -10,6 +10,7 @@
 // If nothing is configured the provider reports `unavailable` — it never fabricates answers.
 // The dev simulator (APPROX_DEV_PROVIDER=1) exists only for local development and automated
 // tests, and every reply it produces is explicitly labelled as simulated.
+import { greetingStream, neutralizeGreeting } from '../greetingguard.js';
 import { config } from '../config.js';
 import { lifecycleOf, lifecycleCached, gateServed, LABELS, autoActivate } from '../lifecycle.js';
 import { HttpError } from '../http.js';
@@ -133,7 +134,15 @@ export async function upstreamHealth(model) {
  * Stream a completion. Calls onDelta(text) for each chunk; resolves to { text, usage }.
  * messages: [{role, content}]
  */
-export async function streamCompletion(args) {
+export async function streamCompletion(args0) {
+  // Every model output passes the neutral-greeting guard (permanent product requirement; see greetingguard.js).
+  const guard = greetingStream(args0.onDelta);
+  const out = await rawCompletion({ ...args0, onDelta: args0.onDelta && ((d) => guard.push(d)) });
+  guard.end();
+  return out && typeof out.text === 'string' ? { ...out, text: neutralizeGreeting(out.text) } : out;
+}
+
+async function rawCompletion(args) {
   const { model, mode, messages, onDelta, signal } = args;
   if (isOllamaModel(model)) return ollamaRun({ op: 'chat', messages, params: modeParams(model.id, mode) || {}, onDelta, signal });
   if (model.id !== 'nick-4.8') return upstreamCompletion(args);

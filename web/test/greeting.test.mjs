@@ -37,23 +37,31 @@ test('every greeting, at every hour, is neutral', () => {
   }
 });
 
-test('no religious greeting text anywhere in the user-facing web or Android source', () => {
+test('PERMANENT: no religious, cultural or identity-based greeting anywhere users can see it (web, Android, desktop, server, seeds)', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  // Same list as backend/src/greetingguard.js PROHIBITED_GREETING (kept in sync by the second assertion below).
+  const PROHIBITED = /peace be upon|assalam|as-?salaam|\bsalam\b|alaikum|alaykum|khuda hafiz|allah hafiz|bismillah|insha'?allah|masha'?allah|alhamdulillah|jazak|god bless|namaste|namaskar|shalom|sat sri akal|adaab|eid mubarak|ramadan kareem|السلام|سلام علیکم|خدا حافظ|اللہ حافظ/i;
   const hits = [];
   const walk = (d) => {
     for (const f of readdirSync(d)) {
       const p = join(d, f);
-      if (/node_modules|\/test|robotest|jvmtest|\/build\b|\.git/.test(p)) continue;
+      if (/node_modules|\/test\b|\/tests?\/|robotest|jvmtest|launchtest|\/build\b|\.git|\/vendor\//.test(p)) continue;
       const st = statSync(p);
       if (st.isDirectory()) walk(p);
-      else if (/\.(js|html|java|xml|json)$/.test(f) && st.size < 2_000_000) {
-        const t = readFileSync(p, 'utf8');
-        // Strings the app SHOWS. (Recognising a greeting the user typed — taskcontext.js, OfflineBrain input match — is not shown.)
-        for (const m of t.matchAll(/(['"`])((?:(?!\1)[^\\\n]|\\.){0,300})\1/g)) if (/peace be upon|assalam|alaikum|god bless|bismillah|insha'?allah|masha'?allah|^salam\b|\bsalam!/i.test(m[2])) hits.push(`${p}: ${m[2].slice(0, 80)}`);
+      else if (/\.(js|mjs|cjs|html|java|kt|xml|json|sql|css|txt|md)$/.test(f) && st.size < 2_000_000 && !p.endsWith('greetingguard.js')) {
+        readFileSync(p, 'utf8').split('\n').forEach((line, i) => {
+          if (!PROHIBITED.test(line)) return;
+          // Allowed: recognising a greeting the USER typed (never shown back), and the rule text that forbids them.
+          if (/greeting-guard: (input|rule)\b/.test(line) || (/OfflineBrain\.java$/.test(p) && /l\.matches\(/.test(line))) return;
+          hits.push(`${p.slice(root.length + 1)}:${i + 1}: ${line.trim().slice(0, 100)}`);
+        });
       }
     }
   };
-  for (const d of ['web', 'android/src', 'android/res', 'android-standalone/src']) { try { walk(join(root, d)); } catch { /* absent */ } }
-  const allowed = (x) => /OfflineBrain\.java: \(hi\|hello/.test(x) || /taskcontext/.test(x);
-  assert.deepEqual(hits.filter((x) => !allowed(x)), []);
+  for (const d of ['web', 'android/src', 'android/res', 'android/AndroidManifest.xml', 'android-standalone/src', 'android-standalone/res', 'desktop', 'backend/src', 'backend/config', 'supabase', 'api']) {
+    try { statSync(join(root, d)).isDirectory() ? walk(join(root, d)) : null; } catch { /* absent */ }
+  }
+  assert.deepEqual(hits, []);
+  const guard = readFileSync(join(root, 'backend/src/greetingguard.js'), 'utf8');
+  assert.ok(guard.includes(PROHIBITED.source.replace(/\\\\/g, '\\')), 'web and server prohibited lists are the same');
 });

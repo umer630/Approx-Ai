@@ -6,7 +6,7 @@ import http from 'node:http';
 import { req, makeUser, close } from './helpers.js';
 
 const seen = [];
-let answer = () => ({ status: 200, body: { candidates: [{ content: { parts: [{ text: 'Peace be upon you, this is a test.' }] } }] } });
+let answer = () => ({ status: 200, body: { candidates: [{ content: { parts: [{ text: 'Good morning, this is a test.' }] } }] } });
 const fake = http.createServer(async (q, s) => {
   const chunks = []; for await (const c of q) chunks.push(c);
   const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
@@ -27,7 +27,7 @@ test('transcribes a recording: the audio and MIME type reach the speech model wi
   const u = await makeUser(); seen.length = 0;
   const r = await send(u.token);
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.text, 'Peace be upon you, this is a test.');
+  assert.equal(r.data.text, 'Good morning, this is a test.');
   assert.equal(seen.length, 1);
   assert.match(seen[0].url, /\/models\/audio-model-a:generateContent$/);
   assert.equal(seen[0].key, 'stt-test-key-not-real');

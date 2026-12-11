@@ -26,7 +26,7 @@ public class ApiJvmTest {
         final StringBuilder acc = new StringBuilder();
         final boolean[] done = {false};
         final String[] routed = {null};
-        api.stream("/api/chats/" + chat + "/messages", new JSONObject().put("content", "Assalam o alaikum! Pakistan ka darul hakumat kya hai?").put("model", "auto").put("mode", "high").put("attachments", new JSONArray()), new Api.StreamHandler() {
+        api.stream("/api/chats/" + chat + "/messages", new JSONObject().put("content", "Hello! Pakistan ka darul hakumat kya hai?").put("model", "auto").put("mode", "high").put("attachments", new JSONArray()), new Api.StreamHandler() {
             public void onRoute(JSONObject r) { routed[0] = r.optString("model_id") + "/" + r.optString("mode"); }
             public void onDelta(String t) { acc.append(t); }
             public void onDone(JSONObject d) { done[0] = true; }

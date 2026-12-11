@@ -2,7 +2,7 @@
 # Signed-in startup test on a real emulator, against the local backend (local-backend.mjs, reached at 10.0.2.2).
 # Drives the real UI with uiautomator + adb input. Every case also checks: process alive, no ANR, no crash.
 #   session-test.sh <apk> <out-dir> <label> <backend-state-dir>
-#  1 sign-in         type email + password, tap Sign in → home ("Peace be upon you")
+#  1 sign-in         type email + password, tap Sign in → home (neutral greeting: Good morning / afternoon / evening / Hello)
 #  2 saved-session   cold start with the saved session (Keystore decrypt + /me + models + settings) → home
 #  3 server-503      server answers 503 → "Can't reach Approx AI" + Try again (not stuck on the splash); recover
 #  4 server-hang     server accepts but never answers → "Still connecting…" within ~12 s, app responsive; recover
@@ -79,30 +79,30 @@ if expect sign-in 'text="Sign in"' 40 "sign-in screen (UI idle, inspectable)"; t
   dump; note "sign-in: after password: $(fields)"
   for i in 1 2 3 4; do dump; if xy=$(center text 'Sign in'); then note "sign-in: tapping Sign in at $xy"; adb shell input tap $xy; break; fi; adb shell input swipe 540 1400 540 500 300; done
   sleep 3; dump; note "sign-in: 3 s after tapping: $(texts)"
-  expect sign-in 'Peace be upon you' 40 "home screen with the greeting" || diag sign-in
+  expect sign-in '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 40 "home screen with the greeting" || diag sign-in
 fi
 health sign-in
 
 # 2 — cold start with the saved session
-cold saved-session; expect saved-session 'Peace be upon you' 25 "home restored from the saved session"; health saved-session
+cold saved-session; expect saved-session '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 25 "home restored from the saved session"; health saved-session
 
 # 3 — server error at startup
 mode 503; cold server-503
 expect server-503 'reach Approx AI' 25 "server-problem screen"; grep -q 'text="Try again"' "$R/ui.xml" || { note "server-503: FAIL — no Try again"; fail=1; }
 health server-503
-mode ok; dump; tap text 'Try again'; expect server-503 'Peace be upon you' 30 "recovered after Try again"; health server-503-recover
+mode ok; dump; tap text 'Try again'; expect server-503 '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 30 "recovered after Try again"; health server-503-recover
 
 # 4 — server accepts the connection but never answers
 mode hang; cold server-hang
 expect server-hang 'Still connecting' 25 "\"Still connecting…\" instead of a frozen splash"
 adb shell input keyevent KEYCODE_UNKNOWN; sleep 6; health server-hang
-mode ok; dump; tap text 'Try again'; expect server-hang 'Peace be upon you' 30 "recovered after Try again"; health server-hang-recover
+mode ok; dump; tap text 'Try again'; expect server-hang '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 30 "recovered after Try again"; health server-hang-recover
 
 # 5 — no network at all, with a saved session
 adb shell cmd connectivity airplane-mode enable >/dev/null 2>&1; adb shell svc wifi disable; adb shell svc data disable; sleep 3
 cold offline; expect offline "You.{1,8}re offline" 25 "offline screen"; health offline
 adb shell cmd connectivity airplane-mode disable >/dev/null 2>&1; adb shell svc wifi enable; adb shell svc data enable; sleep 8
-dump; tap text 'Try again'; expect offline 'Peace be upon you' 40 "recovered when back online"; health offline-recover
+dump; tap text 'Try again'; expect offline '(Good (morning|afternoon|evening)|Hello)(, |"|<)' 40 "recovered when back online"; health offline-recover
 
 # 6 — leave with Back, the process stays cached; the background-check timer (15 s) must not crash it
 adb logcat -c; adb shell input keyevent KEYCODE_BACK; sleep 25
