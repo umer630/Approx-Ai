@@ -9,6 +9,7 @@ import { verifyGithubOidc } from '../ghoidc.js';
 import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary } from '../maintenance.js';
 import { HttpError } from '../http.js';
 import { verifyMailProvider } from '../mail.js';
+import { featureConfigStatus } from '../featurestatus.js';
 import { config } from '../config.js';
 
 // Who may call the pump: the scheduled workflow, proven by a GitHub Actions OIDC token (no stored secret), or a caller
@@ -75,10 +76,11 @@ export function registerMaintenanceRoutes(r) {
         }
       }
     }
-    const out = await pump({ budgetMs: 40_000 });
+    // deliver=0: report only (e.g. a configuration-status run) — nothing is sent even if notices are queued.
+    const out = qs.get('deliver') === '0' ? { ran: false, reason: 'delivery_skipped_by_request' } : await pump({ budgetMs: 40_000 });
     const result = { ok: true, caller: caller.split(':')[0], ran: out.ran, reason: out.reason || null,
       batch: { accepted: out.accepted ?? 0, failed: out.failed ?? 0, retry_scheduled: out.retry ?? 0, ms: Date.now() - started },
-      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on, ...(mailCheck ? { mail_check: mailCheck } : {}), ...(testResult ? { test_email: testResult } : {}), ...(retry ? { retry } : {}) };
+      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on, ...(mailCheck ? { mail_check: mailCheck } : {}), ...(testResult ? { test_email: testResult } : {}), ...(retry ? { retry } : {}), ...(qs.get('config_status') === '1' ? { config_status: featureConfigStatus() } : {}) };
     console.log(JSON.stringify({ event: 'maintenance_pump', caller, ...result.batch, ran: result.ran, reason: result.reason, remaining: result.remaining_queued, mail_check: mailCheck?.code, test_email: testResult?.status || testResult?.skipped, retry_requeued: retry?.requeued }));
     sendJson(res, 200, result);
   });

@@ -235,6 +235,33 @@ test('SMTP 535: manual run diagnoses the sign-in, and test email / retry wait un
   }
 });
 
+test('config status: Configured / Missing per variable for Plans A, B, C — never values — and deliver=0 sends nothing', async () => {
+  const set = { LIVEKIT_URL: 'wss://secret-project.livekit.cloud', LIVEKIT_API_KEY: 'APIsecretkey123', MEET_BOT_KEY: 'meet-bot-secret-value', GEMINI_API_KEY: 'gem-secret-value' };
+  const unset = ['LIVEKIT_API_SECRET', 'VOICE_WORKER_KEY', 'GAGA_API_KEY', 'STT_KEY', 'TTS_KEY', 'VOICE_TTS'];
+  const saved = Object.fromEntries([...Object.keys(set), ...unset].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, set); for (const k of unset) delete process.env[k];
+  try {
+    await db.run("UPDATE maintenance_deliveries SET status = 'queued', next_at = NULL WHERE rowid = (SELECT MIN(rowid) FROM maintenance_deliveries WHERE status = 'sent')");
+    const before = got.length;
+    const r = await pumpWith({ authorization: `Bearer ${ghToken()}` }, '?config_status=1&deliver=0');
+    assert.equal(r.status, 200); assert.deepEqual([r.data.ran, r.data.reason, r.data.remaining_queued], [false, 'delivery_skipped_by_request', 1]);
+    assert.equal(got.length, before);                                          // nothing sent although one notice is queued
+    const c = r.data.config_status;
+    assert.deepEqual(c.plan_a_voice_rooms.variables, { LIVEKIT_URL: 'configured', LIVEKIT_API_KEY: 'configured', LIVEKIT_API_SECRET: 'missing', VOICE_WORKER_KEY: 'missing',
+      'speech-to-text key (STT_KEY or GAGA_API_KEY or GEMINI_API_KEY)': 'configured', 'voice key (TTS_KEY or GAGA_API_KEY or GEMINI_API_KEY)': 'configured' });
+    assert.equal(c.plan_a_voice_rooms.ready_on_server, false); assert.equal(c.plan_a_voice_rooms.livekit_url_is_wss, true);
+    assert.deepEqual([c.plan_b_meet_agent.variables.MEET_BOT_KEY, c.plan_b_meet_agent.ready_on_server], ['configured', true]);
+    assert.equal(c.plan_c_panel_audio_bridge.ready_on_server, true);
+    const text = JSON.stringify(r.data);
+    for (const v of Object.values(set)) assert.ok(!text.includes(v) && !text.includes(v.slice(0, 8)), 'a value leaked');
+    for (const p of Object.values(c)) for (const v of Object.values(p.variables)) assert.ok(['configured', 'missing'].includes(v));
+    assert.equal((await pumpWith({}, '?config_status=1&deliver=0')).status, 401);   // only the workflow / pump key
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    await db.run("UPDATE maintenance_deliveries SET status = 'sent' WHERE status = 'queued'");
+  }
+});
+
 test('duplicate prevention: switching ON again or delivering again sends nothing new', async () => {
   const before = got.length;
   const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, return_window: 'about 3 hours' } });
