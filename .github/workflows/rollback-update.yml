@@ -1,0 +1,36 @@
+# Rolls back ONE deployed update by reverting its deploy merge on the production branch (history kept, no force push),
+# runs the full backend tests, records it, pushes, and verifies production serves the rollback.
+# Run: Actions → "Roll back update" → Run workflow → update = D<n>. Leave "dry_run" ticked to check without changing production.
+name: Roll back update
+on:
+  workflow_dispatch:
+    inputs:
+      update:
+        description: "Deployed update to roll back, e.g. D1"
+        required: true
+      dry_run:
+        description: "Dry run: check and test only, push nothing"
+        type: boolean
+        default: true
+concurrency: { group: approx-production-deploy, cancel-in-progress: false }
+permissions:
+  contents: write
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ vars.APPROX_PRODUCTION_BRANCH || 'ccr-b9e70091-57vl48' }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Roll back update ${{ inputs.update }}
+        env:
+          UPDATE: ${{ inputs.update }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          PROD_BRANCH: ${{ vars.APPROX_PRODUCTION_BRANCH || 'ccr-b9e70091-57vl48' }}
+          BASE_URL: ${{ vars.APPROX_SERVER_URL || 'https://approx-ai.vercel.app' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name "approx-release"; git config user.email "actions@users.noreply.github.com"
+          bash scripts/release/rollback-update.sh

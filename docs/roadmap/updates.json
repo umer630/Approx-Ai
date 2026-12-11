@@ -1,0 +1,2774 @@
+{
+ "schema": 1,
+ "production_branch": "ccr-b9e70091-57vl48",
+ "production_url": "https://approx-ai.vercel.app",
+ "statuses": {
+  "planned": "Specified only; no code yet.",
+  "in-progress": "Being built on its release branch.",
+  "ready": "Built, tested and approved for deployment; waits for the owner's command.",
+  "deployed": "Live in production.",
+  "rolled-back": "Was deployed, then reverted."
+ },
+ "standard_acceptance": [
+  "Every existing test suite passes (backend, browser regression, greeting scan and maintenance tests).",
+  "Works on a phone (412 px) and desktop (1280 px) with no horizontal overflow.",
+  "No production records are changed; schema changes are additive only and listed in the update.",
+  "Neutral greetings only (CLAUDE.md); no religious or cultural greeting anywhere.",
+  "No dummy buttons: every new control does something real or is not shown."
+ ],
+ "updates": [
+  {
+   "id": "D1",
+   "planned_date": "2026-12-14",
+   "area": "Chat",
+   "title": "Edit a sent message and re-run from there",
+   "purpose": "Fix a typo or change a question without starting over.",
+   "acceptance": [
+    "Editing a user message re-runs the reply from that point and keeps the earlier branch reachable.",
+    "Edited messages show an \"edited\" marker."
+   ],
+   "status": "planned",
+   "branch": "release/D1",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D2",
+   "planned_date": "2026-12-16",
+   "area": "Chat",
+   "title": "Conversation search inside a chat",
+   "purpose": "Find a past answer in a long conversation quickly.",
+   "acceptance": [
+    "Ctrl/Cmd+F style search highlights matches and jumps between them.",
+    "Works on phone with a search button in the session menu."
+   ],
+   "status": "planned",
+   "branch": "release/D2",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D3",
+   "planned_date": "2026-12-18",
+   "area": "Performance",
+   "title": "Lazy-load older messages",
+   "purpose": "Long chats open instantly.",
+   "acceptance": [
+    "Chats with 200+ messages render the latest 40 first and load older ones on scroll up.",
+    "Time to first paint of a 500-message chat under 1 s on a mid-range phone."
+   ],
+   "status": "planned",
+   "branch": "release/D3",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D4",
+   "planned_date": "2026-12-20",
+   "area": "Chat",
+   "title": "Copy code block with language label",
+   "purpose": "Make code easy to reuse.",
+   "acceptance": [
+    "Every fenced code block shows its language and a one-tap Copy button.",
+    "Copy confirms with a toast and works on Android WebView and desktop."
+   ],
+   "status": "planned",
+   "branch": "release/D4",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D5",
+   "planned_date": "2026-12-22",
+   "area": "Accessibility",
+   "title": "Keyboard shortcuts sheet",
+   "purpose": "Let power users work without the mouse.",
+   "acceptance": [
+    "\"?\" opens a list of shortcuts (new chat, search, focus composer, toggle sidebar).",
+    "All listed shortcuts work and are announced to screen readers."
+   ],
+   "status": "planned",
+   "branch": "release/D5",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D6",
+   "planned_date": "2026-12-24",
+   "area": "Files",
+   "title": "Files in this chat: previews",
+   "purpose": "See attached images and PDFs without downloading.",
+   "acceptance": [
+    "Images and PDFs in the Files sheet open an inline preview.",
+    "Unsupported types fall back to download with a clear label."
+   ],
+   "status": "planned",
+   "branch": "release/D6",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D7",
+   "planned_date": "2026-12-26",
+   "area": "Chat",
+   "title": "Pinned chats section",
+   "purpose": "Keep important conversations one tap away.",
+   "acceptance": [
+    "Pinned chats get their own \"Pinned\" group in the drawer and History.",
+    "Drag to reorder pins on desktop",
+    "order is saved to the account."
+   ],
+   "status": "planned",
+   "branch": "release/D7",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D8",
+   "planned_date": "2026-12-28",
+   "area": "Projects",
+   "title": "Project instructions",
+   "purpose": "Give each project its own standing instructions.",
+   "acceptance": [
+    "A project can store instructions that apply to all its chats.",
+    "Instructions are visible and editable from the project page and are applied server-side."
+   ],
+   "status": "planned",
+   "branch": "release/D8",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D9",
+   "planned_date": "2026-12-30",
+   "area": "Projects",
+   "title": "Project knowledge files",
+   "purpose": "Ground a project's chats in its own documents.",
+   "acceptance": [
+    "Files added to a project are listed on the project page and used as context in its chats.",
+    "Removing a file stops it being used in new replies."
+   ],
+   "status": "planned",
+   "branch": "release/D9",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D10",
+   "planned_date": "2027-01-01",
+   "area": "UX",
+   "title": "Empty states with next actions",
+   "purpose": "Every empty page tells the person what to do next.",
+   "acceptance": [
+    "History, Projects, Artifacts, Scheduled and Files each have an empty state with one working action.",
+    "No empty state contains a dead button."
+   ],
+   "status": "planned",
+   "branch": "release/D10",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D11",
+   "planned_date": "2027-01-03",
+   "area": "Performance",
+   "title": "Service-worker caching of static assets",
+   "purpose": "Faster repeat loads and resilience on weak networks.",
+   "acceptance": [
+    "JS/CSS/fonts are cached with versioned keys and refreshed on deploy.",
+    "Maintenance mode and API calls are never served from cache."
+   ],
+   "status": "planned",
+   "branch": "release/D11",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D12",
+   "planned_date": "2027-01-05",
+   "area": "Chat",
+   "title": "Regenerate with a different model",
+   "purpose": "Compare answers across models.",
+   "acceptance": [
+    "The regenerate menu offers the models the account can use.",
+    "The answer shows which model produced it."
+   ],
+   "status": "planned",
+   "branch": "release/D12",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D13",
+   "planned_date": "2027-01-07",
+   "area": "Settings",
+   "title": "Text size and density",
+   "purpose": "Make reading comfortable on any screen.",
+   "acceptance": [
+    "Settings offers Small/Medium/Large text and Comfortable/Compact density.",
+    "Choice syncs across devices via the account."
+   ],
+   "status": "planned",
+   "branch": "release/D13",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D14",
+   "planned_date": "2027-01-09",
+   "area": "Mobile",
+   "title": "Pull to refresh in lists",
+   "purpose": "Natural refresh gesture on phones.",
+   "acceptance": [
+    "History, Projects and Artifacts refresh on pull-down on touch devices.",
+    "Refresh shows a spinner and never duplicates items."
+   ],
+   "status": "planned",
+   "branch": "release/D14",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D15",
+   "planned_date": "2027-01-11",
+   "area": "Quality",
+   "title": "Offline banner and retry queue",
+   "purpose": "Clear behaviour when the connection drops.",
+   "acceptance": [
+    "An offline banner appears within 2 s of losing connectivity.",
+    "Messages typed offline are sent once when the connection returns, never twice."
+   ],
+   "status": "planned",
+   "branch": "release/D15",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D16",
+   "planned_date": "2027-01-13",
+   "area": "Chat",
+   "title": "Message timestamps on hover/tap",
+   "purpose": "Know when something was said.",
+   "acceptance": [
+    "Hover (desktop) or long-press (phone) shows the exact time of a message.",
+    "Times use the person's local time zone."
+   ],
+   "status": "planned",
+   "branch": "release/D16",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D17",
+   "planned_date": "2027-01-15",
+   "area": "Artifacts",
+   "title": "Artifact version history",
+   "purpose": "Go back to an earlier version of an artifact.",
+   "acceptance": [
+    "Each save creates a version",
+    "the artifact page lists versions with time.",
+    "Restoring a version creates a new version rather than deleting history."
+   ],
+   "status": "planned",
+   "branch": "release/D17",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D18",
+   "planned_date": "2027-01-17",
+   "area": "Work",
+   "title": "Approx Work task templates",
+   "purpose": "Start common tasks faster.",
+   "acceptance": [
+    "Assign a task offers 6+ templates (summarise, research brief, compare, plan, draft email, checklist).",
+    "Templates fill the task form and can be edited before starting."
+   ],
+   "status": "planned",
+   "branch": "release/D18",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D19",
+   "planned_date": "2027-01-19",
+   "area": "Code",
+   "title": "Approx Code: file tree search",
+   "purpose": "Find files in large repositories.",
+   "acceptance": [
+    "The code session file tree has a filter box that matches paths.",
+    "Results update as you type with no full reload."
+   ],
+   "status": "planned",
+   "branch": "release/D19",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D20",
+   "planned_date": "2027-01-21",
+   "area": "Education",
+   "title": "Flashcards from a chat",
+   "purpose": "Turn explanations into study cards.",
+   "acceptance": [
+    "\"Make flashcards\" creates a deck from the conversation.",
+    "Decks support flip, mark known, and shuffle."
+   ],
+   "status": "planned",
+   "branch": "release/D20",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D21",
+   "planned_date": "2027-01-23",
+   "area": "Chat",
+   "title": "Read aloud controls",
+   "purpose": "Listen to answers comfortably.",
+   "acceptance": [
+    "Read aloud supports pause/resume and speed from Voice settings.",
+    "Stops automatically when a new message starts."
+   ],
+   "status": "planned",
+   "branch": "release/D21",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D22",
+   "planned_date": "2027-01-25",
+   "area": "UX",
+   "title": "Command palette",
+   "purpose": "Jump anywhere by typing.",
+   "acceptance": [
+    "Ctrl/Cmd+K opens a palette listing pages, recent chats and actions.",
+    "Palette is reachable on phone from the drawer search."
+   ],
+   "status": "planned",
+   "branch": "release/D22",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D23",
+   "planned_date": "2027-01-27",
+   "area": "Settings",
+   "title": "Notification preferences per channel",
+   "purpose": "Choose email vs in-app for each notification type.",
+   "acceptance": [
+    "Each notification type has in-app and email switches.",
+    "Server respects the choice when sending."
+   ],
+   "status": "planned",
+   "branch": "release/D23",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D24",
+   "planned_date": "2027-01-29",
+   "area": "Performance",
+   "title": "Image upload compression",
+   "purpose": "Faster uploads on mobile data.",
+   "acceptance": [
+    "Images over 2 MB are resized client-side before upload with quality kept readable.",
+    "Original upload remains possible via an option."
+   ],
+   "status": "planned",
+   "branch": "release/D24",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D25",
+   "planned_date": "2027-01-31",
+   "area": "Files",
+   "title": "Drag and drop anywhere",
+   "purpose": "Attach files without hunting for the + button.",
+   "acceptance": [
+    "Dropping files anywhere on the chat page attaches them.",
+    "A drop overlay explains what will happen."
+   ],
+   "status": "planned",
+   "branch": "release/D25",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D26",
+   "planned_date": "2027-02-02",
+   "area": "Chat",
+   "title": "Suggested follow-ups",
+   "purpose": "Help people continue the conversation.",
+   "acceptance": [
+    "After a reply, up to 3 follow-up suggestions appear when the model provides them.",
+    "Tapping a suggestion fills the composer without sending."
+   ],
+   "status": "planned",
+   "branch": "release/D26",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D27",
+   "planned_date": "2027-02-04",
+   "area": "Accessibility",
+   "title": "Screen reader audit fixes",
+   "purpose": "Usable with TalkBack and NVDA.",
+   "acceptance": [
+    "Every interactive control has an accessible name.",
+    "Automated axe scan of main pages reports zero serious issues."
+   ],
+   "status": "planned",
+   "branch": "release/D27",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D28",
+   "planned_date": "2027-02-06",
+   "area": "Projects",
+   "title": "Move several chats to a project",
+   "purpose": "Organise faster.",
+   "acceptance": [
+    "History supports multi-select and \"Move to project\".",
+    "Moved chats keep their messages and history."
+   ],
+   "status": "planned",
+   "branch": "release/D28",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D29",
+   "planned_date": "2027-02-08",
+   "area": "Artifacts",
+   "title": "Share artifact as public link",
+   "purpose": "Share work with people outside Approx.",
+   "acceptance": [
+    "An artifact can be shared by link with view-only access.",
+    "Links can be revoked and stop working immediately."
+   ],
+   "status": "planned",
+   "branch": "release/D29",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D30",
+   "planned_date": "2027-02-10",
+   "area": "Security",
+   "title": "Session list with sign-out everywhere",
+   "purpose": "See and end active sessions.",
+   "acceptance": [
+    "Account security lists active sessions with device and last activity.",
+    "Signing out a session invalidates it on the server."
+   ],
+   "status": "planned",
+   "branch": "release/D30",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D31",
+   "planned_date": "2027-02-12",
+   "area": "Chat",
+   "title": "Conversation export to PDF",
+   "purpose": "Keep or send a clean copy of a chat.",
+   "acceptance": [
+    "Export offers Markdown and PDF.",
+    "PDF keeps code blocks and maths readable."
+   ],
+   "status": "planned",
+   "branch": "release/D31",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D32",
+   "planned_date": "2027-02-14",
+   "area": "Mobile",
+   "title": "Bottom sheet gestures",
+   "purpose": "Sheets feel native on phones.",
+   "acceptance": [
+    "Sheets can be dragged down to close.",
+    "Background content does not scroll while a sheet is open."
+   ],
+   "status": "planned",
+   "branch": "release/D32",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D33",
+   "planned_date": "2027-02-16",
+   "area": "Work",
+   "title": "Task progress notifications",
+   "purpose": "Know when a background task finishes.",
+   "acceptance": [
+    "Finished or failed tasks create an in-app notification with a link.",
+    "Optional email when enabled in Notifications."
+   ],
+   "status": "planned",
+   "branch": "release/D33",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D34",
+   "planned_date": "2027-02-18",
+   "area": "Code",
+   "title": "Approx Code: diff viewer improvements",
+   "purpose": "Review proposed changes clearly.",
+   "acceptance": [
+    "Diffs support unified and split views, with line numbers.",
+    "Large diffs collapse unchanged regions."
+   ],
+   "status": "planned",
+   "branch": "release/D34",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D35",
+   "planned_date": "2027-02-20",
+   "area": "Education",
+   "title": "Quiz mode with explanations",
+   "purpose": "Practise with feedback.",
+   "acceptance": [
+    "Quizzes show why an answer is right or wrong after each question.",
+    "Final score and missed questions are saved to the session."
+   ],
+   "status": "planned",
+   "branch": "release/D35",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D36",
+   "planned_date": "2027-02-22",
+   "area": "Performance",
+   "title": "Faster drawer and recents",
+   "purpose": "Instant navigation.",
+   "acceptance": [
+    "Recents render from cache instantly and refresh in the background.",
+    "Drawer opens in under 100 ms on a mid-range phone."
+   ],
+   "status": "planned",
+   "branch": "release/D36",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D37",
+   "planned_date": "2027-02-24",
+   "area": "Settings",
+   "title": "Data export self-service status",
+   "purpose": "Know when an export is ready.",
+   "acceptance": [
+    "Export requests show status (queued, ready, expired).",
+    "Ready exports download from Settings for 7 days."
+   ],
+   "status": "planned",
+   "branch": "release/D37",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D38",
+   "planned_date": "2027-02-26",
+   "area": "UX",
+   "title": "Undo for archive and delete",
+   "purpose": "Recover from mistakes.",
+   "acceptance": [
+    "Archive and move-to-trash show a toast with Undo for 6 seconds.",
+    "Undo restores the item exactly."
+   ],
+   "status": "planned",
+   "branch": "release/D38",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D39",
+   "planned_date": "2027-02-28",
+   "area": "Chat",
+   "title": "Conversation branching view",
+   "purpose": "See and switch between branches.",
+   "acceptance": [
+    "Branches made with Copy branch or edits are listed in Session details.",
+    "Switching branch opens that conversation."
+   ],
+   "status": "planned",
+   "branch": "release/D39",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D40",
+   "planned_date": "2027-03-02",
+   "area": "Files",
+   "title": "Paste images from clipboard",
+   "purpose": "Attach screenshots instantly.",
+   "acceptance": [
+    "Pasting an image into the composer attaches it.",
+    "Works on desktop browsers and Android where supported."
+   ],
+   "status": "planned",
+   "branch": "release/D40",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D41",
+   "planned_date": "2027-03-04",
+   "area": "Quality",
+   "title": "Client error reporting",
+   "purpose": "Find and fix UI errors quickly.",
+   "acceptance": [
+    "Uncaught UI errors are reported to the admin panel without personal message content.",
+    "Admin can see counts by page and version."
+   ],
+   "status": "planned",
+   "branch": "release/D41",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D42",
+   "planned_date": "2027-03-06",
+   "area": "AI",
+   "title": "Smart chat titles",
+   "purpose": "Find chats by meaningful names.",
+   "acceptance": [
+    "New chats get a short descriptive title after the first reply.",
+    "People can still rename",
+    "manual titles are never overwritten."
+   ],
+   "status": "planned",
+   "branch": "release/D42",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D43",
+   "planned_date": "2027-03-08",
+   "area": "Projects",
+   "title": "Project activity feed",
+   "purpose": "See what happened in a project.",
+   "acceptance": [
+    "The project page shows recent chats, files and artifacts in time order.",
+    "Feed is paginated and loads quickly."
+   ],
+   "status": "planned",
+   "branch": "release/D43",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D44",
+   "planned_date": "2027-03-10",
+   "area": "Artifacts",
+   "title": "Artifact templates gallery",
+   "purpose": "Start documents, slides and sheets faster.",
+   "acceptance": [
+    "Create artifact offers templates by type.",
+    "Each template creates an editable artifact."
+   ],
+   "status": "planned",
+   "branch": "release/D44",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D45",
+   "planned_date": "2027-03-12",
+   "area": "Accessibility",
+   "title": "Reduced-motion mode",
+   "purpose": "Comfort for motion-sensitive people.",
+   "acceptance": [
+    "Animations respect the OS reduced-motion setting.",
+    "A Settings switch can force reduced motion."
+   ],
+   "status": "planned",
+   "branch": "release/D45",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D46",
+   "planned_date": "2027-03-14",
+   "area": "Mobile",
+   "title": "Android share target",
+   "purpose": "Send text and files from other apps into Approx.",
+   "acceptance": [
+    "Sharing text or a file to Approx opens a new chat with it attached.",
+    "Works in the installed PWA/Android app."
+   ],
+   "status": "planned",
+   "branch": "release/D46",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D47",
+   "planned_date": "2027-03-16",
+   "area": "Chat",
+   "title": "Message reactions for feedback",
+   "purpose": "Quick feedback beyond thumbs.",
+   "acceptance": [
+    "Answers can be marked \"Helpful\", \"Needs sources\", \"Too long\".",
+    "Feedback is stored and visible in admin quality reports."
+   ],
+   "status": "planned",
+   "branch": "release/D47",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D48",
+   "planned_date": "2027-03-18",
+   "area": "Work",
+   "title": "Scheduled task run history",
+   "purpose": "Trust recurring tasks.",
+   "acceptance": [
+    "Each scheduled task shows its last 20 runs with status and output link.",
+    "Failed runs show the error message."
+   ],
+   "status": "planned",
+   "branch": "release/D48",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D49",
+   "planned_date": "2027-03-20",
+   "area": "Code",
+   "title": "Approx Code: run tests button",
+   "purpose": "Check changes before applying.",
+   "acceptance": [
+    "Code sessions with a test command can run it and show output.",
+    "Long runs stream output and can be cancelled."
+   ],
+   "status": "planned",
+   "branch": "release/D49",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D50",
+   "planned_date": "2027-03-22",
+   "area": "Education",
+   "title": "Study plan generator",
+   "purpose": "Plan learning over weeks.",
+   "acceptance": [
+    "Education can create a dated study plan from a goal.",
+    "Plan items can be marked done and appear on the education home."
+   ],
+   "status": "planned",
+   "branch": "release/D50",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D51",
+   "planned_date": "2027-03-24",
+   "area": "Performance",
+   "title": "Bundle splitting for rarely used pages",
+   "purpose": "Lighter first load.",
+   "acceptance": [
+    "Admin-only, Docs and Code editors load only when opened.",
+    "Initial JS transferred reduced by at least 20%."
+   ],
+   "status": "planned",
+   "branch": "release/D51",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D52",
+   "planned_date": "2027-03-26",
+   "area": "Settings",
+   "title": "Default model and mode per workspace",
+   "purpose": "Fewer clicks for regular work.",
+   "acceptance": [
+    "Chat, Code and Education can each have a default model and mode.",
+    "New sessions use the workspace default."
+   ],
+   "status": "planned",
+   "branch": "release/D52",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D53",
+   "planned_date": "2027-03-28",
+   "area": "UX",
+   "title": "Onboarding tour for new accounts",
+   "purpose": "Help new people find key features.",
+   "acceptance": [
+    "First sign-in offers a skippable 4-step tour.",
+    "The tour never repeats once skipped or finished."
+   ],
+   "status": "planned",
+   "branch": "release/D53",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D54",
+   "planned_date": "2027-03-30",
+   "area": "Chat",
+   "title": "Long reply navigation",
+   "purpose": "Move through long answers.",
+   "acceptance": [
+    "Answers with headings get a mini table of contents.",
+    "Jump-to-top and jump-to-latest buttons appear in long chats."
+   ],
+   "status": "planned",
+   "branch": "release/D54",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D55",
+   "planned_date": "2027-04-01",
+   "area": "Files",
+   "title": "File library page",
+   "purpose": "One place for all uploaded files.",
+   "acceptance": [
+    "A Files page lists uploads with type filter and search.",
+    "Files can be deleted, which removes them from new context."
+   ],
+   "status": "planned",
+   "branch": "release/D55",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D56",
+   "planned_date": "2027-04-03",
+   "area": "Security",
+   "title": "Two-step verification reminders",
+   "purpose": "Encourage account protection.",
+   "acceptance": [
+    "Accounts without 2-step verification see a dismissible reminder in Settings.",
+    "Reminder never blocks use of the app."
+   ],
+   "status": "planned",
+   "branch": "release/D56",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D57",
+   "planned_date": "2027-04-05",
+   "area": "AI",
+   "title": "Summarise this chat",
+   "purpose": "Catch up on long conversations.",
+   "acceptance": [
+    "Session menu offers \"Summarise\" that produces a short summary message.",
+    "Summary is clearly marked and can be copied."
+   ],
+   "status": "planned",
+   "branch": "release/D57",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D58",
+   "planned_date": "2027-04-07",
+   "area": "Projects",
+   "title": "Project sharing with teammates",
+   "purpose": "Collaborate on a project.",
+   "acceptance": [
+    "Owners can invite by email with view or edit access.",
+    "Access can be revoked",
+    "invitations expire after 14 days."
+   ],
+   "status": "planned",
+   "branch": "release/D58",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D59",
+   "planned_date": "2027-04-09",
+   "area": "Artifacts",
+   "title": "Artifact comments",
+   "purpose": "Discuss changes on an artifact.",
+   "acceptance": [
+    "People with access can add comments anchored to the artifact.",
+    "Comment authors and times are shown."
+   ],
+   "status": "planned",
+   "branch": "release/D59",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D60",
+   "planned_date": "2027-04-11",
+   "area": "Accessibility",
+   "title": "High-contrast theme",
+   "purpose": "Readable for low-vision people.",
+   "acceptance": [
+    "A high-contrast theme meets WCAG AA contrast on all main pages.",
+    "Theme choice syncs across devices."
+   ],
+   "status": "planned",
+   "branch": "release/D60",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D61",
+   "planned_date": "2027-04-13",
+   "area": "Mobile",
+   "title": "Haptic feedback consistency",
+   "purpose": "Tactile confirmation on phones.",
+   "acceptance": [
+    "Send, pin, archive and errors use haptics when enabled.",
+    "Haptics never fire when the setting is off."
+   ],
+   "status": "planned",
+   "branch": "release/D61",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D62",
+   "planned_date": "2027-04-15",
+   "area": "Chat",
+   "title": "Draft persistence per chat",
+   "purpose": "Never lose a half-typed message.",
+   "acceptance": [
+    "Unsent text is kept per chat across navigation and reloads on the same device.",
+    "Drafts clear after sending."
+   ],
+   "status": "planned",
+   "branch": "release/D62",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D63",
+   "planned_date": "2027-04-17",
+   "area": "Work",
+   "title": "Research reports with sources panel",
+   "purpose": "Trust research answers.",
+   "acceptance": [
+    "Research replies show a sources panel with titles and links.",
+    "Each claim with a citation links to its source."
+   ],
+   "status": "planned",
+   "branch": "release/D63",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D64",
+   "planned_date": "2027-04-19",
+   "area": "Code",
+   "title": "Approx Code: branch switcher",
+   "purpose": "Work on different branches.",
+   "acceptance": [
+    "Code sessions show the current branch and can switch to existing ones.",
+    "Switching updates the file tree."
+   ],
+   "status": "planned",
+   "branch": "release/D64",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D65",
+   "planned_date": "2027-04-21",
+   "area": "Education",
+   "title": "Progress dashboard",
+   "purpose": "See learning progress.",
+   "acceptance": [
+    "Education home shows quizzes taken, scores and streaks.",
+    "Data comes from saved sessions, not estimates."
+   ],
+   "status": "planned",
+   "branch": "release/D65",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D66",
+   "planned_date": "2027-04-23",
+   "area": "Performance",
+   "title": "API response caching for model list and settings",
+   "purpose": "Fewer repeated requests.",
+   "acceptance": [
+    "Model list and settings are cached with revalidation.",
+    "Changes made in another tab appear within 30 s."
+   ],
+   "status": "planned",
+   "branch": "release/D66",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D67",
+   "planned_date": "2027-04-25",
+   "area": "Settings",
+   "title": "Language for the interface",
+   "purpose": "Use Approx in English or Urdu.",
+   "acceptance": [
+    "Settings switches interface language between English and Urdu.",
+    "All main pages have complete translations, with no mixed strings."
+   ],
+   "status": "planned",
+   "branch": "release/D67",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D68",
+   "planned_date": "2027-04-27",
+   "area": "UX",
+   "title": "Toast and error message consistency",
+   "purpose": "Clear, consistent messages.",
+   "acceptance": [
+    "All errors use the same toast style with a plain-language message.",
+    "No raw error codes are shown to people."
+   ],
+   "status": "planned",
+   "branch": "release/D68",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D69",
+   "planned_date": "2027-04-29",
+   "area": "Chat",
+   "title": "Mention a project or file with @",
+   "purpose": "Bring context in quickly.",
+   "acceptance": [
+    "Typing @ in the composer lists projects and recent files.",
+    "Selecting one attaches it as context for that message."
+   ],
+   "status": "planned",
+   "branch": "release/D69",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D70",
+   "planned_date": "2027-05-01",
+   "area": "Files",
+   "title": "Large file upload progress",
+   "purpose": "Know an upload is working.",
+   "acceptance": [
+    "Uploads show progress and can be cancelled.",
+    "Failed uploads offer retry."
+   ],
+   "status": "planned",
+   "branch": "release/D70",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D71",
+   "planned_date": "2027-05-03",
+   "area": "Security",
+   "title": "Login alerts settings",
+   "purpose": "Control security emails.",
+   "acceptance": [
+    "Security notifications can be sent to email and listed in-app.",
+    "People can see the last 20 sign-ins."
+   ],
+   "status": "planned",
+   "branch": "release/D71",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D72",
+   "planned_date": "2027-05-05",
+   "area": "AI",
+   "title": "Explain selected text",
+   "purpose": "Get help with part of an answer.",
+   "acceptance": [
+    "Selecting text in an answer offers \"Explain\" and \"Ask about this\".",
+    "The new question quotes the selection."
+   ],
+   "status": "planned",
+   "branch": "release/D72",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D73",
+   "planned_date": "2027-05-07",
+   "area": "Projects",
+   "title": "Project archive",
+   "purpose": "Tidy up finished projects.",
+   "acceptance": [
+    "Projects can be archived and restored.",
+    "Archived projects are hidden from pickers but keep their chats."
+   ],
+   "status": "planned",
+   "branch": "release/D73",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D74",
+   "planned_date": "2027-05-09",
+   "area": "Artifacts",
+   "title": "Export artifacts to DOCX/PDF/PPTX",
+   "purpose": "Use work in other tools.",
+   "acceptance": [
+    "Documents export to DOCX and PDF",
+    "slides to PPTX and PDF.",
+    "Exports keep headings, lists and images."
+   ],
+   "status": "planned",
+   "branch": "release/D74",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D75",
+   "planned_date": "2027-05-11",
+   "area": "Accessibility",
+   "title": "Focus management audit",
+   "purpose": "Keyboard users never get lost.",
+   "acceptance": [
+    "Opening and closing sheets and dialogs returns focus correctly.",
+    "Visible focus ring on every control."
+   ],
+   "status": "planned",
+   "branch": "release/D75",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D76",
+   "planned_date": "2027-05-13",
+   "area": "Mobile",
+   "title": "Compact composer on small screens",
+   "purpose": "More room for the conversation.",
+   "acceptance": [
+    "On screens under 380 px the composer collapses secondary controls into +.",
+    "All actions remain reachable."
+   ],
+   "status": "planned",
+   "branch": "release/D76",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D77",
+   "planned_date": "2027-05-15",
+   "area": "Chat",
+   "title": "Code block run in sandbox (JS)",
+   "purpose": "Try small snippets.",
+   "acceptance": [
+    "JavaScript code blocks can be run in an isolated sandbox with output shown.",
+    "Sandboxed code has no network or storage access."
+   ],
+   "status": "planned",
+   "branch": "release/D77",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D78",
+   "planned_date": "2027-05-17",
+   "area": "Work",
+   "title": "Task handoff between chat and Work",
+   "purpose": "Continue a task where it fits best.",
+   "acceptance": [
+    "A chat can be turned into a Work task and back.",
+    "Context and attachments carry over."
+   ],
+   "status": "planned",
+   "branch": "release/D78",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D79",
+   "planned_date": "2027-05-19",
+   "area": "Code",
+   "title": "Approx Code: inline AI edit",
+   "purpose": "Change a selection with an instruction.",
+   "acceptance": [
+    "Selecting code offers \"Edit with Approx\" producing a diff to accept or reject.",
+    "Rejected edits leave the file unchanged."
+   ],
+   "status": "planned",
+   "branch": "release/D79",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D80",
+   "planned_date": "2027-05-21",
+   "area": "Education",
+   "title": "Explain like I'm new mode",
+   "purpose": "Adapt explanations.",
+   "acceptance": [
+    "Education offers explanation levels (simple, standard, exam).",
+    "The level persists per session."
+   ],
+   "status": "planned",
+   "branch": "release/D80",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D81",
+   "planned_date": "2027-05-23",
+   "area": "Performance",
+   "title": "Image lazy loading and sizing",
+   "purpose": "Faster pages with images.",
+   "acceptance": [
+    "Images load lazily with fixed dimensions to avoid layout shift.",
+    "CLS on chat pages below 0.1."
+   ],
+   "status": "planned",
+   "branch": "release/D81",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D82",
+   "planned_date": "2027-05-25",
+   "area": "Settings",
+   "title": "Import settings and memories",
+   "purpose": "Move preferences from a file.",
+   "acceptance": [
+    "Settings can import a JSON export of instructions and memories.",
+    "Import previews changes before saving."
+   ],
+   "status": "planned",
+   "branch": "release/D82",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D83",
+   "planned_date": "2027-05-27",
+   "area": "UX",
+   "title": "Breadcrumbs in deep pages",
+   "purpose": "Know where you are.",
+   "acceptance": [
+    "Settings sub-pages, projects and artifacts show a breadcrumb or back path.",
+    "Back always returns to the previous logical page."
+   ],
+   "status": "planned",
+   "branch": "release/D83",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D84",
+   "planned_date": "2027-05-29",
+   "area": "Chat",
+   "title": "Voice input improvements",
+   "purpose": "Dictate reliably.",
+   "acceptance": [
+    "Dictation shows live words and a clear stop control.",
+    "Dictation language follows Voice settings."
+   ],
+   "status": "planned",
+   "branch": "release/D84",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D85",
+   "planned_date": "2027-05-31",
+   "area": "Files",
+   "title": "Spreadsheet preview",
+   "purpose": "Read CSV/XLSX files in Approx.",
+   "acceptance": [
+    "CSV and XLSX attachments preview as tables with sticky headers.",
+    "Large sheets paginate."
+   ],
+   "status": "planned",
+   "branch": "release/D85",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D86",
+   "planned_date": "2027-06-02",
+   "area": "Security",
+   "title": "Content Security Policy tightening",
+   "purpose": "Reduce injection risk.",
+   "acceptance": [
+    "CSP blocks inline scripts except hashed ones.",
+    "No page breaks under the new policy."
+   ],
+   "status": "planned",
+   "branch": "release/D86",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D87",
+   "planned_date": "2027-06-04",
+   "area": "AI",
+   "title": "Memory suggestions",
+   "purpose": "Remember useful facts with consent.",
+   "acceptance": [
+    "Approx can suggest saving a memory",
+    "nothing is saved without confirmation.",
+    "Suggestions respect the memory switch."
+   ],
+   "status": "planned",
+   "branch": "release/D87",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D88",
+   "planned_date": "2027-06-06",
+   "area": "Projects",
+   "title": "Project templates",
+   "purpose": "Start structured projects.",
+   "acceptance": [
+    "New project offers templates (study, product launch, research).",
+    "Templates create instructions and starter files."
+   ],
+   "status": "planned",
+   "branch": "release/D88",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D89",
+   "planned_date": "2027-06-08",
+   "area": "Artifacts",
+   "title": "Artifact search",
+   "purpose": "Find artifacts quickly.",
+   "acceptance": [
+    "Artifacts page search matches titles and content.",
+    "Results highlight matches."
+   ],
+   "status": "planned",
+   "branch": "release/D89",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D90",
+   "planned_date": "2027-06-10",
+   "area": "Accessibility",
+   "title": "Captions for voice replies",
+   "purpose": "Follow voice replies in noisy places.",
+   "acceptance": [
+    "Voice mode shows live captions of spoken replies.",
+    "Captions can be turned off in Voice settings."
+   ],
+   "status": "planned",
+   "branch": "release/D90",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D91",
+   "planned_date": "2027-06-12",
+   "area": "Mobile",
+   "title": "Landscape layout for tablets",
+   "purpose": "Use space well on tablets.",
+   "acceptance": [
+    "At widths 768–1100 px the drawer can stay open beside the chat.",
+    "No horizontal overflow on any page."
+   ],
+   "status": "planned",
+   "branch": "release/D91",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D92",
+   "planned_date": "2027-06-14",
+   "area": "Chat",
+   "title": "Conversation folders in History",
+   "purpose": "Organise without projects.",
+   "acceptance": [
+    "History supports simple labels to group chats.",
+    "Labels can be filtered and renamed."
+   ],
+   "status": "planned",
+   "branch": "release/D92",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D93",
+   "planned_date": "2027-06-16",
+   "area": "Work",
+   "title": "Approval step for sensitive tasks",
+   "purpose": "Stay in control of actions.",
+   "acceptance": [
+    "Tasks that send email or change files ask for approval first.",
+    "The approval record is kept with the task."
+   ],
+   "status": "planned",
+   "branch": "release/D93",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D94",
+   "planned_date": "2027-06-18",
+   "area": "Code",
+   "title": "Approx Code: terminal output viewer",
+   "purpose": "Readable command output.",
+   "acceptance": [
+    "Command output keeps colours and can be searched.",
+    "Very long output is virtualised."
+   ],
+   "status": "planned",
+   "branch": "release/D94",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D95",
+   "planned_date": "2027-06-20",
+   "area": "Education",
+   "title": "Practice from your own files",
+   "purpose": "Study from your material.",
+   "acceptance": [
+    "Quizzes and flashcards can be generated from uploaded files.",
+    "Each question cites where it came from."
+   ],
+   "status": "planned",
+   "branch": "release/D95",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D96",
+   "planned_date": "2027-06-22",
+   "area": "Performance",
+   "title": "Server-side pagination for History",
+   "purpose": "History stays fast as it grows.",
+   "acceptance": [
+    "History loads 50 items per page with infinite scroll.",
+    "Search works across all pages server-side."
+   ],
+   "status": "planned",
+   "branch": "release/D96",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D97",
+   "planned_date": "2027-06-24",
+   "area": "Settings",
+   "title": "Per-chat model memory opt-out",
+   "purpose": "Keep some chats out of memory.",
+   "acceptance": [
+    "A chat can be marked \"Don't use memory\".",
+    "Replies in that chat ignore saved memories."
+   ],
+   "status": "planned",
+   "branch": "release/D97",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D98",
+   "planned_date": "2027-06-26",
+   "area": "UX",
+   "title": "Unified search page",
+   "purpose": "Search chats, projects, files and artifacts at once.",
+   "acceptance": [
+    "One search shows grouped results across types.",
+    "Results open the right page."
+   ],
+   "status": "planned",
+   "branch": "release/D98",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D99",
+   "planned_date": "2027-06-28",
+   "area": "Chat",
+   "title": "Pin messages inside a chat",
+   "purpose": "Keep key answers visible.",
+   "acceptance": [
+    "Messages can be pinned within a chat and listed in Session details.",
+    "Unpinning removes them from the list."
+   ],
+   "status": "planned",
+   "branch": "release/D99",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D100",
+   "planned_date": "2027-06-30",
+   "area": "Files",
+   "title": "Image editing basics",
+   "purpose": "Crop and annotate before sending.",
+   "acceptance": [
+    "Attached images can be cropped and annotated with arrows/text.",
+    "The edited copy is uploaded",
+    "the original stays unchanged."
+   ],
+   "status": "planned",
+   "branch": "release/D100",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D101",
+   "planned_date": "2027-07-02",
+   "area": "Security",
+   "title": "Admin audit log viewer improvements",
+   "purpose": "Trace admin actions.",
+   "acceptance": [
+    "Admin audit log filters by admin, action and date.",
+    "Entries cannot be edited from the UI."
+   ],
+   "status": "planned",
+   "branch": "release/D101",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D102",
+   "planned_date": "2027-07-04",
+   "area": "AI",
+   "title": "Tone presets",
+   "purpose": "Quickly change writing style.",
+   "acceptance": [
+    "Composer offers tone presets (concise, formal, friendly, detailed).",
+    "The preset applies to the next reply only unless pinned."
+   ],
+   "status": "planned",
+   "branch": "release/D102",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D103",
+   "planned_date": "2027-07-06",
+   "area": "Projects",
+   "title": "Project-level model default",
+   "purpose": "Consistent answers in a project.",
+   "acceptance": [
+    "A project can set its default model and mode.",
+    "New chats in the project use it."
+   ],
+   "status": "planned",
+   "branch": "release/D103",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D104",
+   "planned_date": "2027-07-08",
+   "area": "Artifacts",
+   "title": "Diagrams artifact type",
+   "purpose": "Create flowcharts from text.",
+   "acceptance": [
+    "Approx can produce diagram artifacts rendered as SVG.",
+    "Diagrams are editable as text and export to PNG/SVG."
+   ],
+   "status": "planned",
+   "branch": "release/D104",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D105",
+   "planned_date": "2027-07-10",
+   "area": "Accessibility",
+   "title": "Text spacing compatibility",
+   "purpose": "Works with custom text spacing.",
+   "acceptance": [
+    "Pages stay usable with WCAG 1.4.12 text spacing overrides.",
+    "No clipped text in main pages."
+   ],
+   "status": "planned",
+   "branch": "release/D105",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D106",
+   "planned_date": "2027-07-12",
+   "area": "Mobile",
+   "title": "App shortcuts",
+   "purpose": "Jump straight in from the home screen.",
+   "acceptance": [
+    "Long-press the app icon offers New chat, Voice and Scheduled.",
+    "Each shortcut opens the right page."
+   ],
+   "status": "planned",
+   "branch": "release/D106",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D107",
+   "planned_date": "2027-07-14",
+   "area": "Chat",
+   "title": "Stop and continue generation",
+   "purpose": "Finish cut-off answers.",
+   "acceptance": [
+    "After stopping, a Continue button resumes the answer.",
+    "Continuing appends rather than replacing."
+   ],
+   "status": "planned",
+   "branch": "release/D107",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D108",
+   "planned_date": "2027-07-16",
+   "area": "Work",
+   "title": "Weekly digest",
+   "purpose": "Know what Approx did for you.",
+   "acceptance": [
+    "Optional weekly in-app digest of tasks, scheduled runs and artifacts.",
+    "Email copy only when enabled."
+   ],
+   "status": "planned",
+   "branch": "release/D108",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D109",
+   "planned_date": "2027-07-18",
+   "area": "Code",
+   "title": "Approx Code: PR summary drafts",
+   "purpose": "Explain changes for reviewers.",
+   "acceptance": [
+    "Code sessions can draft a pull-request description from the diff.",
+    "The draft is editable and never posted automatically."
+   ],
+   "status": "planned",
+   "branch": "release/D109",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D110",
+   "planned_date": "2027-07-20",
+   "area": "Education",
+   "title": "Timed exam practice",
+   "purpose": "Prepare for real exams.",
+   "acceptance": [
+    "Quizzes can run in timed mode with a countdown.",
+    "Results show time per question."
+   ],
+   "status": "planned",
+   "branch": "release/D110",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D111",
+   "planned_date": "2027-07-22",
+   "area": "Performance",
+   "title": "Reduce chat streaming CPU",
+   "purpose": "Smooth streaming on low-end phones.",
+   "acceptance": [
+    "Markdown during streaming re-renders at most every 50 ms.",
+    "No dropped frames on a 4-year-old Android phone in testing."
+   ],
+   "status": "planned",
+   "branch": "release/D111",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D112",
+   "planned_date": "2027-07-24",
+   "area": "Settings",
+   "title": "Delete individual memories in bulk",
+   "purpose": "Manage memory easily.",
+   "acceptance": [
+    "Personalization supports selecting and deleting several memories.",
+    "Deletion is confirmed and immediate."
+   ],
+   "status": "planned",
+   "branch": "release/D112",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D113",
+   "planned_date": "2027-07-26",
+   "area": "UX",
+   "title": "Consistent date and time formatting",
+   "purpose": "Clear times everywhere.",
+   "acceptance": [
+    "All dates use relative times for recent items and full dates on hover.",
+    "Formatting respects locale."
+   ],
+   "status": "planned",
+   "branch": "release/D113",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D114",
+   "planned_date": "2027-07-28",
+   "area": "Chat",
+   "title": "Inline citations hover cards",
+   "purpose": "Check sources without leaving.",
+   "acceptance": [
+    "Hovering or tapping a citation shows the source title and snippet.",
+    "Opens the source in a new tab on request."
+   ],
+   "status": "planned",
+   "branch": "release/D114",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D115",
+   "planned_date": "2027-07-30",
+   "area": "Files",
+   "title": "Folder upload",
+   "purpose": "Bring whole folders into a project.",
+   "acceptance": [
+    "Desktop browsers can upload a folder into a project with structure kept.",
+    "Unsupported files are listed and skipped."
+   ],
+   "status": "planned",
+   "branch": "release/D115",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D116",
+   "planned_date": "2027-08-01",
+   "area": "Security",
+   "title": "Rate-limit feedback in UI",
+   "purpose": "Understand limits.",
+   "acceptance": [
+    "When a limit is hit, the UI shows when it resets.",
+    "No silent failures."
+   ],
+   "status": "planned",
+   "branch": "release/D116",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D117",
+   "planned_date": "2027-08-03",
+   "area": "AI",
+   "title": "Compare two answers side by side",
+   "purpose": "Pick the better answer.",
+   "acceptance": [
+    "Regenerated answers can be compared side by side.",
+    "Choosing one keeps it as the active answer."
+   ],
+   "status": "planned",
+   "branch": "release/D117",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D118",
+   "planned_date": "2027-08-05",
+   "area": "Projects",
+   "title": "Project dashboard cards",
+   "purpose": "Overview of each project.",
+   "acceptance": [
+    "Projects page shows cards with last activity, chat count and files.",
+    "Cards load from one request."
+   ],
+   "status": "planned",
+   "branch": "release/D118",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D119",
+   "planned_date": "2027-08-07",
+   "area": "Artifacts",
+   "title": "Collaborative editing indicators",
+   "purpose": "Avoid overwriting others' changes.",
+   "acceptance": [
+    "When two people edit an artifact, both see who else is editing.",
+    "Saving warns about newer changes."
+   ],
+   "status": "planned",
+   "branch": "release/D119",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D120",
+   "planned_date": "2027-08-09",
+   "area": "Accessibility",
+   "title": "Accessible charts",
+   "purpose": "Charts readable by everyone.",
+   "acceptance": [
+    "Charts in artifacts include text summaries and data tables.",
+    "Colours are distinguishable for colour-blind people."
+   ],
+   "status": "planned",
+   "branch": "release/D120",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D121",
+   "planned_date": "2027-08-11",
+   "area": "Mobile",
+   "title": "Install prompt and update notice",
+   "purpose": "Keep the app current.",
+   "acceptance": [
+    "The PWA shows an install prompt once and an \"Update available\" notice after deploys.",
+    "Updating reloads without losing drafts."
+   ],
+   "status": "planned",
+   "branch": "release/D121",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D122",
+   "planned_date": "2027-08-13",
+   "area": "Chat",
+   "title": "Conversation statistics",
+   "purpose": "Understand your usage per chat.",
+   "acceptance": [
+    "Session details shows message counts and reported tokens over time.",
+    "Numbers come from the server."
+   ],
+   "status": "planned",
+   "branch": "release/D122",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D123",
+   "planned_date": "2027-08-15",
+   "area": "Work",
+   "title": "Email drafting with approval",
+   "purpose": "Write emails faster with control.",
+   "acceptance": [
+    "Approx drafts emails from a task",
+    "sending requires explicit approval.",
+    "Drafts are saved even if not sent."
+   ],
+   "status": "planned",
+   "branch": "release/D123",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D124",
+   "planned_date": "2027-08-17",
+   "area": "Code",
+   "title": "Approx Code: environment health check",
+   "purpose": "Know a code environment works.",
+   "acceptance": [
+    "Code environments show a health check (tools installed, repo reachable).",
+    "Failures show the fix."
+   ],
+   "status": "planned",
+   "branch": "release/D124",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D125",
+   "planned_date": "2027-08-19",
+   "area": "Education",
+   "title": "Teacher sharing of quizzes",
+   "purpose": "Share practice sets.",
+   "acceptance": [
+    "A quiz can be shared by link for others to take.",
+    "Results are private to each taker."
+   ],
+   "status": "planned",
+   "branch": "release/D125",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D126",
+   "planned_date": "2027-08-21",
+   "area": "Performance",
+   "title": "Database query timing in admin",
+   "purpose": "Spot slow features.",
+   "acceptance": [
+    "Admin API Health shows p95 time per main endpoint.",
+    "Data comes from real requests only."
+   ],
+   "status": "planned",
+   "branch": "release/D126",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D127",
+   "planned_date": "2027-08-23",
+   "area": "Settings",
+   "title": "Keyboard layout friendly shortcuts",
+   "purpose": "Shortcuts work on all keyboards.",
+   "acceptance": [
+    "Shortcuts use key codes that work on non-US layouts.",
+    "Shortcuts can be turned off."
+   ],
+   "status": "planned",
+   "branch": "release/D127",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D128",
+   "planned_date": "2027-08-25",
+   "area": "UX",
+   "title": "Skeleton loaders everywhere",
+   "purpose": "No blank flashes.",
+   "acceptance": [
+    "Every list page shows skeletons while loading.",
+    "Skeleton layout matches the final layout."
+   ],
+   "status": "planned",
+   "branch": "release/D128",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D129",
+   "planned_date": "2027-08-27",
+   "area": "Chat",
+   "title": "Math and table rendering polish",
+   "purpose": "Readable technical answers.",
+   "acceptance": [
+    "Tables scroll horizontally inside the bubble on phones.",
+    "Inline and block maths align with text."
+   ],
+   "status": "planned",
+   "branch": "release/D129",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D130",
+   "planned_date": "2027-08-29",
+   "area": "Files",
+   "title": "Duplicate upload detection",
+   "purpose": "Avoid storing the same file twice.",
+   "acceptance": [
+    "Uploading an identical file reuses the stored copy.",
+    "The person is told the file was already uploaded."
+   ],
+   "status": "planned",
+   "branch": "release/D130",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D131",
+   "planned_date": "2027-08-31",
+   "area": "Security",
+   "title": "Privacy dashboard",
+   "purpose": "See what data Approx holds.",
+   "acceptance": [
+    "Privacy shows counts of chats, files, memories and exports.",
+    "Each item links to where it can be managed or deleted."
+   ],
+   "status": "planned",
+   "branch": "release/D131",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D132",
+   "planned_date": "2027-09-02",
+   "area": "AI",
+   "title": "Auto-detect language of replies",
+   "purpose": "Answer in the person's language.",
+   "acceptance": [
+    "Replies follow the language of the question unless settings say otherwise.",
+    "Urdu and Roman Urdu are recognised."
+   ],
+   "status": "planned",
+   "branch": "release/D132",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D133",
+   "planned_date": "2027-09-04",
+   "area": "Projects",
+   "title": "Project search",
+   "purpose": "Find text inside a project.",
+   "acceptance": [
+    "Search inside a project covers its chats and files.",
+    "Results open at the matching message."
+   ],
+   "status": "planned",
+   "branch": "release/D133",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D134",
+   "planned_date": "2027-09-06",
+   "area": "Artifacts",
+   "title": "Slides presenter mode",
+   "purpose": "Present directly from Approx.",
+   "acceptance": [
+    "Slides artifacts open in full-screen presenter mode with notes.",
+    "Keyboard and swipe navigation work."
+   ],
+   "status": "planned",
+   "branch": "release/D134",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D135",
+   "planned_date": "2027-09-08",
+   "area": "Accessibility",
+   "title": "Voice control labels",
+   "purpose": "Work with voice access tools.",
+   "acceptance": [
+    "Visible labels match accessible names on all buttons.",
+    "Icon-only buttons have tooltips."
+   ],
+   "status": "planned",
+   "branch": "release/D135",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D136",
+   "planned_date": "2027-09-10",
+   "area": "Mobile",
+   "title": "Gesture to open drawer",
+   "purpose": "Faster navigation on phones.",
+   "acceptance": [
+    "Swiping from the left edge opens the drawer.",
+    "The gesture does not conflict with browser back gestures."
+   ],
+   "status": "planned",
+   "branch": "release/D136",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D137",
+   "planned_date": "2027-09-12",
+   "area": "Chat",
+   "title": "Templates for prompts",
+   "purpose": "Reuse prompts you write often.",
+   "acceptance": [
+    "People can save prompts as templates and insert them from +.",
+    "Templates sync across devices."
+   ],
+   "status": "planned",
+   "branch": "release/D137",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D138",
+   "planned_date": "2027-09-14",
+   "area": "Work",
+   "title": "Calendar-aware scheduling",
+   "purpose": "Schedule tasks around availability.",
+   "acceptance": [
+    "Scheduled tasks can skip weekends or chosen days.",
+    "Next run time is shown correctly in the person's time zone."
+   ],
+   "status": "planned",
+   "branch": "release/D138",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D139",
+   "planned_date": "2027-09-16",
+   "area": "Code",
+   "title": "Approx Code: commit message suggestions",
+   "purpose": "Better commit history.",
+   "acceptance": [
+    "Suggested commit messages are generated from the diff.",
+    "People can edit before committing."
+   ],
+   "status": "planned",
+   "branch": "release/D139",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D140",
+   "planned_date": "2027-09-18",
+   "area": "Education",
+   "title": "Spaced repetition for flashcards",
+   "purpose": "Remember more with less time.",
+   "acceptance": [
+    "Flashcards schedule reviews using spaced repetition.",
+    "Due cards appear on the education home."
+   ],
+   "status": "planned",
+   "branch": "release/D140",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D141",
+   "planned_date": "2027-09-20",
+   "area": "Performance",
+   "title": "Cold start reduction",
+   "purpose": "Faster first response after idle.",
+   "acceptance": [
+    "Serverless cold start for /api/chats under 800 ms p95.",
+    "Measured from real production timings."
+   ],
+   "status": "planned",
+   "branch": "release/D141",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D142",
+   "planned_date": "2027-09-22",
+   "area": "Settings",
+   "title": "Theme scheduling",
+   "purpose": "Light by day, dark by night.",
+   "acceptance": [
+    "Theme can follow a schedule or the system.",
+    "Switching happens without reload."
+   ],
+   "status": "planned",
+   "branch": "release/D142",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D143",
+   "planned_date": "2027-09-24",
+   "area": "UX",
+   "title": "Help center inside the app",
+   "purpose": "Answers without leaving Approx.",
+   "acceptance": [
+    "Help and support lists searchable articles.",
+    "Each article has a working contact option."
+   ],
+   "status": "planned",
+   "branch": "release/D143",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D144",
+   "planned_date": "2027-09-26",
+   "area": "Chat",
+   "title": "Retry with web research",
+   "purpose": "Better answers on current topics.",
+   "acceptance": [
+    "A failed or uncertain answer offers \"Try with research\".",
+    "Research results include sources."
+   ],
+   "status": "planned",
+   "branch": "release/D144",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D145",
+   "planned_date": "2027-09-28",
+   "area": "Files",
+   "title": "OCR for scanned PDFs",
+   "purpose": "Use scanned documents as context.",
+   "acceptance": [
+    "Scanned PDFs are converted to text before use.",
+    "People are told when OCR was used."
+   ],
+   "status": "planned",
+   "branch": "release/D145",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D146",
+   "planned_date": "2027-09-30",
+   "area": "Security",
+   "title": "Session timeout settings",
+   "purpose": "Control idle sign-out.",
+   "acceptance": [
+    "Accounts can choose idle sign-out after 1 day, 7 days or 30 days.",
+    "The choice is enforced server-side."
+   ],
+   "status": "planned",
+   "branch": "release/D146",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D147",
+   "planned_date": "2027-10-02",
+   "area": "AI",
+   "title": "Agent run transparency",
+   "purpose": "See what an agent did.",
+   "acceptance": [
+    "Agent runs list each step, tool and result.",
+    "Sensitive values are masked."
+   ],
+   "status": "planned",
+   "branch": "release/D147",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D148",
+   "planned_date": "2027-10-04",
+   "area": "Projects",
+   "title": "Project export",
+   "purpose": "Take a project with you.",
+   "acceptance": [
+    "A project exports as a ZIP with chats (Markdown) and files.",
+    "Export is available for 7 days."
+   ],
+   "status": "planned",
+   "branch": "release/D148",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D149",
+   "planned_date": "2027-10-06",
+   "area": "Artifacts",
+   "title": "Spreadsheet formulas expansion",
+   "purpose": "More useful sheets.",
+   "acceptance": [
+    "Sheets support 20 more common functions.",
+    "Formulas recalculate correctly in tests."
+   ],
+   "status": "planned",
+   "branch": "release/D149",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D150",
+   "planned_date": "2027-10-08",
+   "area": "Accessibility",
+   "title": "Annual accessibility review",
+   "purpose": "Keep quality high.",
+   "acceptance": [
+    "Full keyboard, screen-reader and contrast review of all pages.",
+    "Findings are fixed or tracked with dates."
+   ],
+   "status": "planned",
+   "branch": "release/D150",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D151",
+   "planned_date": "2027-10-10",
+   "area": "Mobile",
+   "title": "Low-data mode",
+   "purpose": "Use Approx on expensive data.",
+   "acceptance": [
+    "Low-data mode disables autoplay media and image previews.",
+    "Mode is shown clearly and can be turned off."
+   ],
+   "status": "planned",
+   "branch": "release/D151",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D152",
+   "planned_date": "2027-10-12",
+   "area": "Chat",
+   "title": "Conversation sharing with privacy controls",
+   "purpose": "Share safely.",
+   "acceptance": [
+    "Shared chat links can hide personal details and be revoked.",
+    "Viewers cannot see the owner's other chats."
+   ],
+   "status": "planned",
+   "branch": "release/D152",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D153",
+   "planned_date": "2027-10-14",
+   "area": "Work",
+   "title": "Multi-step workflows",
+   "purpose": "Chain tasks together.",
+   "acceptance": [
+    "A workflow runs tasks in sequence with outputs passed forward.",
+    "Each step can be approved or skipped."
+   ],
+   "status": "planned",
+   "branch": "release/D153",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D154",
+   "planned_date": "2027-10-16",
+   "area": "Code",
+   "title": "Approx Code: repository insights",
+   "purpose": "Understand a codebase faster.",
+   "acceptance": [
+    "Code sessions can produce a structure overview of the repository.",
+    "Overview links to files."
+   ],
+   "status": "planned",
+   "branch": "release/D154",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D155",
+   "planned_date": "2027-10-18",
+   "area": "Education",
+   "title": "Classroom spaces",
+   "purpose": "Group study with others.",
+   "acceptance": [
+    "A class space holds shared materials and quizzes.",
+    "Members' answers stay private."
+   ],
+   "status": "planned",
+   "branch": "release/D155",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D156",
+   "planned_date": "2027-10-20",
+   "area": "Performance",
+   "title": "Edge caching for public pages",
+   "purpose": "Fast legal and help pages.",
+   "acceptance": [
+    "Public pages are cached at the edge with correct invalidation.",
+    "No signed-in data is ever cached."
+   ],
+   "status": "planned",
+   "branch": "release/D156",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D157",
+   "planned_date": "2027-10-22",
+   "area": "Settings",
+   "title": "Accessibility settings page",
+   "purpose": "All comfort options in one place.",
+   "acceptance": [
+    "Text size, motion, contrast and captions live on one page.",
+    "Each option applies immediately."
+   ],
+   "status": "planned",
+   "branch": "release/D157",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D158",
+   "planned_date": "2027-10-24",
+   "area": "UX",
+   "title": "Year-end design consistency pass",
+   "purpose": "A polished, consistent app.",
+   "acceptance": [
+    "Spacing, typography and icon sizes are consistent across all pages.",
+    "Visual regression screenshots approved."
+   ],
+   "status": "planned",
+   "branch": "release/D158",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D159",
+   "planned_date": "2027-10-26",
+   "area": "Chat",
+   "title": "Multi-file attachments in one message",
+   "purpose": "Send several files at once.",
+   "acceptance": [
+    "Up to 10 files can be attached to one message with a clear list.",
+    "Each file can be removed before sending."
+   ],
+   "status": "planned",
+   "branch": "release/D159",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D160",
+   "planned_date": "2027-10-28",
+   "area": "Files",
+   "title": "Audio file transcription",
+   "purpose": "Use recordings as context.",
+   "acceptance": [
+    "Audio attachments are transcribed and the transcript is shown.",
+    "People can download the transcript."
+   ],
+   "status": "planned",
+   "branch": "release/D160",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D161",
+   "planned_date": "2027-10-30",
+   "area": "AI",
+   "title": "Model status in the selector",
+   "purpose": "Know which models work right now.",
+   "acceptance": [
+    "The model picker shows each model's availability from the server.",
+    "Unavailable models explain why."
+   ],
+   "status": "planned",
+   "branch": "release/D161",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D162",
+   "planned_date": "2027-11-01",
+   "area": "Projects",
+   "title": "Pin files in a project",
+   "purpose": "Keep key files on top.",
+   "acceptance": [
+    "Project files can be pinned to the top of the list.",
+    "Pins are per project."
+   ],
+   "status": "planned",
+   "branch": "release/D162",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D163",
+   "planned_date": "2027-11-03",
+   "area": "Mobile",
+   "title": "Offline reading of recent chats",
+   "purpose": "Read chats without signal.",
+   "acceptance": [
+    "The last 10 chats can be read offline on the same device.",
+    "Offline content is cleared on sign-out."
+   ],
+   "status": "planned",
+   "branch": "release/D163",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D164",
+   "planned_date": "2027-11-05",
+   "area": "Work",
+   "title": "Background task cancellation",
+   "purpose": "Stop tasks that are no longer needed.",
+   "acceptance": [
+    "Running tasks can be cancelled from the task card and Background tasks.",
+    "Cancelled tasks never send further notifications."
+   ],
+   "status": "planned",
+   "branch": "release/D164",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D165",
+   "planned_date": "2027-11-07",
+   "area": "Code",
+   "title": "Approx Code: snippet library",
+   "purpose": "Reuse code you like.",
+   "acceptance": [
+    "Code blocks can be saved to a personal snippet library.",
+    "Snippets are searchable and insertable."
+   ],
+   "status": "planned",
+   "branch": "release/D165",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D166",
+   "planned_date": "2027-11-09",
+   "area": "Education",
+   "title": "Reading mode for long explanations",
+   "purpose": "Focus on learning.",
+   "acceptance": [
+    "Long education answers open in a distraction-free reader.",
+    "Reader supports text size and dark mode."
+   ],
+   "status": "planned",
+   "branch": "release/D166",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D167",
+   "planned_date": "2027-11-11",
+   "area": "Settings",
+   "title": "Connected apps overview",
+   "purpose": "See all connections in one place.",
+   "acceptance": [
+    "Settings lists connectors, devices and integrations with status.",
+    "Each can be disconnected from the list."
+   ],
+   "status": "planned",
+   "branch": "release/D167",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D168",
+   "planned_date": "2027-11-13",
+   "area": "UX",
+   "title": "Contextual tips",
+   "purpose": "Discover features gradually.",
+   "acceptance": [
+    "Small one-time tips appear near new features after deployment.",
+    "Tips can be dismissed permanently."
+   ],
+   "status": "planned",
+   "branch": "release/D168",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D169",
+   "planned_date": "2027-11-15",
+   "area": "Security",
+   "title": "Download links expiry",
+   "purpose": "Protect shared files.",
+   "acceptance": [
+    "File download links for shared items expire after a set time.",
+    "Expired links show a clear message."
+   ],
+   "status": "planned",
+   "branch": "release/D169",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D170",
+   "planned_date": "2027-11-17",
+   "area": "Performance",
+   "title": "Message rendering virtualisation",
+   "purpose": "Huge chats stay smooth.",
+   "acceptance": [
+    "Chats with 1,000+ messages scroll at 60 fps on desktop.",
+    "Memory stays under 300 MB in tests."
+   ],
+   "status": "planned",
+   "branch": "release/D170",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D171",
+   "planned_date": "2027-11-19",
+   "area": "Chat",
+   "title": "Quick actions on selected answer text",
+   "purpose": "Act on parts of answers.",
+   "acceptance": [
+    "Selecting answer text offers Copy, Quote in reply, and Save to memory.",
+    "Save to memory asks for confirmation."
+   ],
+   "status": "planned",
+   "branch": "release/D171",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D172",
+   "planned_date": "2027-11-21",
+   "area": "Artifacts",
+   "title": "Artifact duplicate and fork",
+   "purpose": "Build on existing work.",
+   "acceptance": [
+    "Artifacts can be duplicated into a new editable copy.",
+    "The copy records where it came from."
+   ],
+   "status": "planned",
+   "branch": "release/D172",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D173",
+   "planned_date": "2027-11-23",
+   "area": "Accessibility",
+   "title": "Font for dyslexia option",
+   "purpose": "Easier reading for more people.",
+   "acceptance": [
+    "Settings offers a dyslexia-friendly font option.",
+    "Applies across chat and documents."
+   ],
+   "status": "planned",
+   "branch": "release/D173",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D174",
+   "planned_date": "2027-11-25",
+   "area": "Mobile",
+   "title": "Voice mode on lock screen notification",
+   "purpose": "Control voice without unlocking.",
+   "acceptance": [
+    "During voice mode a notification offers pause and end.",
+    "Ending stops the microphone immediately."
+   ],
+   "status": "planned",
+   "branch": "release/D174",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D175",
+   "planned_date": "2027-11-27",
+   "area": "Work",
+   "title": "Task outcomes as artifacts",
+   "purpose": "Keep task results organised.",
+   "acceptance": [
+    "Finished tasks save their result as an artifact automatically when it is a document.",
+    "The task links to the artifact."
+   ],
+   "status": "planned",
+   "branch": "release/D175",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D176",
+   "planned_date": "2027-11-29",
+   "area": "Code",
+   "title": "Approx Code: lint and format on request",
+   "purpose": "Cleaner code changes.",
+   "acceptance": [
+    "Code sessions can run the project's formatter/linter when configured.",
+    "Results show as a diff."
+   ],
+   "status": "planned",
+   "branch": "release/D176",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D177",
+   "planned_date": "2027-12-01",
+   "area": "Education",
+   "title": "Glossary builder",
+   "purpose": "Collect key terms.",
+   "acceptance": [
+    "Terms from education sessions can be saved to a glossary.",
+    "Glossary exports to CSV."
+   ],
+   "status": "planned",
+   "branch": "release/D177",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D178",
+   "planned_date": "2027-12-03",
+   "area": "Projects",
+   "title": "Project member roles",
+   "purpose": "Clear permissions.",
+   "acceptance": [
+    "Projects support owner, editor and viewer roles.",
+    "Server enforces roles on every action."
+   ],
+   "status": "planned",
+   "branch": "release/D178",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D179",
+   "planned_date": "2027-12-05",
+   "area": "Quality",
+   "title": "Automated visual regression tests",
+   "purpose": "Catch UI breakage before release.",
+   "acceptance": [
+    "Main pages are screenshot-compared on phone and desktop in CI.",
+    "Differences above threshold fail the check."
+   ],
+   "status": "planned",
+   "branch": "release/D179",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D180",
+   "planned_date": "2027-12-07",
+   "area": "Quality",
+   "title": "Performance budget in CI",
+   "purpose": "Keep the app fast.",
+   "acceptance": [
+    "CI fails if JS bundle grows more than 10% without approval.",
+    "Budget results are posted to the run summary."
+   ],
+   "status": "planned",
+   "branch": "release/D180",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D181",
+   "planned_date": "2027-12-09",
+   "area": "Chat",
+   "title": "Chat-level instructions",
+   "purpose": "Steer one conversation.",
+   "acceptance": [
+    "A chat can have its own instructions on top of Personalization.",
+    "Instructions show in Session details."
+   ],
+   "status": "planned",
+   "branch": "release/D181",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D182",
+   "planned_date": "2027-12-11",
+   "area": "Quality",
+   "title": "Release notes in the app",
+   "purpose": "Know what changed.",
+   "acceptance": [
+    "About & updates lists each deployed D-update with its date.",
+    "Notes come from the roadmap data, not hand-written copies."
+   ],
+   "status": "planned",
+   "branch": "release/D182",
+   "tests": [],
+   "deployed": null
+  },
+  {
+   "id": "D183",
+   "planned_date": "2027-12-13",
+   "area": "Quality",
+   "title": "Year review and roadmap refresh",
+   "purpose": "Plan the next year from real usage.",
+   "acceptance": [
+    "Usage and feedback reviewed to choose the next roadmap.",
+    "Unfinished items are carried over with reasons."
+   ],
+   "status": "planned",
+   "branch": "release/D183",
+   "tests": [],
+   "deployed": null
+  }
+ ]
+}

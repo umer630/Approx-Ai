@@ -1,0 +1,38 @@
+# Deploys exactly ONE roadmap update (D1, D2, …) to production, only when the owner asks for it. Never scheduled.
+# Refuses unless docs/roadmap/updates.json marks the update `ready` and release/<D> holds only commits tagged [<D>].
+# Steps: merge release/<D> into the production branch → full backend tests → record (status, history, web/release.json)
+# → push (no force) → wait until https://approx-ai.vercel.app/release.json serves <D> → /api/health. Rollback point: tag pre-<D>.
+# Run: Actions → "Deploy update" → Run workflow → update = D<n>. Leave "dry_run" ticked to check without changing production.
+name: Deploy update
+on:
+  workflow_dispatch:
+    inputs:
+      update:
+        description: "Update to deploy, e.g. D1 (must be marked ready)"
+        required: true
+      dry_run:
+        description: "Dry run: check and test only, push nothing"
+        type: boolean
+        default: true
+concurrency: { group: approx-production-deploy, cancel-in-progress: false }
+permissions:
+  contents: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ vars.APPROX_PRODUCTION_BRANCH || 'ccr-b9e70091-57vl48' }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Deploy update ${{ inputs.update }}
+        env:
+          UPDATE: ${{ inputs.update }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          PROD_BRANCH: ${{ vars.APPROX_PRODUCTION_BRANCH || 'ccr-b9e70091-57vl48' }}
+          BASE_URL: ${{ vars.APPROX_SERVER_URL || 'https://approx-ai.vercel.app' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git config user.name "approx-release"; git config user.email "actions@users.noreply.github.com"
+          bash scripts/release/deploy-update.sh
