@@ -84,7 +84,9 @@ def last_runs() -> dict[str, datetime]:
         res = k.kernels.kernels_api_client.list_kernels(r)
     out = {}
     for x in res.kernels:
-        slug = x.ref.split("/", 1)[1]
+        # The SDK has returned both "owner/slug" and a bare "slug" in `ref`; accept either (and fall back to `slug`).
+        ref = str(getattr(x, "ref", "") or "")
+        slug = ref.rsplit("/", 1)[-1] or str(getattr(x, "slug", "") or "")
         if slug in nk.SLUGS and x.last_run_time:
             t = x.last_run_time
             out[slug] = t if isinstance(t, datetime) else parse_ts(str(t))
