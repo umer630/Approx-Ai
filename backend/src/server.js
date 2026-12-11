@@ -38,6 +38,7 @@ import { registerMeetAgentRoutes } from './routes/meetagents.js';
 import { registerVoiceRoomRoutes } from './routes/voicerooms.js';
 import { registerMeetBotRoutes } from './routes/meetbot.js';
 import { registerMaintenanceRoutes } from './routes/maintenance.js';
+import { registerLoadtestRoutes } from './routes/loadtest.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
@@ -78,6 +79,7 @@ export function buildRouter() {
   registerVoiceRoomRoutes(r);
   registerMeetBotRoutes(r);
   registerMaintenanceRoutes(r);
+  registerLoadtestRoutes(r);
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);

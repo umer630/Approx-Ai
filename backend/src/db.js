@@ -1032,6 +1032,20 @@ async function migrate(c) {
     if (!(await hasColumn(c, 'maintenance_events', 'verification_synced'))) stmts.push({ sql: 'ALTER TABLE maintenance_events ADD COLUMN verification_synced INTEGER' });
     await apply('2027-11-maintenance-mail', stmts);
   }
+  if (!applied.has('2027-12-loadtest')) {
+    // Load & Performance Center: one row per k6 load test (requested limits, live progress, measured results).
+    await apply('2027-12-loadtest', [
+      { sql: `CREATE TABLE IF NOT EXISTS loadtest_runs (id TEXT PRIMARY KEY, target TEXT NOT NULL CHECK (target IN ('sandbox','staging','production')),
+        target_url TEXT, profile TEXT NOT NULL, max_vus INTEGER NOT NULL, duration_s INTEGER NOT NULL, rps_cap INTEGER NOT NULL, request_budget INTEGER NOT NULL,
+        thresholds TEXT NOT NULL, stages TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','aborted','cancelled','expired')),
+        requested_by TEXT NOT NULL, created_at INTEGER NOT NULL, window_start INTEGER, window_end INTEGER, claimed_at INTEGER, started_at INTEGER,
+        finished_at INTEGER, last_progress_at INTEGER, runner_url TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0, abort_reason TEXT,
+        summary TEXT, series TEXT, breakpoint TEXT, infra TEXT, max_vus_ok INTEGER, total_requests INTEGER)` },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_loadtest_runs_created ON loadtest_runs(created_at)' },
+      { sql: 'CREATE INDEX IF NOT EXISTS idx_loadtest_runs_status ON loadtest_runs(status)' },
+    ]);
+  }
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

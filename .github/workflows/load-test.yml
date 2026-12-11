@@ -1,0 +1,108 @@
+# Load & Performance Center runner: executes ONE load test with Grafana k6 and reports measured results to Approx.
+#
+# What it runs:
+#   • run_id given  → the test an administrator scheduled in Admin → Load & Performance (staging / production / sandbox).
+#   • sandbox_profile given → a SANDBOX test: a throwaway copy of the backend started on this runner (no secrets, empty
+#     local database) is the target, so aggressive profiles never touch production or a real host.
+#   • neither → the oldest test queued by an administrator, if any.
+# Limits, abort thresholds and the target URL come from the server, which enforces them; this file cannot raise them.
+# Auth: a GitHub Actions OIDC token (audience approx-ai-load-test) — no stored secret. Costs: GitHub-hosted runner minutes
+# (free for this public repository). k6 runs locally on the runner (no Grafana Cloud, usage reporting off).
+name: load-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Test id from Admin → Load & Performance (lt_...). Leave empty for a sandbox test or the oldest queued test.'
+        type: string
+        default: ''
+      sandbox_profile:
+        description: 'Sandbox test profile (the target is a copy of the backend on this runner)'
+        type: choice
+        options: ['', smoke, load, stress, spike, soak, breakpoint]
+        default: ''
+      sandbox_vus:
+        description: 'Sandbox: maximum virtual users (simulated clients; server limit 300)'
+        type: number
+        default: 10
+      sandbox_duration_s:
+        description: 'Sandbox: duration in seconds (30–1800)'
+        type: number
+        default: 120
+      sandbox_rps_cap:
+        description: 'Sandbox: request-rate cap per second (0 = automatic; server limit 1000)'
+        type: number
+        default: 0
+
+permissions:
+  id-token: write   # GitHub OIDC token for the Approx API
+  contents: read
+
+concurrency:
+  group: load-test
+  cancel-in-progress: false
+
+env:
+  K6_VERSION: v1.8.3
+  APPROX_API_URL: https://approx-ai.vercel.app
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75   # server limits: 30 min (60 min soak on staging) + setup
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Claim the test
+        id: claim
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          SANDBOX_PROFILE: ${{ inputs.run_id == '' && inputs.sandbox_profile || '' }}
+          SANDBOX_VUS: ${{ inputs.sandbox_vus }}
+          SANDBOX_DURATION_S: ${{ inputs.sandbox_duration_s }}
+          SANDBOX_RPS_CAP: ${{ inputs.sandbox_rps_cap }}
+          LOADTEST_WORKDIR: ${{ runner.temp }}
+        run: node loadtest/runner.mjs claim
+
+      - name: Install k6 (pinned, checksum verified)
+        if: steps.claim.outputs.target != 'none' && steps.claim.outputs.target != ''
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/grafana/k6/releases/download/${K6_VERSION}"
+          curl -sSfL -o k6.tar.gz "${base}/k6-${K6_VERSION}-linux-amd64.tar.gz"
+          curl -sSfL -o k6-checksums.txt "${base}/k6-${K6_VERSION}-checksums.txt"
+          grep " k6-${K6_VERSION}-linux-amd64.tar.gz$" k6-checksums.txt | sed "s/k6-${K6_VERSION}-linux-amd64.tar.gz/k6.tar.gz/" | sha256sum -c -
+          tar xzf k6.tar.gz
+          echo "K6_BIN=${{ runner.temp }}/k6-${K6_VERSION}-linux-amd64/k6" >> "$GITHUB_ENV"
+          "${{ runner.temp }}/k6-${K6_VERSION}-linux-amd64/k6" version
+
+      - name: Start the sandbox backend (sandbox tests only)
+        if: steps.claim.outputs.target == 'sandbox'
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          npm ci --omit=dev --no-audit --no-fund
+          # A copy of the backend with NO secrets: empty local database, no mail provider, no model keys.
+          export APPROX_ENV=production PORT=8080 APPROX_DATA_DIR="${{ runner.temp }}/sandbox-db" APPROX_PUBLIC_URL=http://127.0.0.1:8080
+          export APPROX_CONNECTOR_KEY="$(openssl rand -hex 24)"
+          nohup node --disable-warning=ExperimentalWarning src/server.js > "${{ runner.temp }}/sandbox.log" 2>&1 &
+          echo "SERVER_PID=$!" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8080/healthz > /dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:8080/api/health/db
+
+      - name: Run k6 and report results
+        if: steps.claim.outputs.target != 'none' && steps.claim.outputs.target != ''
+        env:
+          LOADTEST_WORKDIR: ${{ runner.temp }}
+          K6_NO_USAGE_REPORT: 'true'
+        run: node loadtest/runner.mjs execute
+
+      - name: Sandbox server log (last lines)
+        if: always() && steps.claim.outputs.target == 'sandbox'
+        run: tail -n 30 "${{ runner.temp }}/sandbox.log" || true

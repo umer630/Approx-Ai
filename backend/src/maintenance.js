@@ -31,7 +31,7 @@ const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
 const CLAIM_STALE_MS = 3 * 60_000;
 const PUMP_LEASE_MS = 55_000;
 // Client API paths that stay open during maintenance.
-const OPEN = new Set(['/healthz', '/api/health', '/api/maintenance', '/api/maintenance/pump', '/api/auth/logout', '/api/version']);
+const OPEN = new Set(['/healthz', '/api/health', '/api/health/db', '/api/maintenance', '/api/maintenance/pump', '/api/auth/logout', '/api/version']);
 
 let cache = { at: 0, state: null };
 const OFF = { on: false };
@@ -51,6 +51,8 @@ export const publicView = (s) => ({ on: !!s.on, message: s.on ? s.message || nul
 /** Gate for client API requests (called after the session is resolved). No session bypasses it. */
 export async function enforceMaintenance(pathname) {
   if (OPEN.has(pathname)) return;
+  // The load-test runner (GitHub Actions identity, no user session) reports results even during maintenance.
+  if (pathname === '/api/loadtest/claim' || /^\/api\/loadtest\/runs\/[\w-]+\/(progress|result)$/.test(pathname)) return;
   const s = await maintenanceState();
   if (!s.on) return;
   throw new HttpError(503, 'maintenance', 'Approx AI is temporarily undergoing scheduled maintenance. Your account and data are safe.',

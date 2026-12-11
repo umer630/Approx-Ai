@@ -76,6 +76,13 @@ export function registerPlatformRoutes(r) {
       ...(dbError ? { database_error: dbError } : {}), ...(foreignKeys ? { foreign_keys: foreignKeys } : {}),
       build_id: config.buildId, public_url: config.publicUrl || null, auth_provider: 'supabase', auth_configured: supabaseConfigured(), integrations: await integrationsReady(), auth_callback_url: config.supabase.callbackUrl, mail_transport: config.mail.transport, mail_configured: mailConfigured(), runtime: config.serverless ? 'serverless' : 'server', registry_source: config.registry.source, file_storage: config.files.storage, time: new Date().toISOString() });
   };
+  // Database round-trip only (no model call, no secrets): what the load tests measure for "database".
+  r.get('/api/health/db', async (req, res) => {
+    const t0 = performance.now(); let db = 'ok';
+    try { await one('SELECT 1 AS x'); } catch (e) { db = e.code === 'database_not_configured' ? 'not_configured' : 'error'; }
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, db === 'ok' ? 200 : 503, { database: db, latency_ms: Math.round((performance.now() - t0) * 10) / 10 });
+  });
   r.get('/api/health', health);
   r.get('/api/v1/health', health);
 

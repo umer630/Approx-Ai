@@ -1,6 +1,7 @@
 // Approx AI Admin panel (separate from the client app). It holds NO credentials and makes NO authorization decisions:
 // the server checks the admin session on every /api/admin request. Hiding a button here is cosmetic only.
 import { h, icon, toast, confirmDialog, promptDialog } from '/js/ui.js';
+import { loadPerformancePage } from './loadtest.js';
 
 const root = document.getElementById('admin');
 let csrf = '';
@@ -51,9 +52,10 @@ const ROUTES = [
   [/^\/admin\/activity\/?$/, () => page('Activity', activityPage)],
   [/^\/admin\/audit\/?$/, () => page('Audit log', auditPage)],
   [/^\/admin\/maintenance\/?$/, () => page('Maintenance', maintenanceAdminPage)],
+  [/^\/admin\/load\/?$/, () => page('Load & Performance', (el) => loadPerformancePage(el, { api }))],
 ];
 const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'], ['/admin/connectors', 'Connectors', 'blocks'],
-  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool']];
+  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool'], ['/admin/load', 'Load & Performance', 'waveform']];
 let flash = null;
 
 function navigate(path, { replace = false, expired = false } = {}) {
