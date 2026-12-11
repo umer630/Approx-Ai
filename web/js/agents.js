@@ -440,6 +440,8 @@ export async function meetingsPage() {
   setMain(page(
     loadError ? h('div', { class: 'alert warn' }, `Some meeting details couldn’t be loaded (${loadError.message || 'network error'}). You can still start a meeting.`) : null,
     connected ? null : h('div', { class: 'alert warn' }, 'Starting a meeting works without this. To let Approx read participants and transcripts, connect a Google account in ', h('a', { href: '#/settings/meet' }, 'Settings → Google Meet'), '.'),
+    h('a', { class: 'st-row card vr-link', href: '#/rooms', id: 'open-voice-rooms' }, icon('mic'), h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Voice rooms'),
+      h('span', { class: 'st-sub' }, 'Talk with people and your agents by voice, in an Approx room')), icon('chevron')),
     label('Link a meeting'),
     h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', {}, 'Google Meet link'), link, hint), h('div', { class: 'field' }, h('label', {}, 'Title'), title),
       h('div', { class: 'field' }, h('label', {}, 'Agents (optional)'), ready.length ? pickBox : null,

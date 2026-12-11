@@ -61,6 +61,9 @@ const routes = [
   [/^#\/meetings$/, () => shell(() => agents.meetingsPage(), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)$/, (m) => shell(() => agents.meetingPage(m[1]), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)\/live$/, (m) => shell(() => agents.meetingPanelPage(m[1]), { composer: false })],
+  [/^#\/rooms$/, () => shell(() => import('./voicerooms.js').then((v) => v.roomsPage()), { composer: false })],
+  [/^#\/rooms\/join\/([A-Za-z0-9]{6,40})$/, (m) => shell(() => import('./voicerooms.js').then((v) => v.roomJoinPage(m[1])), { composer: false })],
+  [/^#\/rooms\/(mtg_\w+)$/, (m) => shell(() => import('./voicerooms.js').then((v) => v.roomPage(m[1])), { composer: false })],
   [/^#\/settings\/agents$/, () => shell(() => agents.agentsPage({ fromSettings: true }), { composer: false })],
   [/^#\/settings\/meet(?:\?.*)?$/, () => shell(() => agents.meetSettingsPage(), { composer: false })],
   [/^#\/settings$/, () => shell(() => pages.settingsHome(), { composer: false })],
@@ -620,7 +623,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/docs': 'Approx Doc' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
