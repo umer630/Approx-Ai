@@ -21,8 +21,21 @@ Worker environment: `APPROX_API_URL` (e.g. https://approx-ai.vercel.app), `VOICE
 `POLL_MS` (default 3000).
 
 ```
-cd services/voice-worker && npm ci && npm start
+cd services/voice-worker && npm ci && npm run check && npm start
 ```
+`npm run check` polls the server once and says in plain words whether it is ready (key accepted, maintenance on,
+server not configured, unreachable) — it joins nothing.
+
+### Windows (your own PC as the always-on host, $0)
+1. Install Node.js 20+: `winget install OpenJS.NodeJS.LTS`, then open a new PowerShell window.
+2. Get the repository (GitHub → Code → Download ZIP, or `git clone`), open PowerShell in `services\voice-worker`.
+3. `powershell -ExecutionPolicy Bypass -File .\start-voice-worker.ps1` — it asks for `VOICE_WORKER_KEY` (hidden input),
+   installs on first run, runs the check, then starts the worker. Keep the window open (and the PC awake) while rooms
+   are in use.
+
+### Verifying from the server side
+Admin → API Health → "Voice Rooms (Plan A)" shows: missing variables, **room server connected / rejected / unreachable**
+(a real signed request to LiveKit with the configured key and secret), and when the worker last polled.
 
 Until these are set, the app says "Voice rooms are not available on this server yet" and lists what is missing.
 

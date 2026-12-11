@@ -98,10 +98,12 @@ async function featureItems() {
   // Plan A — Voice Rooms: LiveKit + voice worker.
   const a = f.plan_a_voice_rooms; const aw = workerState(voiceSeen);
   const aMissing = missingOf(a);
+  const lk = aMissing.length ? null : await (await import('./routes/voicerooms.js')).livekitProbe().catch(() => null);
+  const lkBad = lk && lk.state !== 'connected';
   out.push(item('voice_rooms', 'Voice Rooms (Plan A)', 'features',
-    aMissing.length ? 'not_configured' : aw === 'running' ? 'running' : 'not_running',
-    aMissing.length ? `Missing: ${aMissing.join(', ')}` : aw === 'running' ? `Configured; voice worker polled ${ago(t - Number(voiceSeen.value))}. A real two-person room has not been verified here.` : `Configured, but no voice worker has polled ${voiceSeen ? `since ${ago(t - Number(voiceSeen.value))}` : 'yet'}`,
-    { missing: aMissing, livekit_url_is_wss: a.livekit_url_is_wss }));
+    aMissing.length ? 'not_configured' : lkBad ? 'error' : aw === 'running' ? 'running' : 'not_running',
+    aMissing.length ? `Missing: ${aMissing.join(', ')}` : lkBad ? lk.detail : aw === 'running' ? `Room server connected; voice worker polled ${ago(t - Number(voiceSeen.value))}. A real two-person room has not been verified here.` : `Room server connected, but no voice worker has polled ${voiceSeen ? `since ${ago(t - Number(voiceSeen.value))}` : 'yet'}`,
+    { missing: aMissing, livekit_url_is_wss: a.livekit_url_is_wss, livekit: lk ? lk.state : 'not_checked' }));
   // Plan B — Google Meet agent: MEET_BOT_KEY + meet-agent worker on the owner's machine.
   const b = f.plan_b_meet_agent; const bw = workerState(meetSeen); const bMissing = missingOf(b);
   out.push(item('meet_agent', 'Google Meet agent (Plan B)', 'features',

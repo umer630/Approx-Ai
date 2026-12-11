@@ -36,6 +36,31 @@ export function livekitToken({ key, secret }, { identity, name, room, ttl = TOKE
   return `${body}.${crypto.createHmac('sha256', secret).update(body).digest('base64url')}`;
 }
 
+/** Live check that the room server accepts our credentials: LiveKit's RoomService ListRooms with an admin token.
+ * Returns { state: 'connected' | 'rejected' | 'unreachable' | 'not_configured', detail, checked_at }. Cached 5 minutes. */
+let probeCache = null;
+export async function livekitProbe({ fresh = false, fetchImpl = fetch } = {}) {
+  const cfg = roomConfig();
+  if (!cfg.url || !cfg.key || !cfg.secret) return { state: 'not_configured', detail: 'LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET missing', checked_at: Date.now() };
+  const sig = crypto.createHash('sha256').update(`${cfg.url}\n${cfg.key}\n${cfg.secret}`).digest('hex');   // new keys → new check
+  if (!fresh && probeCache && probeCache.sig === sig && Date.now() - probeCache.checked_at < 300_000) return probeCache.result;
+  const t = Math.floor(Date.now() / 1000);
+  const body = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ iss: cfg.key, sub: 'approx-health', nbf: t - 10, exp: t + 60, video: { roomList: true } })}`;
+  const jwt = `${body}.${crypto.createHmac('sha256', cfg.secret).update(body).digest('base64url')}`;
+  const base = cfg.url.trim().replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/+$/, '');
+  let out;
+  try {
+    const r = await fetchImpl(`${base}/twirp/livekit.RoomService/ListRooms`, { method: 'POST', headers: { authorization: `Bearer ${jwt}`, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(8000) });
+    out = r.ok ? { state: 'connected', detail: 'Room server accepted the API key and secret' }
+      : r.status === 401 || r.status === 403 ? { state: 'rejected', detail: `Room server rejected the API key/secret (HTTP ${r.status})` }
+        : { state: 'unreachable', detail: `Room server answered HTTP ${r.status}` };
+  } catch (e) { out = { state: 'unreachable', detail: `Could not reach the room server (${e.name === 'TimeoutError' ? 'timeout' : 'network error'})` }; }
+  const result = { ...out, checked_at: Date.now() };
+  probeCache = { sig, checked_at: result.checked_at, result };
+  return result;
+}
+export const resetLivekitProbe = () => { probeCache = null; };
+
 const unavailable = (cfg) => new HttpError(503, 'voice_rooms_unavailable', `Voice rooms are not available on this server yet (missing: ${cfg.missing.join(', ')}).`);
 const joinCode = () => crypto.randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12);
 const userIdentity = (uid) => `u:${uid}`;

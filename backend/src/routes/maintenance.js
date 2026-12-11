@@ -41,6 +41,18 @@ async function adminView() {
 }
 
 let lastKick = 0;
+/** Configuration (configured / missing only) plus live checks that never reveal a value: LiveKit accepts the
+ * credentials, and when each worker last polled. */
+async function liveConfigStatus() {
+  const f = featureConfigStatus();
+  const { livekitProbe } = await import('./voicerooms.js');
+  const { platformSetting } = await import('../admin.js');
+  const seen = async (k) => { const v = await platformSetting(`worker.${k}.seen`).catch(() => null); return v ? new Date(Number(v)).toISOString() : null; };
+  f.plan_a_voice_rooms.livekit = await livekitProbe({ fresh: true }).catch((e) => ({ state: 'error', detail: e.message }));
+  f.plan_a_voice_rooms.voice_worker_last_poll = await seen('voice_worker');
+  f.plan_b_meet_agent.meet_agent_last_poll = await seen('meet_agent');
+  return f;
+}
 export function registerMaintenanceRoutes(r) {
   r.get('/api/maintenance', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -83,7 +95,7 @@ export function registerMaintenanceRoutes(r) {
     const out = qs.get('deliver') === '0' ? { ran: false, reason: 'delivery_skipped_by_request' } : await pump({ budgetMs: 40_000 });
     const result = { ok: true, caller: caller.split(':')[0], ran: out.ran, reason: out.reason || null,
       batch: { accepted: out.accepted ?? 0, failed: out.failed ?? 0, retry_scheduled: out.retry ?? 0, ms: Date.now() - started },
-      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on, ...(mailCheck ? { mail_check: mailCheck } : {}), ...(testResult ? { test_email: testResult } : {}), ...(retry ? { retry } : {}), ...(qs.get('config_status') === '1' ? { config_status: featureConfigStatus() } : {}) };
+      remaining_queued: await pendingCount(), events: await queueSummary(), maintenance_on: (await maintenanceState({ fresh: true })).on, ...(mailCheck ? { mail_check: mailCheck } : {}), ...(testResult ? { test_email: testResult } : {}), ...(retry ? { retry } : {}), ...(qs.get('config_status') === '1' ? { config_status: await liveConfigStatus() } : {}) };
     console.log(JSON.stringify({ event: 'maintenance_pump', caller, ...result.batch, ran: result.ran, reason: result.reason, remaining: result.remaining_queued, mail_check: mailCheck?.code, test_email: testResult?.status || testResult?.skipped, retry_requeued: retry?.requeued }));
     sendJson(res, 200, result);
   });

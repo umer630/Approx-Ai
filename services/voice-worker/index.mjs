@@ -138,6 +138,15 @@ class RoomSession {
   }
 }
 
+/** Plain-language reason for a failed poll (shown in the log and by --check). */
+export function explain(e) {
+  if (e.status === 401) return 'The server rejected VOICE_WORKER_KEY (or the server has no VOICE_WORKER_KEY yet). Use exactly the same value as on Vercel.';
+  if (e.status === 503 && /maintenance/i.test(e.message)) return 'Approx is in Maintenance Mode; the worker will connect when it ends.';
+  if (e.status === 503) return `The server says voice rooms are not available yet: ${e.message}`;
+  if (e.status) return `HTTP ${e.status}: ${e.message}`;
+  return `Cannot reach ${API} (${e.cause?.code || e.name || 'network error'}). Check APPROX_API_URL and the internet connection.`;
+}
+
 const sessions = new Map(); let stopping = false;
 async function loop() {
   while (!stopping) {
@@ -151,11 +160,16 @@ async function loop() {
         if (!s) { s = new RoomSession(info); sessions.set(id, s); try { await s.start(info); } catch (e) { log(id, 'join failed:', e.message); await s.stop(); sessions.delete(id); continue; } }
         await s.tick(info).catch((e) => log(id, 'tick failed:', e.message));
       }
-    } catch (e) { log('poll failed:', e.message); }
+    } catch (e) { log('poll failed:', explain(e)); }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
 }
 async function shutdown() { stopping = true; for (const s of sessions.values()) await s.stop(); await dispose(); process.exit(0); }
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
+if (process.argv.includes('--check')) {
+  // One poll, a plain answer, an exit code (0 = ready). Joins nothing.
+  try { const { rooms } = await call('/api/voice-worker/rooms'); console.log(`OK: ${API} accepted this worker's key. Open voice rooms right now: ${rooms.length}.`); await dispose(); process.exit(0); }
+  catch (e) { console.log(`NOT READY: ${explain(e)}`); await dispose().catch(() => {}); process.exit(1); }
+}
 log(`Approx voice worker → ${API}`);
 loop();

@@ -6,7 +6,7 @@
   "type": "module",
   "main": "index.mjs",
   "engines": { "node": ">=20" },
-  "scripts": { "start": "node index.mjs", "test": "node --test test/*.test.mjs" },
+  "scripts": { "start": "node index.mjs", "check": "node index.mjs --check", "test": "node --test test/*.test.mjs" },
   "dependencies": {
     "@livekit/rtc-node": "1.2.3"
   }
