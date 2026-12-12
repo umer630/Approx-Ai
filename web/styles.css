@@ -1771,3 +1771,5 @@ a.cx-card.cx-plan { cursor: pointer; }
 .np-form { display: grid; gap: 6px; padding-bottom: 6px; }
 .np-l { font-size: 13px; color: var(--muted); margin-top: 6px; }
 .np-create { margin-top: 12px; }
+.brand-tile { display: inline-grid; place-items: center; flex: none; border-radius: 6px; background: var(--surface-3); color: var(--text); font-weight: 700; line-height: 1; }
+.brand-tile.s22 { width: 22px; height: 22px; font-size: 11px; } .brand-tile.s26 { width: 26px; height: 26px; font-size: 13px; } .brand-tile.s34 { width: 34px; height: 34px; font-size: 17px; }

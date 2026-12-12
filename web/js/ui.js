@@ -215,6 +215,11 @@ export function connectorErrorText(params) {
 export const BRAND_LOGOS = new Set(['google-drive', 'gmail', 'google-calendar', 'google-meet', 'github', 'slack', 'google-docs', 'google-sheets', 'google-slides', 'outlook', 'onedrive',
   'teams', 'sharepoint', 'microsoft-365', 'microsoft-365-suite', 'google-workspace', 'discord', 'zoom', 'telegram', 'gitlab', 'bitbucket', 'jira', 'linear', 'notion', 'trello', 'asana',
   'monday', 'clickup', 'airtable', 'figma', 'canva', 'wordpress', 'hubspot', 'salesforce', 'pipedrive', 'shopify', 'dropbox', 'box']);
+/** A logo when there is one, otherwise a lettered tile with the connector's initial, so no row is ever blank. */
+export function brandMark(id, name, { size = 22 } = {}) {
+  const tile = () => h('span', { class: `brand-tile s${size >= 30 ? 34 : size >= 24 ? 26 : 22}`, 'aria-hidden': 'true' }, String(name || id || '?').trim().charAt(0).toUpperCase());
+  return brandLogo(id, { size, fallback: tile }) || tile();
+}
 /** The connector's logo as an <img>, or null when there is none. A failed load falls back to `fallback()` (if given). */
 export function brandLogo(id, { size = 24, fallback } = {}) {
   if (!BRAND_LOGOS.has(id)) return null;

@@ -5,7 +5,7 @@
 // read and save server state; Devices shows the paired devices the server knows. Rows answer the tap immediately;
 // slow work shows its own progress and errors.
 import { api, upload, invalidate, cached } from './api.js';
-import { h, icon, toast, sheet, confirmDialog, brandLogo } from './ui.js';
+import { h, icon, toast, sheet, confirmDialog, brandLogo, brandMark } from './ui.js';
 import { state, go } from './app.js';
 import { addDevice } from './workspaces.js';
 
@@ -189,9 +189,9 @@ function connectorsSheet() {
         if (!state.chat?.id) { state.pendingChat = { ...(state.pendingChat || {}), connectors: enabled }; return; }
         try { await api(`/api/chats/${state.chat.id}/connectors`, { method: 'PUT', body: { enabled } }); } catch (e) { enabled = prev; inp.checked = !on; toast(e.message); }
       };
-      list.replaceChildren(...(opts.length ? opts.map(([k, n, sub]) => { const inp = sw(enabled.includes(k), (on) => save(k, on, inp), n); return h('label', { class: 'list-item' }, brandLogo(k, { size: 22 }), h('span', { class: 'grow' }, h('span', { class: 'title' }, n), h('span', { class: 'sub' }, sub)), inp); })
+      list.replaceChildren(...(opts.length ? opts.map(([k, n, sub]) => { const inp = sw(enabled.includes(k), (on) => save(k, on, inp), n); return h('label', { class: 'list-item' }, brandMark(k, n, { size: 22 }), h('span', { class: 'grow' }, h('span', { class: 'title' }, n), h('span', { class: 'sub' }, sub)), inp); })
         : [h('p', { class: 'muted' }, 'No connections yet.')]),
-      ...others.slice(0, 8).map((x) => h('div', { class: 'list-item as-muted' }, brandLogo(x.id, { size: 22 }), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, x.status === 'needs_setup' || x.status === 'not_configured' ? 'Setup required on the server' : x.status === 'expired' || x.status === 'error' ? 'Error — reconnect in Settings' : 'Not connected')))));
+      ...others.slice(0, 8).map((x) => h('div', { class: 'list-item as-muted' }, brandMark(x.id, x.name, { size: 22 }), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.name), h('span', { class: 'sub' }, x.status === 'needs_setup' || x.status === 'not_configured' ? 'Setup required on the server' : x.status === 'expired' || x.status === 'error' ? 'Error — reconnect in Settings' : 'Not connected')))));
     } catch (e) { list.replaceChildren(h('div', { class: 'alert error' }, e.message)); }
   });
 }
