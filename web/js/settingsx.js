@@ -964,7 +964,9 @@ async function personalization() {
     group(h('div', { class: 'st-row st-row-col' }, instr, h('div', { class: 'row st-instr-foot' }, count, saveBtn))),
     h('p', { class: 'st-help' }, 'Your instructions apply to every new reply, in all chats.'),
     label('Memory'),
-    group(row({ ic: 'brain', title: 'Use memory', sub: 'Approx remembers details you ask it to and uses them in replies', right: toggle(!!st.memory_enabled, (v) => saveSettings({ memory_enabled: v }), 'Use memory') })),
+    group(row({ ic: 'brain', title: 'Use memory', sub: 'Approx remembers details you ask it to and uses them in replies', right: toggle(!!st.memory_enabled, (v) => saveSettings({ memory_enabled: v }), 'Use memory') }),
+      row({ ic: 'search', title: 'Search and reference chats', sub: 'Allow Approx to look in your own earlier chats for relevant details. Works while memory is on.', right: toggle(prefs().memory_search_chats !== false, (v) => savePrefs({ memory_search_chats: v }), 'Search and reference chats') }),
+      row({ ic: 'lock', title: 'Include sensitive topics in memory', sub: 'Allow Approx to save details about sensitive topics, like health or religious beliefs, when you ask it to remember them.', right: toggle(prefs().memory_sensitive !== false, (v) => savePrefs({ memory_sensitive: v }), 'Include sensitive topics in memory') })),
     label('Saved memories'),
     group(memList, h('div', { class: 'st-row' }, add, h('button', { class: 'btn', onclick: async () => { const t = add.value.trim(); if (!t) return; try { await api('/api/memory', { method: 'POST', body: { content: t } }); add.value = ''; toast('Saved'); loadMem(); } catch (e) { toast(e.message); } } }, 'Add')))));
   loadMem();

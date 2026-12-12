@@ -80,6 +80,13 @@ const S = process.env.S || os.tmpdir();
     await p.fill('input[aria-label="New memory"]', 'Prefers metric units'); await p.getByRole('button', { name: 'Add', exact: true }).click();
     await p.waitForSelector('text=Prefers metric units');
     ok(`[${label}] Personalization adds a saved memory`, (await p.evaluate(async () => (await (await fetch('/api/memory')).json()).memories.length)) === 1);
+    const swSearch = p.locator('[aria-label="Search and reference chats"]');
+    ok(`[${label}] Personalization shows "Search and reference chats"`, await swSearch.count() === 1);
+    ok(`[${label}] Personalization shows "Include sensitive topics in memory"`, await p.locator('[aria-label="Include sensitive topics in memory"]').count() === 1);
+    await swSearch.click(); await p.waitForTimeout(400);
+    const pf = await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings.prefs.memory_search_chats);
+    ok(`[${label}] "Search and reference chats" switch saves to the account`, pf === false, pf);
+    await swSearch.click(); await p.waitForTimeout(400);
     await p.screenshot({ path: path.join(S, `uir-${label}-personalization.png`), fullPage: true });
     // Full screen in chats
     await p.evaluate(() => { location.hash = '#/'; }); await p.waitForTimeout(600);

@@ -1,5 +1,6 @@
 // Shared completion engine used by the web/mobile chat and the public API.
 import { one, all, run, now } from './db.js';
+import { readPrefs } from './prefs.js';
 import { skillContext } from './skills.js';
 import { HttpError, forbidden, bad } from './http.js';
 import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel, visionModel } from './models.js';
@@ -81,6 +82,28 @@ async function imageParts(userId, images) {
   }
   return parts;
 }
+
+// "Search and reference chats": a few short excerpts from the person's OWN earlier ordinary chats that share words with
+// the new message. Never other people's chats, deleted or temporary chats, the current chat, Work sessions or projects.
+const STOP = new Set('the a an and or but is are was were be to of in on for with that this it you i me my your what how why when where can could would should do does did please about from have has had not just like will tell give make also than then them they there their'.split(' '));
+export function searchTerms(text) {
+  const words = String(text || '').toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || [];
+  return [...new Set(words.filter((w) => !STOP.has(w)))].sort((a, b) => b.length - a.length).slice(0, 5);
+}
+export async function pastChatContext(userId, chatId, text) {
+  const terms = searchTerms(text);
+  if (!terms.length) return '';
+  const like = terms.map(() => 'm.content LIKE ?').join(' OR ');
+  const rows = await all(`SELECT c.title, m.content FROM messages m JOIN chats c ON c.id = m.chat_id
+    WHERE m.user_id = ? AND c.user_id = ? AND c.deleted_at IS NULL AND COALESCE(c.temporary, 0) = 0 AND c.id <> ? AND m.role = 'user'
+      AND c.session_id IS NULL AND c.project_id IS NULL
+      AND (${like}) ORDER BY m.created_at DESC LIMIT 3`, userId, userId, chatId || '', ...terms.map((t) => `%${t}%`));
+  if (!rows.length) return '';
+  return '\n\nRelevant excerpts from the user\'s own earlier chats (use only if they help; do not mention this list unless asked):\n'
+    + rows.map((r) => `- [${String(r.title).slice(0, 60)}] ${String(r.content).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
+}
+// Kept out of saved memory when "Include sensitive topics in memory" is off.
+export const SENSITIVE = /\b(health|medical|medicine|diagnos\w*|illness|disease|pregnan\w*|therapy|depress\w*|anxiety|religio\w*|faith|church|mosque|temple|politic\w*|sexual\w*|gay|lesbian|ethnic\w*|caste|salary|debt|criminal|arrest\w*)\b/i;
 const seesImages = (model) => ((catalogModel(model?.id)?.modalities?.input) || []).includes('image');
 
 export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images, onSkills }) {
@@ -95,6 +118,11 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
   if (model.family !== 'fab' && s.memory_enabled) {
     const mem = await all('SELECT content FROM memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 30', user.id);
     if (mem.length) system += '\n\nThings the user asked you to remember:\n' + mem.map((m) => `- ${m.content}`).join('\n');
+  }
+  // Only in an ordinary chat: Work sessions, projects and temporary chats keep their own material separate.
+  if (model.family !== 'fab' && s.memory_enabled && readPrefs(s.prefs).memory_search_chats && text && !systemExtra
+      && !chat?.session_id && !chat?.project_id && !chat?.temporary) {
+    try { system += await pastChatContext(user.id, chat?.id, text); } catch { /* search is a best-effort extra */ }
   }
   // Skills switched on for this chat (Add to session → Skills): the person's own instruction sets.
   // Automatic skills are matched against the message (progressive loading: index always, full body only when relevant).
@@ -140,7 +168,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
   // Explicit, consented memory capture: "remember that …"
   let memorySaved = null;
   const mm = REMEMBER.exec(text);
-  if (mm && !skipMemoryCapture && r.model.family !== 'fab' && s.memory_enabled) {
+  if (mm && !skipMemoryCapture && r.model.family !== 'fab' && s.memory_enabled && (readPrefs(s.prefs).memory_sensitive || !SENSITIVE.test(mm[4]))) {
     const id = 'mem_' + crypto.randomUUID().slice(0, 18);
     await run('INSERT INTO memories (id,user_id,content,source,created_at,updated_at) VALUES (?,?,?,?,?,?)', id, user.id, mm[4].trim(), 'chat', now(), now());
     memorySaved = { id, content: mm[4].trim() };

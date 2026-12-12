@@ -16,6 +16,8 @@ export const PREFS = {
   cap_research: B(true), cap_image: B(true), cap_video: B(true), cap_connector_tools: B(true),
   // Connectors (screen 22)
   connector_discovery: B(true),
+  // Memory ("Your Approx": search and reference past chats; keep sensitive topics out of saved memory when off)
+  memory_search_chats: B(true), memory_sensitive: B(true),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)
   pinned_chats: L(20),
   // Approx Code appearance (screen 21)
