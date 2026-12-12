@@ -112,25 +112,39 @@ def output_files(slug: str) -> dict[str, str]:
                 return files
 
 
-def log_tail(files: dict[str, str], n: int = 40) -> None:
+def log_tail(slug: str, n: int = 40, seconds: int = 45) -> None:
     """A failed session: print the end of Kaggle's own session log, so the cause is visible in the tick output."""
-    name = next((f for f in files if f.endswith(".log")), None)
-    if not name:
-        say("LOG_TAIL", detail=f"no .log file in the output ({len(files)} files)")
-        return
-    try:
-        raw = requests.get(files[name], timeout=120).text
+    lines, err = [], []
+
+    def reader():
         try:
-            lines = [str(e.get("data", "")).rstrip() for e in json.loads(raw)]
-        except Exception:  # noqa: BLE001 - not the JSON log format
-            lines = raw.splitlines()
-        tail = [x for x in "\n".join(lines).splitlines() if x.strip()][-n:]
-        print("LOG_TAIL_BEGIN", name, flush=True)
-        for x in tail:
-            print("  | " + x[:400], flush=True)
-        print("LOG_TAIL_END", flush=True)
-    except Exception as e:  # noqa: BLE001
-        say("LOG_TAIL", detail=f"could not read {name}: {type(e).__name__}")
+            with kr.client() as k:
+                r = ApiGetKernelSessionLogsStreamRequest()
+                r.user_name, r.kernel_slug = nk.USER, slug
+                r.wait_for_logs_url_seconds = 30
+                dl = k.kernels.kernels_api_client.get_kernel_session_logs_stream(r)
+                resp = getattr(dl, "response", None) or getattr(dl, "_response", None) or dl
+                for line in resp.iter_lines(decode_unicode=True):
+                    if line:
+                        lines.append(line)
+        except Exception as e:  # noqa: BLE001
+            err.append(f"{type(e).__name__}: {e}"[:200])
+
+    t = threading.Thread(target=reader, daemon=True)
+    t.start()
+    t.join(seconds)
+    text = []
+    for line in list(lines):
+        try:
+            ev = json.loads(line[line.index("{"):]) if line.startswith("data:") else None
+            text.append(str(ev.get("data", "")) if isinstance(ev, dict) else line)
+        except Exception:  # noqa: BLE001
+            text.append(line)
+    tail = [x for x in "\n".join(text).splitlines() if x.strip()][-n:]
+    print("LOG_TAIL_BEGIN", slug, f"lines={len(text)}", f"stream_error={err[0] if err else None}", flush=True)
+    for x in tail:
+        print("  | " + x[:400], flush=True)
+    print("LOG_TAIL_END", flush=True)
 
 
 def fetch_json(url: str):
@@ -253,7 +267,7 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
 
     files = retrying(output_files, latest)
     if str(st["status"]).upper() in ("ERROR", "FAILED", "CANCEL_ACKNOWLEDGED"):
-        log_tail(files)
+        log_tail(latest)
     if "progress.json" not in files:          # output not published yet, or lost: never treat that as "no checkpoint"
         age_h = (now() - runs[latest]).total_seconds() / 3600
         if age_h > 15:                        # started > 15 h ago (12 h session limit + 3 h for Kaggle to publish)
