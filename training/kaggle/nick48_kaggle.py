@@ -68,7 +68,23 @@ except Exception as e:
     stop("no_internet", f"no Internet in this session ({type(e).__name__}); Kaggle Internet needs a phone-verified account")
 
 # 1 · code + dataset (SHA-256 verified against the committed lock; nothing is regenerated)
-sh("apt-get -qq install -y git-lfs >/dev/null 2>&1 || true; git lfs install --skip-repo >/dev/null")
+def ensure_git_lfs():
+    """git-lfs is needed for the dataset shards. Kaggle's newer images lack it, and apt needs an update first."""
+    have = lambda: subprocess.run("git lfs version", shell=True, capture_output=True).returncode == 0
+    if not have():
+        subprocess.run("apt-get -qq install -y git-lfs >/dev/null 2>&1 || (apt-get -qq update >/dev/null 2>&1 && "
+                       "apt-get -qq install -y git-lfs >/dev/null 2>&1)", shell=True)
+    if not have():                        # official release binary from GitHub, size-checked by tar itself
+        v = "3.6.1"
+        subprocess.run(f"cd /tmp && curl -fsSL -o lfs.tgz https://github.com/git-lfs/git-lfs/releases/download/v{v}/"
+                       f"git-lfs-linux-amd64-v{v}.tar.gz && tar xzf lfs.tgz && install -m 755 git-lfs-{v}/git-lfs /usr/local/bin/git-lfs",
+                       shell=True)
+    if not have():
+        stop("no_git_lfs", "git-lfs could not be installed in this Kaggle session (apt and the GitHub release both failed)")
+    sh("git lfs install --skip-repo >/dev/null")
+    save(git_lfs=subprocess.run("git lfs version", shell=True, capture_output=True, text=True).stdout.strip())
+
+ensure_git_lfs()
 if not os.path.isdir(REPO):
     sh(f"GIT_LFS_SKIP_SMUDGE=1 git clone -q --depth 1 --branch {BRANCH} https://github.com/umer630/Approx-Ai.git {REPO}")
 save(commit=subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
