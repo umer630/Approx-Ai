@@ -1754,3 +1754,20 @@ a.cx-card.cx-plan { cursor: pointer; }
 .code-composer .cc-btn { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--surface-2); color: var(--text); cursor: pointer; }
 .code-composer .cc-send { background: var(--green); color: var(--on-green); }
 .code-composer:focus-within { border-color: var(--green); }
+
+/* Projects intro (reference: "A project is now…" sheet) and New project form */
+.proj-intro-sheet > .row h2 { visibility: hidden; }
+.proj-intro { padding: 0 6px 8px; }
+.pi-mock { margin: 0 auto 18px; max-width: 280px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 22px; padding: 12px; }
+.pi-mock-bar { display: flex; gap: 8px; align-items: center; justify-content: center; font-size: 14px; margin-bottom: 10px; }
+.pi-mock-bar svg { width: 18px; height: 18px; }
+.pi-mock-msg { background: var(--surface); border-radius: 14px; padding: 10px 12px; font-size: 13.5px; line-height: 1.4; }
+.pi-title { font-size: 1.45rem; line-height: 1.25; margin: 4px 0 8px; }
+.pi-lead { color: var(--text); line-height: 1.5; margin: 0 0 14px; }
+.pi-points { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 14px; }
+.pi-points li { display: flex; gap: 12px; align-items: flex-start; line-height: 1.4; }
+.pi-points svg { flex: none; width: 22px; height: 22px; margin-top: 1px; }
+.pi-continue { border-radius: 999px; padding: 14px; font-size: 1.05rem; }
+.np-form { display: grid; gap: 6px; padding-bottom: 6px; }
+.np-l { font-size: 13px; color: var(--muted); margin-top: 6px; }
+.np-create { margin-top: 12px; }

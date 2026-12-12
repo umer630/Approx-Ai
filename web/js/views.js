@@ -193,7 +193,7 @@ export async function projectsView(sort = 'recent') {
     SORTS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === sort), onclick: () => { close(); projectsView(k); } }, h('span', { class: 'grow' }, l), k === sort ? icon('check') : null))))) }, icon('filter')));
   const q = h('input', { class: 'st-search', type: 'search', placeholder: 'Search projects', 'aria-label': 'Search projects' });
   const list = h('div', { class: 'proj-list' }, h('div', { class: 'skeleton line' }), h('div', { class: 'skeleton line' }));
-  const create = async () => { const n = await promptDialog('New project', 'Project name'); if (n) { const p = await api('/api/projects', { method: 'POST', body: { name: n } }); go(`#/projects/${p.project.id}`); } };
+  const create = () => newProjectSheet();
   setMain(h('div', { class: 'page proj-page' }, h('div', { class: 'st-search-wrap' }, icon('search'), q), list,
     h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: create }, icon('plus'), 'New project'))));
   let all = [];
@@ -208,6 +208,50 @@ export async function projectsView(sort = 'recent') {
   };
   q.addEventListener('input', draw);
   try { all = (await api('/api/projects?kind=knowledge')).projects; draw(); } catch (e) { list.replaceChildren(h('div', { class: 'alert error' }, e.message)); }
+  if (state.settings && !state.settings.prefs?.projects_intro_seen) projectsIntro();
+}
+
+/** What a project is in Approx (shown once; "Continue" is remembered on the server). Describes only what projects really do. */
+export function projectsIntro() {
+  let saved = false;
+  const remember = async () => { if (saved) return; saved = true; try { const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { projects_intro_seen: true } } }); state.settings = { ...state.settings, ...r.settings }; } catch { saved = false; } };
+  // Leaving Projects closes the intro without marking it seen (it shows again on the next visit).
+  let off = null;
+  sheet('About projects', (s, close) => {
+    const away = () => { if (location.hash !== '#/projects') { saved = true; close(); saved = false; } };
+    window.addEventListener('hashchange', away); off = () => window.removeEventListener('hashchange', away);
+    const done = () => close();
+    const pt = (ic, t) => h('li', {}, icon(ic), h('span', {}, t));
+    s.closest('.sheet')?.classList.add('proj-intro-sheet');
+    s.append(h('div', { class: 'proj-intro' },
+      h('div', { class: 'pi-mock', 'aria-hidden': 'true' }, h('div', { class: 'pi-mock-bar' }, icon('projects'), h('b', {}, 'My project')),
+        h('div', { class: 'pi-mock-msg' }, 'Welcome to your project. Add instructions and files once, and every chat here starts with them.')),
+      h('h2', { class: 'pi-title' }, 'A project keeps your work together'),
+      h('p', { class: 'pi-lead' }, 'Give a project a name, a short description and instructions, add the files it needs, and start as many chats inside it as you like.'),
+      h('ul', { class: 'pi-points' },
+        pt('chat', 'Every chat in the project follows its instructions'),
+        pt('file', 'Files you add are available to all of its chats'),
+        pt('cloud', 'Saved to your account, on every device')),
+      h('button', { class: 'btn primary block pi-continue', onclick: done }, 'Continue')));
+  }, { onClose: () => { off?.(); remember(); } });
+}
+
+/** New project: name, optional description and instructions. Nothing is created until Create succeeds. */
+export function newProjectSheet() {
+  sheet('New project', (s, close) => {
+    const name = h('input', { class: 'input', maxlength: '100', placeholder: 'Project name', 'aria-label': 'Project name', autocomplete: 'off' });
+    const desc = h('input', { class: 'input', maxlength: '1000', placeholder: 'What is it about? (optional)', 'aria-label': 'Description (optional)' });
+    const ins = h('textarea', { class: 'input', rows: '4', maxlength: '8000', placeholder: 'Instructions for every chat in this project (optional)', 'aria-label': 'Instructions (optional)' });
+    const err = h('p', { class: 'alert error hidden', role: 'alert' });
+    const btn = h('button', { class: 'btn primary block np-create', onclick: async () => {
+      if (!name.value.trim()) { err.textContent = 'Give the project a name.'; err.classList.remove('hidden'); name.focus(); return; }
+      btn.disabled = true;
+      try { const p = await api('/api/projects', { method: 'POST', body: { name: name.value.trim(), description: desc.value.trim(), instructions: ins.value.trim() } }); close(); go(`#/projects/${p.project.id}`); }
+      catch (e) { err.textContent = e.message || 'Could not create the project.'; err.classList.remove('hidden'); btn.disabled = false; }
+    } }, 'Create project');
+    s.append(h('div', { class: 'np-form' }, h('label', { class: 'np-l' }, 'Name'), name, h('label', { class: 'np-l' }, 'Description'), desc, h('label', { class: 'np-l' }, 'Instructions'), ins, err, btn));
+    setTimeout(() => name.focus(), 50);
+  });
 }
 
 export async function projectView(id) {

@@ -57,7 +57,7 @@ const S = process.env.S || os.tmpdir();
   ok('composer and tabs do not overlap', comp.y + comp.height <= bar.y, JSON.stringify({ comp, bar }));
   ok('tabs stay inside the screen', bar.x >= 0 && bar.x + bar.width <= 412 && bar.y + bar.height <= 915);
   for (const [name, hash] of [['Projects', '#/projects'], ['Code', '#/w/code'], ['Artifacts', '#/artifacts'], ['Chat', '#/']]) {
-    await p.locator('.tabbar .tab', { hasText: name }).click(); await p.waitForTimeout(500);
+    await p.locator('.tabbar .tab', { hasText: name }).click(); await p.waitForTimeout(500); if (await p.locator('.pi-continue').count()) { await p.locator('.pi-continue').click(); await p.waitForTimeout(300); }
     const h = await p.evaluate(() => location.hash || '#/');
     ok(`${name} tab opens ${hash} and is selected`, h === hash && (await p.locator('.tabbar .tab.active').textContent()).trim() === name, h);
   }
