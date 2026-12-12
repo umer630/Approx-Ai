@@ -330,6 +330,15 @@ function googleSection(msg, onCredential, { onReady = () => {}, divider = true }
   return wrap;
 }
 
+const GITHUB_ERRORS = {
+  denied: 'GitHub sign-in was cancelled.',
+  expired: 'That GitHub sign-in link expired. Please try again.',
+  no_verified_email: 'Your GitHub account needs a verified primary email address. Add one in GitHub settings, then try again.',
+  github_mismatch: 'This email is already linked to a different GitHub account.',
+  account_inactive: 'This account is not active.',
+  not_configured: 'GitHub sign-in isn’t available on this server.',
+};
+
 function authView(kind) {
   const msg = formMsg();
   const email = h('input', { class: 'input', type: 'email', autocomplete: 'email', required: true, id: 'email', placeholder: 'you@example.com' });
@@ -414,12 +423,25 @@ function authView(kind) {
   emailBtn.onclick = () => openEmail();
   back.onclick = () => { emailPane.classList.add('hidden'); choice.classList.remove('hidden'); back.classList.add('hidden'); msg.className = 'hidden'; gmsg.className = 'hidden'; };
   back.classList.add('hidden');
-  const gmsg = formMsg();   // Google errors show here, above the options (the email form has its own)
+  const gmsg = formMsg();   // Google / GitHub errors show here, above the options (the email form has its own)
+  // "Continue with GitHub": a plain link to the server, which sends the person to GitHub and back. It is account
+  // sign-in only and never connects the GitHub connector. Shown only when this server has a GitHub sign-in app.
+  const githubBtn = h('a', { class: 'btn block auth-method auth-github hidden', href: '/api/auth/github/start', id: 'continue-github' },
+    h('img', { src: '/img/brands/github.svg', alt: '', class: 'auth-brand-icon', width: '18', height: '18' }), h('span', {}, 'Continue with GitHub'));
+  const divider = h('div', { class: 'or hidden' }, h('span', {}, 'or'));
+  const cfgP = api('/api/auth/config').catch(() => null);
   const google = googleSection(gmsg, async (credential) => signedIn(await api('/api/auth/google', { method: 'POST', body: { credential } })), {
-    divider: true,
-    onReady: (enabled) => { hasGoogle = enabled; if (!enabled) { openEmail(false); choice.remove(); } },   // email only: no leftover options
+    divider: false,
+    onReady: async (enabled) => {
+      const gh = !!(await cfgP)?.github?.enabled;
+      hasGoogle = enabled || gh;   // any other sign-in option keeps the choice screen
+      githubBtn.classList.toggle('hidden', !gh); divider.classList.toggle('hidden', !hasGoogle);
+      if (!hasGoogle) { openEmail(false); choice.remove(); }   // email only: no leftover options
+    },
   });
-  choice.append(gmsg, google, emailBtn);
+  const ghErr = /[?&]auth_error=github_([a-z0-9_]+)/.exec(location.hash)?.[1];
+  if (ghErr) showMsg(gmsg, GITHUB_ERRORS[ghErr] || 'GitHub sign-in didn’t complete. Please try again.');
+  choice.append(gmsg, google, githubBtn, divider, emailBtn);
   const wantsEmail = /[?&]method=email\b/.test(location.hash);
   authFrame(title, subtitle, choice, h('div', { class: 'auth-email-wrap' }, back, emailPane), links);
   if (wantsEmail) openEmail(false);

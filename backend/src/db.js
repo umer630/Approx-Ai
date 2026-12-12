@@ -1075,6 +1075,13 @@ async function migrate(c) {
 
   // Approx Code "Pinned": sessions a person pins show above recent sessions.
   if (!(await hasColumn(c, 'work_sessions', 'pinned_at'))) await c.execute('ALTER TABLE work_sessions ADD COLUMN pinned_at INTEGER');
+  // GitHub Sign-In: the GitHub account id an Approx account signs in with, and one-time OAuth states.
+  if (!(await hasColumn(c, 'users', 'github_id'))) {
+    await c.execute('ALTER TABLE users ADD COLUMN github_id TEXT');
+    await c.execute('CREATE UNIQUE INDEX IF NOT EXISTS users_github_id ON users(github_id) WHERE github_id IS NOT NULL');
+  }
+  await c.execute(`CREATE TABLE IF NOT EXISTS auth_oauth_states (state_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, provider TEXT NOT NULL,
+    expires_at INTEGER NOT NULL, used_at INTEGER)`);
   // Admin Feature Catalogue (see featurecatalog.js).
   await c.execute(`CREATE TABLE IF NOT EXISTS feature_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', release_id TEXT, dependencies TEXT NOT NULL DEFAULT '[]',

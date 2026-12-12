@@ -90,6 +90,16 @@ export const config = {
     jwksUrl: (env.APPROX_ENV || 'production') !== 'production' && env.GOOGLE_JWKS_URL ? env.GOOGLE_JWKS_URL : 'https://www.googleapis.com/oauth2/v3/certs',
   },
 
+  // GitHub Sign-In: its own GitHub OAuth App (separate from the GitHub connector), callback
+  // <public url>/api/auth/github/callback, scopes read:user user:email. The endpoint overrides are for tests only.
+  githubSignin: {
+    clientId: String(env.GITHUB_SIGNIN_CLIENT_ID || '').trim(),
+    clientSecret: String(env.GITHUB_SIGNIN_CLIENT_SECRET || '').trim(),
+    authorizeUrl: (env.APPROX_ENV || 'production') !== 'production' && env.GITHUB_SIGNIN_AUTHORIZE_URL ? env.GITHUB_SIGNIN_AUTHORIZE_URL : 'https://github.com/login/oauth/authorize',
+    tokenUrl: (env.APPROX_ENV || 'production') !== 'production' && env.GITHUB_SIGNIN_TOKEN_URL ? env.GITHUB_SIGNIN_TOKEN_URL : 'https://github.com/login/oauth/access_token',
+    apiUrl: (env.APPROX_ENV || 'production') !== 'production' && env.GITHUB_SIGNIN_API_URL ? env.GITHUB_SIGNIN_API_URL : 'https://api.github.com',
+  },
+
   auth: {
     sessionDays: int(env.SESSION_DAYS, 14),
     maxFailedLogins: int(env.MAX_FAILED_LOGINS, 8),

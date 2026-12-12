@@ -159,6 +159,16 @@ async function emailEvent(kind, outcome, ip) {
   try { await audit(null, 'system', `auth.email_${kind}`, null, ip, { outcome: String(outcome).slice(0, 60) }); } catch { /* never block auth */ }
 }
 
+function githubSigninReady() { return !!(config.githubSignin.clientId && config.githubSignin.clientSecret); }
+function githubNonceCookie(v, maxAge) {
+  const secure = config.publicUrl.startsWith('https://') ? '; Secure' : '';
+  return `approx_gh_nonce=${v}; Path=/api/auth/github; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+function githubDone(res, code) {
+  res.writeHead(302, { location: `/#/login?auth_error=github_${code}`, 'set-cookie': githubNonceCookie('', 0), 'cache-control': 'no-store' });
+  res.end();
+}
+
 export function registerAuthRoutes(r) {
   r.post('/api/auth/signup', async (req, res) => {
     const ip = clientIp(req);
@@ -293,6 +303,7 @@ export function registerAuthRoutes(r) {
   r.get('/api/auth/config', async (req, res) => {
     warmGoogleKeys();   // the sign-in screen is open: have Google's keys ready before the person picks an account
     sendJson(res, 200, { google: { enabled: config.google.clientIds.length > 0, client_id: config.google.clientIds[0] || null },
+      github: { enabled: githubSigninReady() },
       email_password: true, email_verification_required: config.auth.requireVerifiedEmailForChat,
       provider: 'supabase', provider_configured: supabaseConfigured() });
   });
@@ -351,6 +362,99 @@ export function registerAuthRoutes(r) {
     await run('INSERT INTO auth_handoffs (code_hash,user_id,challenge,expires_at) VALUES (?,?,?,?)', sha256(code), user.id, challenge, now() + 120_000);
     sendJson(res, 200, { code });
   });
+
+  /**
+   * Sign in / sign up with GitHub (account sign-in only; it never connects the GitHub connector).
+   * Step 1: a one-time state, stored hashed and bound to this browser by an HttpOnly nonce cookie.
+   * Step 2: GitHub returns here; the state must match this browser's nonce, then the code is exchanged and the account
+   * is found by GitHub id, else linked by a GitHub-verified primary email, else created.
+   */
+  r.get('/api/auth/github/start', async (req, res) => {
+    const ip = clientIp(req);
+    await rateLimit(`github:${ip}`, 30, 15 * 60_000);
+    if (!githubSigninReady()) return githubDone(res, 'not_configured');
+    const state = randomToken(24); const nonce = randomToken(24);
+    await run('DELETE FROM auth_oauth_states WHERE expires_at < ?', now());
+    await run("INSERT INTO auth_oauth_states (state_hash,browser_hash,provider,expires_at) VALUES (?,?,'github',?)", sha256(state), sha256(nonce), now() + 10 * 60_000);
+    const g = config.githubSignin;
+    const q = new URLSearchParams({ client_id: g.clientId, redirect_uri: `${config.publicUrl}/api/auth/github/callback`, scope: 'read:user user:email', state, allow_signup: 'true' });
+    res.writeHead(302, { location: `${g.authorizeUrl}?${q}`, 'set-cookie': githubNonceCookie(nonce, 600), 'cache-control': 'no-store' });
+    res.end();
+  });
+
+  r.get('/api/auth/github/callback', async (req, res, ctx, p, url) => {
+    const ip = clientIp(req);
+    try {
+      await rateLimit(`github:${ip}`, 30, 15 * 60_000);
+      const state = url.searchParams.get('state') || ''; const code = url.searchParams.get('code') || '';
+      const nonce = /(?:^|;\s*)approx_gh_nonce=([^;]+)/.exec(String(req.headers.cookie || ''))?.[1] || '';
+      const st = state ? await one("SELECT * FROM auth_oauth_states WHERE state_hash = ? AND provider = 'github'", sha256(state)) : null;
+      if (st) await run('DELETE FROM auth_oauth_states WHERE state_hash = ?', st.state_hash);   // single use
+      if (!st || st.expires_at < now() || !nonce || sha256(nonce) !== st.browser_hash) return githubDone(res, 'expired');
+      if (url.searchParams.get('error') || !code) return githubDone(res, 'denied');
+      if (!githubSigninReady()) return githubDone(res, 'not_configured');
+      const gh = await githubIdentity(code);
+      if (!gh) return githubDone(res, 'failed');
+      if (!gh.email) return githubDone(res, 'no_verified_email');
+      const user = await githubUser(gh, ip);
+      await audit(user.id, user.id, 'auth.login_github', 'web', ip);
+      await sessionResponse(res, req, user, 'web');
+      const cookies = [].concat(res.getHeader('Set-Cookie') || [], githubNonceCookie('', 0));
+      res.writeHead(302, { location: '/#/', 'set-cookie': cookies, 'cache-control': 'no-store' });
+      res.end();
+    } catch (e) {
+      const code = e instanceof HttpError ? String(e.code || 'failed') : 'failed';
+      return githubDone(res, /^[a-z0-9_]{1,40}$/.test(code) ? code : 'failed');
+    }
+  });
+
+  async function githubIdentity(code) {
+    const g = config.githubSignin;
+    const ac = AbortSignal.timeout(10_000);
+    const tr = await fetch(g.tokenUrl, { method: 'POST', signal: ac, headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ client_id: g.clientId, client_secret: g.clientSecret, code, redirect_uri: `${config.publicUrl}/api/auth/github/callback` }) }).catch(() => null);
+    const tok = tr?.ok ? await tr.json().catch(() => null) : null;
+    if (!tok?.access_token) return null;
+    const h = { authorization: `Bearer ${tok.access_token}`, accept: 'application/vnd.github+json', 'user-agent': 'approx-ai' };
+    const [ur, er] = await Promise.all([fetch(`${g.apiUrl}/user`, { headers: h, signal: AbortSignal.timeout(10_000) }).catch(() => null),
+      fetch(`${g.apiUrl}/user/emails`, { headers: h, signal: AbortSignal.timeout(10_000) }).catch(() => null)]);
+    const u = ur?.ok ? await ur.json().catch(() => null) : null;
+    const emails = er?.ok ? await er.json().catch(() => []) : [];
+    if (!u?.id) return null;
+    // Only GitHub's primary address, and only when GitHub has verified it, can identify or link an account.
+    const primary = Array.isArray(emails) ? emails.find((e) => e && e.primary && e.verified && isEmail(String(e.email || ''))) : null;
+    return { id: String(u.id), email: primary ? String(primary.email).toLowerCase() : '', name: String(u.name || u.login || '').slice(0, 80) };
+  }
+
+  async function githubUser(gh, ip) {
+    let user = await one('SELECT * FROM users WHERE github_id = ?', gh.id);
+    if (user) {
+      if (user.status !== 'active') throw forbidden('This account is not active.', 'account_inactive');
+      return user;
+    }
+    const byEmail = await one('SELECT * FROM users WHERE email = ?', gh.email);
+    if (byEmail) {
+      if (byEmail.status !== 'active') throw forbidden('This account is not active.', 'account_inactive');
+      if (byEmail.github_id && byEmail.github_id !== gh.id) throw forbidden('This email is linked to a different GitHub account.', 'github_mismatch');
+      // An account whose address was never verified may have been registered by someone else: linking it to the person
+      // who proves the address through GitHub also removes that unverified password, so it cannot be used to get in.
+      const reset = byEmail.email_verified ? '' : ", password_hash = '!'";
+      await run(`UPDATE users SET github_id = ?, email_verified = 1${reset}, updated_at = ? WHERE id = ?`, gh.id, now(), byEmail.id);
+      if (!byEmail.email_verified) await revokeSessions(byEmail.id);
+      await audit(byEmail.id, byEmail.id, 'auth.github_linked', byEmail.id, ip);
+      return one('SELECT * FROM users WHERE id = ?', byEmail.id);
+    }
+    const id = newId('usr_'); const t = now();
+    await tx(async () => {
+      const approval = (await platformSetting('require_approval', '0')) === '1' ? 'pending' : 'approved';
+      await run("INSERT INTO users (id,email,password_hash,email_verified,github_id,approval_status,created_at,updated_at) VALUES (?,?,'!',1,?,?,?,?)", id, gh.email, gh.id, approval, t, t);
+      await run('INSERT INTO profiles (user_id,display_name) VALUES (?,?)', id, gh.name);
+      await run("INSERT INTO settings (user_id, theme) VALUES (?, 'light')", id);
+      await run("INSERT INTO subscriptions (id,user_id,plan,status,started_at) VALUES (?,?,'free','active',?)", newId('sub_'), id, t);
+    });
+    await audit(id, id, 'auth.signup_github', id, ip);
+    return one('SELECT * FROM users WHERE id = ?', id);
+  }
 
   r.post('/api/auth/handoff', async (req, res) => {
     const ip = clientIp(req);
