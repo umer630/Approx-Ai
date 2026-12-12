@@ -41,6 +41,7 @@ import { registerMaintenanceRoutes } from './routes/maintenance.js';
 import { registerLoadtestRoutes } from './routes/loadtest.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerIncidentRoutes } from './routes/incidents.js';
+import { registerFeatureRoutes } from './routes/features.js';
 import { registerVoiceRoutes } from './routes/voice.js';
 import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
@@ -84,6 +85,7 @@ export function buildRouter() {
   registerLoadtestRoutes(r);
   registerHealthRoutes(r);
   registerIncidentRoutes(r);
+  registerFeatureRoutes(r);
   registerFileRoutes(r);
   registerDocRoutes(r);
   registerPluginRoutes(r);

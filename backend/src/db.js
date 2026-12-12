@@ -1075,6 +1075,12 @@ async function migrate(c) {
 
   // Approx Code "Pinned": sessions a person pins show above recent sessions.
   if (!(await hasColumn(c, 'work_sessions', 'pinned_at'))) await c.execute('ALTER TABLE work_sessions ADD COLUMN pinned_at INTEGER');
+  // Admin Feature Catalogue (see featurecatalog.js).
+  await c.execute(`CREATE TABLE IF NOT EXISTS feature_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', release_id TEXT, dependencies TEXT NOT NULL DEFAULT '[]',
+    approval TEXT NOT NULL DEFAULT 'proposed', impl_status TEXT NOT NULL DEFAULT 'not_started', test_status TEXT NOT NULL DEFAULT 'not_tested',
+    test_results TEXT NOT NULL DEFAULT '', promotion TEXT NOT NULL DEFAULT 'pending', test_requirements TEXT NOT NULL DEFAULT '',
+    release_notes TEXT NOT NULL DEFAULT '', history TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

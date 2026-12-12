@@ -19,7 +19,7 @@
  "updates": [
   {
    "id": "D1",
-   "planned_date": "2026-12-14",
+   "planned_date": "2026-12-15",
    "area": "Chat",
    "title": "Edit a sent message and re-run from there",
    "purpose": "Fix a typo or change a question without starting over.",
@@ -34,7 +34,7 @@
   },
   {
    "id": "D2",
-   "planned_date": "2026-12-16",
+   "planned_date": "2026-12-18",
    "area": "Chat",
    "title": "Conversation search inside a chat",
    "purpose": "Find a past answer in a long conversation quickly.",
@@ -49,7 +49,7 @@
   },
   {
    "id": "D3",
-   "planned_date": "2026-12-18",
+   "planned_date": "2026-12-22",
    "area": "Performance",
    "title": "Lazy-load older messages",
    "purpose": "Long chats open instantly.",
@@ -64,7 +64,7 @@
   },
   {
    "id": "D4",
-   "planned_date": "2026-12-20",
+   "planned_date": "2026-12-25",
    "area": "Chat",
    "title": "Copy code block with language label",
    "purpose": "Make code easy to reuse.",
@@ -79,7 +79,7 @@
   },
   {
    "id": "D5",
-   "planned_date": "2026-12-22",
+   "planned_date": "2026-12-29",
    "area": "Accessibility",
    "title": "Keyboard shortcuts sheet",
    "purpose": "Let power users work without the mouse.",
@@ -94,7 +94,7 @@
   },
   {
    "id": "D6",
-   "planned_date": "2026-12-24",
+   "planned_date": "2027-01-01",
    "area": "Files",
    "title": "Files in this chat: previews",
    "purpose": "See attached images and PDFs without downloading.",
@@ -109,7 +109,7 @@
   },
   {
    "id": "D7",
-   "planned_date": "2026-12-26",
+   "planned_date": "2027-01-05",
    "area": "Chat",
    "title": "Pinned chats section",
    "purpose": "Keep important conversations one tap away.",
@@ -125,7 +125,7 @@
   },
   {
    "id": "D8",
-   "planned_date": "2026-12-28",
+   "planned_date": "2027-01-08",
    "area": "Projects",
    "title": "Project instructions",
    "purpose": "Give each project its own standing instructions.",
@@ -140,7 +140,7 @@
   },
   {
    "id": "D9",
-   "planned_date": "2026-12-30",
+   "planned_date": "2027-01-12",
    "area": "Projects",
    "title": "Project knowledge files",
    "purpose": "Ground a project's chats in its own documents.",
@@ -155,7 +155,7 @@
   },
   {
    "id": "D10",
-   "planned_date": "2027-01-01",
+   "planned_date": "2027-01-15",
    "area": "UX",
    "title": "Empty states with next actions",
    "purpose": "Every empty page tells the person what to do next.",
@@ -170,7 +170,7 @@
   },
   {
    "id": "D11",
-   "planned_date": "2027-01-03",
+   "planned_date": "2027-01-19",
    "area": "Performance",
    "title": "Service-worker caching of static assets",
    "purpose": "Faster repeat loads and resilience on weak networks.",
@@ -185,7 +185,7 @@
   },
   {
    "id": "D12",
-   "planned_date": "2027-01-05",
+   "planned_date": "2027-01-22",
    "area": "Chat",
    "title": "Regenerate with a different model",
    "purpose": "Compare answers across models.",
@@ -200,7 +200,7 @@
   },
   {
    "id": "D13",
-   "planned_date": "2027-01-07",
+   "planned_date": "2027-01-26",
    "area": "Settings",
    "title": "Text size and density",
    "purpose": "Make reading comfortable on any screen.",
@@ -215,7 +215,7 @@
   },
   {
    "id": "D14",
-   "planned_date": "2027-01-09",
+   "planned_date": "2027-01-29",
    "area": "Mobile",
    "title": "Pull to refresh in lists",
    "purpose": "Natural refresh gesture on phones.",
@@ -230,7 +230,7 @@
   },
   {
    "id": "D15",
-   "planned_date": "2027-01-11",
+   "planned_date": "2027-02-02",
    "area": "Quality",
    "title": "Offline banner and retry queue",
    "purpose": "Clear behaviour when the connection drops.",
@@ -245,7 +245,7 @@
   },
   {
    "id": "D16",
-   "planned_date": "2027-01-13",
+   "planned_date": "2027-02-05",
    "area": "Chat",
    "title": "Message timestamps on hover/tap",
    "purpose": "Know when something was said.",
@@ -260,7 +260,7 @@
   },
   {
    "id": "D17",
-   "planned_date": "2027-01-15",
+   "planned_date": "2027-02-09",
    "area": "Artifacts",
    "title": "Artifact version history",
    "purpose": "Go back to an earlier version of an artifact.",
@@ -276,7 +276,7 @@
   },
   {
    "id": "D18",
-   "planned_date": "2027-01-17",
+   "planned_date": "2027-02-12",
    "area": "Work",
    "title": "Approx Work task templates",
    "purpose": "Start common tasks faster.",
@@ -291,7 +291,7 @@
   },
   {
    "id": "D19",
-   "planned_date": "2027-01-19",
+   "planned_date": "2027-02-16",
    "area": "Code",
    "title": "Approx Code: file tree search",
    "purpose": "Find files in large repositories.",
@@ -306,7 +306,7 @@
   },
   {
    "id": "D20",
-   "planned_date": "2027-01-21",
+   "planned_date": "2027-02-19",
    "area": "Education",
    "title": "Flashcards from a chat",
    "purpose": "Turn explanations into study cards.",
@@ -321,7 +321,7 @@
   },
   {
    "id": "D21",
-   "planned_date": "2027-01-23",
+   "planned_date": "2027-02-23",
    "area": "Chat",
    "title": "Read aloud controls",
    "purpose": "Listen to answers comfortably.",
@@ -336,7 +336,7 @@
   },
   {
    "id": "D22",
-   "planned_date": "2027-01-25",
+   "planned_date": "2027-02-26",
    "area": "UX",
    "title": "Command palette",
    "purpose": "Jump anywhere by typing.",
@@ -351,7 +351,7 @@
   },
   {
    "id": "D23",
-   "planned_date": "2027-01-27",
+   "planned_date": "2027-03-02",
    "area": "Settings",
    "title": "Notification preferences per channel",
    "purpose": "Choose email vs in-app for each notification type.",
@@ -366,7 +366,7 @@
   },
   {
    "id": "D24",
-   "planned_date": "2027-01-29",
+   "planned_date": "2027-03-05",
    "area": "Performance",
    "title": "Image upload compression",
    "purpose": "Faster uploads on mobile data.",
@@ -381,7 +381,7 @@
   },
   {
    "id": "D25",
-   "planned_date": "2027-01-31",
+   "planned_date": "2027-03-09",
    "area": "Files",
    "title": "Drag and drop anywhere",
    "purpose": "Attach files without hunting for the + button.",
@@ -396,7 +396,7 @@
   },
   {
    "id": "D26",
-   "planned_date": "2027-02-02",
+   "planned_date": "2027-03-12",
    "area": "Chat",
    "title": "Suggested follow-ups",
    "purpose": "Help people continue the conversation.",
@@ -411,7 +411,7 @@
   },
   {
    "id": "D27",
-   "planned_date": "2027-02-04",
+   "planned_date": "2027-03-16",
    "area": "Accessibility",
    "title": "Screen reader audit fixes",
    "purpose": "Usable with TalkBack and NVDA.",
@@ -426,7 +426,7 @@
   },
   {
    "id": "D28",
-   "planned_date": "2027-02-06",
+   "planned_date": "2027-03-19",
    "area": "Projects",
    "title": "Move several chats to a project",
    "purpose": "Organise faster.",
@@ -441,7 +441,7 @@
   },
   {
    "id": "D29",
-   "planned_date": "2027-02-08",
+   "planned_date": "2027-03-23",
    "area": "Artifacts",
    "title": "Share artifact as public link",
    "purpose": "Share work with people outside Approx.",
@@ -456,7 +456,7 @@
   },
   {
    "id": "D30",
-   "planned_date": "2027-02-10",
+   "planned_date": "2027-03-26",
    "area": "Security",
    "title": "Session list with sign-out everywhere",
    "purpose": "See and end active sessions.",
@@ -471,7 +471,7 @@
   },
   {
    "id": "D31",
-   "planned_date": "2027-02-12",
+   "planned_date": "2027-03-30",
    "area": "Chat",
    "title": "Conversation export to PDF",
    "purpose": "Keep or send a clean copy of a chat.",
@@ -486,7 +486,7 @@
   },
   {
    "id": "D32",
-   "planned_date": "2027-02-14",
+   "planned_date": "2027-04-02",
    "area": "Mobile",
    "title": "Bottom sheet gestures",
    "purpose": "Sheets feel native on phones.",
@@ -501,7 +501,7 @@
   },
   {
    "id": "D33",
-   "planned_date": "2027-02-16",
+   "planned_date": "2027-04-06",
    "area": "Work",
    "title": "Task progress notifications",
    "purpose": "Know when a background task finishes.",
@@ -516,7 +516,7 @@
   },
   {
    "id": "D34",
-   "planned_date": "2027-02-18",
+   "planned_date": "2027-04-09",
    "area": "Code",
    "title": "Approx Code: diff viewer improvements",
    "purpose": "Review proposed changes clearly.",
@@ -531,7 +531,7 @@
   },
   {
    "id": "D35",
-   "planned_date": "2027-02-20",
+   "planned_date": "2027-04-13",
    "area": "Education",
    "title": "Quiz mode with explanations",
    "purpose": "Practise with feedback.",
@@ -546,7 +546,7 @@
   },
   {
    "id": "D36",
-   "planned_date": "2027-02-22",
+   "planned_date": "2027-04-16",
    "area": "Performance",
    "title": "Faster drawer and recents",
    "purpose": "Instant navigation.",
@@ -561,7 +561,7 @@
   },
   {
    "id": "D37",
-   "planned_date": "2027-02-24",
+   "planned_date": "2027-04-20",
    "area": "Settings",
    "title": "Data export self-service status",
    "purpose": "Know when an export is ready.",
@@ -576,7 +576,7 @@
   },
   {
    "id": "D38",
-   "planned_date": "2027-02-26",
+   "planned_date": "2027-04-23",
    "area": "UX",
    "title": "Undo for archive and delete",
    "purpose": "Recover from mistakes.",
@@ -591,7 +591,7 @@
   },
   {
    "id": "D39",
-   "planned_date": "2027-02-28",
+   "planned_date": "2027-04-27",
    "area": "Chat",
    "title": "Conversation branching view",
    "purpose": "See and switch between branches.",
@@ -606,7 +606,7 @@
   },
   {
    "id": "D40",
-   "planned_date": "2027-03-02",
+   "planned_date": "2027-04-30",
    "area": "Files",
    "title": "Paste images from clipboard",
    "purpose": "Attach screenshots instantly.",
@@ -621,7 +621,7 @@
   },
   {
    "id": "D41",
-   "planned_date": "2027-03-04",
+   "planned_date": "2027-05-04",
    "area": "Quality",
    "title": "Client error reporting",
    "purpose": "Find and fix UI errors quickly.",
@@ -636,7 +636,7 @@
   },
   {
    "id": "D42",
-   "planned_date": "2027-03-06",
+   "planned_date": "2027-05-07",
    "area": "AI",
    "title": "Smart chat titles",
    "purpose": "Find chats by meaningful names.",
@@ -652,7 +652,7 @@
   },
   {
    "id": "D43",
-   "planned_date": "2027-03-08",
+   "planned_date": "2027-05-11",
    "area": "Projects",
    "title": "Project activity feed",
    "purpose": "See what happened in a project.",
@@ -667,7 +667,7 @@
   },
   {
    "id": "D44",
-   "planned_date": "2027-03-10",
+   "planned_date": "2027-05-14",
    "area": "Artifacts",
    "title": "Artifact templates gallery",
    "purpose": "Start documents, slides and sheets faster.",
@@ -682,7 +682,7 @@
   },
   {
    "id": "D45",
-   "planned_date": "2027-03-12",
+   "planned_date": "2027-05-18",
    "area": "Accessibility",
    "title": "Reduced-motion mode",
    "purpose": "Comfort for motion-sensitive people.",
@@ -697,7 +697,7 @@
   },
   {
    "id": "D46",
-   "planned_date": "2027-03-14",
+   "planned_date": "2027-05-21",
    "area": "Mobile",
    "title": "Android share target",
    "purpose": "Send text and files from other apps into Approx.",
@@ -712,7 +712,7 @@
   },
   {
    "id": "D47",
-   "planned_date": "2027-03-16",
+   "planned_date": "2027-05-25",
    "area": "Chat",
    "title": "Message reactions for feedback",
    "purpose": "Quick feedback beyond thumbs.",
@@ -727,7 +727,7 @@
   },
   {
    "id": "D48",
-   "planned_date": "2027-03-18",
+   "planned_date": "2027-05-28",
    "area": "Work",
    "title": "Scheduled task run history",
    "purpose": "Trust recurring tasks.",
@@ -742,7 +742,7 @@
   },
   {
    "id": "D49",
-   "planned_date": "2027-03-20",
+   "planned_date": "2027-06-01",
    "area": "Code",
    "title": "Approx Code: run tests button",
    "purpose": "Check changes before applying.",
@@ -757,7 +757,7 @@
   },
   {
    "id": "D50",
-   "planned_date": "2027-03-22",
+   "planned_date": "2027-06-04",
    "area": "Education",
    "title": "Study plan generator",
    "purpose": "Plan learning over weeks.",
@@ -772,7 +772,7 @@
   },
   {
    "id": "D51",
-   "planned_date": "2027-03-24",
+   "planned_date": "2027-06-08",
    "area": "Performance",
    "title": "Bundle splitting for rarely used pages",
    "purpose": "Lighter first load.",
@@ -787,7 +787,7 @@
   },
   {
    "id": "D52",
-   "planned_date": "2027-03-26",
+   "planned_date": "2027-06-11",
    "area": "Settings",
    "title": "Default model and mode per workspace",
    "purpose": "Fewer clicks for regular work.",
@@ -802,7 +802,7 @@
   },
   {
    "id": "D53",
-   "planned_date": "2027-03-28",
+   "planned_date": "2027-06-15",
    "area": "UX",
    "title": "Onboarding tour for new accounts",
    "purpose": "Help new people find key features.",
@@ -817,7 +817,7 @@
   },
   {
    "id": "D54",
-   "planned_date": "2027-03-30",
+   "planned_date": "2027-06-18",
    "area": "Chat",
    "title": "Long reply navigation",
    "purpose": "Move through long answers.",
@@ -832,7 +832,7 @@
   },
   {
    "id": "D55",
-   "planned_date": "2027-04-01",
+   "planned_date": "2027-06-22",
    "area": "Files",
    "title": "File library page",
    "purpose": "One place for all uploaded files.",
@@ -847,7 +847,7 @@
   },
   {
    "id": "D56",
-   "planned_date": "2027-04-03",
+   "planned_date": "2027-06-25",
    "area": "Security",
    "title": "Two-step verification reminders",
    "purpose": "Encourage account protection.",
@@ -862,7 +862,7 @@
   },
   {
    "id": "D57",
-   "planned_date": "2027-04-05",
+   "planned_date": "2027-06-29",
    "area": "AI",
    "title": "Summarise this chat",
    "purpose": "Catch up on long conversations.",
@@ -877,7 +877,7 @@
   },
   {
    "id": "D58",
-   "planned_date": "2027-04-07",
+   "planned_date": "2027-07-02",
    "area": "Projects",
    "title": "Project sharing with teammates",
    "purpose": "Collaborate on a project.",
@@ -893,7 +893,7 @@
   },
   {
    "id": "D59",
-   "planned_date": "2027-04-09",
+   "planned_date": "2027-07-06",
    "area": "Artifacts",
    "title": "Artifact comments",
    "purpose": "Discuss changes on an artifact.",
@@ -908,7 +908,7 @@
   },
   {
    "id": "D60",
-   "planned_date": "2027-04-11",
+   "planned_date": "2027-07-09",
    "area": "Accessibility",
    "title": "High-contrast theme",
    "purpose": "Readable for low-vision people.",
@@ -923,7 +923,7 @@
   },
   {
    "id": "D61",
-   "planned_date": "2027-04-13",
+   "planned_date": "2027-07-13",
    "area": "Mobile",
    "title": "Haptic feedback consistency",
    "purpose": "Tactile confirmation on phones.",
@@ -938,7 +938,7 @@
   },
   {
    "id": "D62",
-   "planned_date": "2027-04-15",
+   "planned_date": "2027-07-16",
    "area": "Chat",
    "title": "Draft persistence per chat",
    "purpose": "Never lose a half-typed message.",
@@ -953,7 +953,7 @@
   },
   {
    "id": "D63",
-   "planned_date": "2027-04-17",
+   "planned_date": "2027-07-20",
    "area": "Work",
    "title": "Research reports with sources panel",
    "purpose": "Trust research answers.",
@@ -968,7 +968,7 @@
   },
   {
    "id": "D64",
-   "planned_date": "2027-04-19",
+   "planned_date": "2027-07-23",
    "area": "Code",
    "title": "Approx Code: branch switcher",
    "purpose": "Work on different branches.",
@@ -983,7 +983,7 @@
   },
   {
    "id": "D65",
-   "planned_date": "2027-04-21",
+   "planned_date": "2027-07-27",
    "area": "Education",
    "title": "Progress dashboard",
    "purpose": "See learning progress.",
@@ -998,7 +998,7 @@
   },
   {
    "id": "D66",
-   "planned_date": "2027-04-23",
+   "planned_date": "2027-07-30",
    "area": "Performance",
    "title": "API response caching for model list and settings",
    "purpose": "Fewer repeated requests.",
@@ -1013,7 +1013,7 @@
   },
   {
    "id": "D67",
-   "planned_date": "2027-04-25",
+   "planned_date": "2027-08-03",
    "area": "Settings",
    "title": "Language for the interface",
    "purpose": "Use Approx in English or Urdu.",
@@ -1028,7 +1028,7 @@
   },
   {
    "id": "D68",
-   "planned_date": "2027-04-27",
+   "planned_date": "2027-08-06",
    "area": "UX",
    "title": "Toast and error message consistency",
    "purpose": "Clear, consistent messages.",
@@ -1043,7 +1043,7 @@
   },
   {
    "id": "D69",
-   "planned_date": "2027-04-29",
+   "planned_date": "2027-08-10",
    "area": "Chat",
    "title": "Mention a project or file with @",
    "purpose": "Bring context in quickly.",
@@ -1058,7 +1058,7 @@
   },
   {
    "id": "D70",
-   "planned_date": "2027-05-01",
+   "planned_date": "2027-08-13",
    "area": "Files",
    "title": "Large file upload progress",
    "purpose": "Know an upload is working.",
@@ -1073,7 +1073,7 @@
   },
   {
    "id": "D71",
-   "planned_date": "2027-05-03",
+   "planned_date": "2027-08-17",
    "area": "Security",
    "title": "Login alerts settings",
    "purpose": "Control security emails.",
@@ -1088,7 +1088,7 @@
   },
   {
    "id": "D72",
-   "planned_date": "2027-05-05",
+   "planned_date": "2027-08-20",
    "area": "AI",
    "title": "Explain selected text",
    "purpose": "Get help with part of an answer.",
@@ -1103,7 +1103,7 @@
   },
   {
    "id": "D73",
-   "planned_date": "2027-05-07",
+   "planned_date": "2027-08-24",
    "area": "Projects",
    "title": "Project archive",
    "purpose": "Tidy up finished projects.",
@@ -1118,7 +1118,7 @@
   },
   {
    "id": "D74",
-   "planned_date": "2027-05-09",
+   "planned_date": "2027-08-27",
    "area": "Artifacts",
    "title": "Export artifacts to DOCX/PDF/PPTX",
    "purpose": "Use work in other tools.",
@@ -1134,7 +1134,7 @@
   },
   {
    "id": "D75",
-   "planned_date": "2027-05-11",
+   "planned_date": "2027-08-31",
    "area": "Accessibility",
    "title": "Focus management audit",
    "purpose": "Keyboard users never get lost.",
@@ -1149,7 +1149,7 @@
   },
   {
    "id": "D76",
-   "planned_date": "2027-05-13",
+   "planned_date": "2027-09-03",
    "area": "Mobile",
    "title": "Compact composer on small screens",
    "purpose": "More room for the conversation.",
@@ -1164,7 +1164,7 @@
   },
   {
    "id": "D77",
-   "planned_date": "2027-05-15",
+   "planned_date": "2027-09-07",
    "area": "Chat",
    "title": "Code block run in sandbox (JS)",
    "purpose": "Try small snippets.",
@@ -1179,7 +1179,7 @@
   },
   {
    "id": "D78",
-   "planned_date": "2027-05-17",
+   "planned_date": "2027-09-10",
    "area": "Work",
    "title": "Task handoff between chat and Work",
    "purpose": "Continue a task where it fits best.",
@@ -1194,7 +1194,7 @@
   },
   {
    "id": "D79",
-   "planned_date": "2027-05-19",
+   "planned_date": "2027-09-14",
    "area": "Code",
    "title": "Approx Code: inline AI edit",
    "purpose": "Change a selection with an instruction.",
@@ -1209,7 +1209,7 @@
   },
   {
    "id": "D80",
-   "planned_date": "2027-05-21",
+   "planned_date": "2027-09-17",
    "area": "Education",
    "title": "Explain like I'm new mode",
    "purpose": "Adapt explanations.",
@@ -1224,7 +1224,7 @@
   },
   {
    "id": "D81",
-   "planned_date": "2027-05-23",
+   "planned_date": "2027-09-21",
    "area": "Performance",
    "title": "Image lazy loading and sizing",
    "purpose": "Faster pages with images.",
@@ -1239,7 +1239,7 @@
   },
   {
    "id": "D82",
-   "planned_date": "2027-05-25",
+   "planned_date": "2027-09-24",
    "area": "Settings",
    "title": "Import settings and memories",
    "purpose": "Move preferences from a file.",
@@ -1254,7 +1254,7 @@
   },
   {
    "id": "D83",
-   "planned_date": "2027-05-27",
+   "planned_date": "2027-09-28",
    "area": "UX",
    "title": "Breadcrumbs in deep pages",
    "purpose": "Know where you are.",
@@ -1269,7 +1269,7 @@
   },
   {
    "id": "D84",
-   "planned_date": "2027-05-29",
+   "planned_date": "2027-10-01",
    "area": "Chat",
    "title": "Voice input improvements",
    "purpose": "Dictate reliably.",
@@ -1284,7 +1284,7 @@
   },
   {
    "id": "D85",
-   "planned_date": "2027-05-31",
+   "planned_date": "2027-10-05",
    "area": "Files",
    "title": "Spreadsheet preview",
    "purpose": "Read CSV/XLSX files in Approx.",
@@ -1299,7 +1299,7 @@
   },
   {
    "id": "D86",
-   "planned_date": "2027-06-02",
+   "planned_date": "2027-10-08",
    "area": "Security",
    "title": "Content Security Policy tightening",
    "purpose": "Reduce injection risk.",
@@ -1314,7 +1314,7 @@
   },
   {
    "id": "D87",
-   "planned_date": "2027-06-04",
+   "planned_date": "2027-10-12",
    "area": "AI",
    "title": "Memory suggestions",
    "purpose": "Remember useful facts with consent.",
@@ -1330,7 +1330,7 @@
   },
   {
    "id": "D88",
-   "planned_date": "2027-06-06",
+   "planned_date": "2027-10-15",
    "area": "Projects",
    "title": "Project templates",
    "purpose": "Start structured projects.",
@@ -1345,7 +1345,7 @@
   },
   {
    "id": "D89",
-   "planned_date": "2027-06-08",
+   "planned_date": "2027-10-19",
    "area": "Artifacts",
    "title": "Artifact search",
    "purpose": "Find artifacts quickly.",
@@ -1360,7 +1360,7 @@
   },
   {
    "id": "D90",
-   "planned_date": "2027-06-10",
+   "planned_date": "2027-10-22",
    "area": "Accessibility",
    "title": "Captions for voice replies",
    "purpose": "Follow voice replies in noisy places.",
@@ -1375,7 +1375,7 @@
   },
   {
    "id": "D91",
-   "planned_date": "2027-06-12",
+   "planned_date": "2027-10-26",
    "area": "Mobile",
    "title": "Landscape layout for tablets",
    "purpose": "Use space well on tablets.",
@@ -1390,7 +1390,7 @@
   },
   {
    "id": "D92",
-   "planned_date": "2027-06-14",
+   "planned_date": "2027-10-29",
    "area": "Chat",
    "title": "Conversation folders in History",
    "purpose": "Organise without projects.",
@@ -1405,7 +1405,7 @@
   },
   {
    "id": "D93",
-   "planned_date": "2027-06-16",
+   "planned_date": "2027-11-02",
    "area": "Work",
    "title": "Approval step for sensitive tasks",
    "purpose": "Stay in control of actions.",
@@ -1420,7 +1420,7 @@
   },
   {
    "id": "D94",
-   "planned_date": "2027-06-18",
+   "planned_date": "2027-11-05",
    "area": "Code",
    "title": "Approx Code: terminal output viewer",
    "purpose": "Readable command output.",
@@ -1435,7 +1435,7 @@
   },
   {
    "id": "D95",
-   "planned_date": "2027-06-20",
+   "planned_date": "2027-11-09",
    "area": "Education",
    "title": "Practice from your own files",
    "purpose": "Study from your material.",
@@ -1450,7 +1450,7 @@
   },
   {
    "id": "D96",
-   "planned_date": "2027-06-22",
+   "planned_date": "2027-11-12",
    "area": "Performance",
    "title": "Server-side pagination for History",
    "purpose": "History stays fast as it grows.",
@@ -1465,7 +1465,7 @@
   },
   {
    "id": "D97",
-   "planned_date": "2027-06-24",
+   "planned_date": "2027-11-16",
    "area": "Settings",
    "title": "Per-chat model memory opt-out",
    "purpose": "Keep some chats out of memory.",
@@ -1480,7 +1480,7 @@
   },
   {
    "id": "D98",
-   "planned_date": "2027-06-26",
+   "planned_date": "2027-11-19",
    "area": "UX",
    "title": "Unified search page",
    "purpose": "Search chats, projects, files and artifacts at once.",
@@ -1495,7 +1495,7 @@
   },
   {
    "id": "D99",
-   "planned_date": "2027-06-28",
+   "planned_date": "2027-11-23",
    "area": "Chat",
    "title": "Pin messages inside a chat",
    "purpose": "Keep key answers visible.",
@@ -1510,7 +1510,7 @@
   },
   {
    "id": "D100",
-   "planned_date": "2027-06-30",
+   "planned_date": "2027-11-26",
    "area": "Files",
    "title": "Image editing basics",
    "purpose": "Crop and annotate before sending.",
@@ -1526,7 +1526,7 @@
   },
   {
    "id": "D101",
-   "planned_date": "2027-07-02",
+   "planned_date": "2027-11-30",
    "area": "Security",
    "title": "Admin audit log viewer improvements",
    "purpose": "Trace admin actions.",
@@ -1541,7 +1541,7 @@
   },
   {
    "id": "D102",
-   "planned_date": "2027-07-04",
+   "planned_date": "2027-12-03",
    "area": "AI",
    "title": "Tone presets",
    "purpose": "Quickly change writing style.",
@@ -1556,7 +1556,7 @@
   },
   {
    "id": "D103",
-   "planned_date": "2027-07-06",
+   "planned_date": "2027-12-07",
    "area": "Projects",
    "title": "Project-level model default",
    "purpose": "Consistent answers in a project.",
@@ -1571,7 +1571,7 @@
   },
   {
    "id": "D104",
-   "planned_date": "2027-07-08",
+   "planned_date": "2027-12-10",
    "area": "Artifacts",
    "title": "Diagrams artifact type",
    "purpose": "Create flowcharts from text.",
@@ -1586,7 +1586,7 @@
   },
   {
    "id": "D105",
-   "planned_date": "2027-07-10",
+   "planned_date": "2027-12-14",
    "area": "Accessibility",
    "title": "Text spacing compatibility",
    "purpose": "Works with custom text spacing.",
@@ -1601,7 +1601,7 @@
   },
   {
    "id": "D106",
-   "planned_date": "2027-07-12",
+   "planned_date": "2027-12-17",
    "area": "Mobile",
    "title": "App shortcuts",
    "purpose": "Jump straight in from the home screen.",
@@ -1616,7 +1616,7 @@
   },
   {
    "id": "D107",
-   "planned_date": "2027-07-14",
+   "planned_date": "2027-12-21",
    "area": "Chat",
    "title": "Stop and continue generation",
    "purpose": "Finish cut-off answers.",
@@ -1631,7 +1631,7 @@
   },
   {
    "id": "D108",
-   "planned_date": "2027-07-16",
+   "planned_date": "2027-12-24",
    "area": "Work",
    "title": "Weekly digest",
    "purpose": "Know what Approx did for you.",
@@ -1646,7 +1646,7 @@
   },
   {
    "id": "D109",
-   "planned_date": "2027-07-18",
+   "planned_date": "2027-12-28",
    "area": "Code",
    "title": "Approx Code: PR summary drafts",
    "purpose": "Explain changes for reviewers.",
@@ -1661,7 +1661,7 @@
   },
   {
    "id": "D110",
-   "planned_date": "2027-07-20",
+   "planned_date": "2027-12-31",
    "area": "Education",
    "title": "Timed exam practice",
    "purpose": "Prepare for real exams.",
@@ -1676,7 +1676,7 @@
   },
   {
    "id": "D111",
-   "planned_date": "2027-07-22",
+   "planned_date": "2028-01-04",
    "area": "Performance",
    "title": "Reduce chat streaming CPU",
    "purpose": "Smooth streaming on low-end phones.",
@@ -1691,7 +1691,7 @@
   },
   {
    "id": "D112",
-   "planned_date": "2027-07-24",
+   "planned_date": "2028-01-07",
    "area": "Settings",
    "title": "Delete individual memories in bulk",
    "purpose": "Manage memory easily.",
@@ -1706,7 +1706,7 @@
   },
   {
    "id": "D113",
-   "planned_date": "2027-07-26",
+   "planned_date": "2028-01-11",
    "area": "UX",
    "title": "Consistent date and time formatting",
    "purpose": "Clear times everywhere.",
@@ -1721,7 +1721,7 @@
   },
   {
    "id": "D114",
-   "planned_date": "2027-07-28",
+   "planned_date": "2028-01-14",
    "area": "Chat",
    "title": "Inline citations hover cards",
    "purpose": "Check sources without leaving.",
@@ -1736,7 +1736,7 @@
   },
   {
    "id": "D115",
-   "planned_date": "2027-07-30",
+   "planned_date": "2028-01-18",
    "area": "Files",
    "title": "Folder upload",
    "purpose": "Bring whole folders into a project.",
@@ -1751,7 +1751,7 @@
   },
   {
    "id": "D116",
-   "planned_date": "2027-08-01",
+   "planned_date": "2028-01-21",
    "area": "Security",
    "title": "Rate-limit feedback in UI",
    "purpose": "Understand limits.",
@@ -1766,7 +1766,7 @@
   },
   {
    "id": "D117",
-   "planned_date": "2027-08-03",
+   "planned_date": "2028-01-25",
    "area": "AI",
    "title": "Compare two answers side by side",
    "purpose": "Pick the better answer.",
@@ -1781,7 +1781,7 @@
   },
   {
    "id": "D118",
-   "planned_date": "2027-08-05",
+   "planned_date": "2028-01-28",
    "area": "Projects",
    "title": "Project dashboard cards",
    "purpose": "Overview of each project.",
@@ -1796,7 +1796,7 @@
   },
   {
    "id": "D119",
-   "planned_date": "2027-08-07",
+   "planned_date": "2028-02-01",
    "area": "Artifacts",
    "title": "Collaborative editing indicators",
    "purpose": "Avoid overwriting others' changes.",
@@ -1811,7 +1811,7 @@
   },
   {
    "id": "D120",
-   "planned_date": "2027-08-09",
+   "planned_date": "2028-02-04",
    "area": "Accessibility",
    "title": "Accessible charts",
    "purpose": "Charts readable by everyone.",
@@ -1826,7 +1826,7 @@
   },
   {
    "id": "D121",
-   "planned_date": "2027-08-11",
+   "planned_date": "2028-02-08",
    "area": "Mobile",
    "title": "Install prompt and update notice",
    "purpose": "Keep the app current.",
@@ -1841,7 +1841,7 @@
   },
   {
    "id": "D122",
-   "planned_date": "2027-08-13",
+   "planned_date": "2028-02-11",
    "area": "Chat",
    "title": "Conversation statistics",
    "purpose": "Understand your usage per chat.",
@@ -1856,7 +1856,7 @@
   },
   {
    "id": "D123",
-   "planned_date": "2027-08-15",
+   "planned_date": "2028-02-15",
    "area": "Work",
    "title": "Email drafting with approval",
    "purpose": "Write emails faster with control.",
@@ -1872,7 +1872,7 @@
   },
   {
    "id": "D124",
-   "planned_date": "2027-08-17",
+   "planned_date": "2028-02-18",
    "area": "Code",
    "title": "Approx Code: environment health check",
    "purpose": "Know a code environment works.",
@@ -1887,7 +1887,7 @@
   },
   {
    "id": "D125",
-   "planned_date": "2027-08-19",
+   "planned_date": "2028-02-22",
    "area": "Education",
    "title": "Teacher sharing of quizzes",
    "purpose": "Share practice sets.",
@@ -1902,7 +1902,7 @@
   },
   {
    "id": "D126",
-   "planned_date": "2027-08-21",
+   "planned_date": "2028-02-25",
    "area": "Performance",
    "title": "Database query timing in admin",
    "purpose": "Spot slow features.",
@@ -1917,7 +1917,7 @@
   },
   {
    "id": "D127",
-   "planned_date": "2027-08-23",
+   "planned_date": "2028-02-29",
    "area": "Settings",
    "title": "Keyboard layout friendly shortcuts",
    "purpose": "Shortcuts work on all keyboards.",
@@ -1932,7 +1932,7 @@
   },
   {
    "id": "D128",
-   "planned_date": "2027-08-25",
+   "planned_date": "2028-03-03",
    "area": "UX",
    "title": "Skeleton loaders everywhere",
    "purpose": "No blank flashes.",
@@ -1947,7 +1947,7 @@
   },
   {
    "id": "D129",
-   "planned_date": "2027-08-27",
+   "planned_date": "2028-03-07",
    "area": "Chat",
    "title": "Math and table rendering polish",
    "purpose": "Readable technical answers.",
@@ -1962,7 +1962,7 @@
   },
   {
    "id": "D130",
-   "planned_date": "2027-08-29",
+   "planned_date": "2028-03-10",
    "area": "Files",
    "title": "Duplicate upload detection",
    "purpose": "Avoid storing the same file twice.",
@@ -1977,7 +1977,7 @@
   },
   {
    "id": "D131",
-   "planned_date": "2027-08-31",
+   "planned_date": "2028-03-14",
    "area": "Security",
    "title": "Privacy dashboard",
    "purpose": "See what data Approx holds.",
@@ -1992,7 +1992,7 @@
   },
   {
    "id": "D132",
-   "planned_date": "2027-09-02",
+   "planned_date": "2028-03-17",
    "area": "AI",
    "title": "Auto-detect language of replies",
    "purpose": "Answer in the person's language.",
@@ -2007,7 +2007,7 @@
   },
   {
    "id": "D133",
-   "planned_date": "2027-09-04",
+   "planned_date": "2028-03-21",
    "area": "Projects",
    "title": "Project search",
    "purpose": "Find text inside a project.",
@@ -2022,7 +2022,7 @@
   },
   {
    "id": "D134",
-   "planned_date": "2027-09-06",
+   "planned_date": "2028-03-24",
    "area": "Artifacts",
    "title": "Slides presenter mode",
    "purpose": "Present directly from Approx.",
@@ -2037,7 +2037,7 @@
   },
   {
    "id": "D135",
-   "planned_date": "2027-09-08",
+   "planned_date": "2028-03-28",
    "area": "Accessibility",
    "title": "Voice control labels",
    "purpose": "Work with voice access tools.",
@@ -2052,7 +2052,7 @@
   },
   {
    "id": "D136",
-   "planned_date": "2027-09-10",
+   "planned_date": "2028-03-31",
    "area": "Mobile",
    "title": "Gesture to open drawer",
    "purpose": "Faster navigation on phones.",
@@ -2067,7 +2067,7 @@
   },
   {
    "id": "D137",
-   "planned_date": "2027-09-12",
+   "planned_date": "2028-04-04",
    "area": "Chat",
    "title": "Templates for prompts",
    "purpose": "Reuse prompts you write often.",
@@ -2082,7 +2082,7 @@
   },
   {
    "id": "D138",
-   "planned_date": "2027-09-14",
+   "planned_date": "2028-04-07",
    "area": "Work",
    "title": "Calendar-aware scheduling",
    "purpose": "Schedule tasks around availability.",
@@ -2097,7 +2097,7 @@
   },
   {
    "id": "D139",
-   "planned_date": "2027-09-16",
+   "planned_date": "2028-04-11",
    "area": "Code",
    "title": "Approx Code: commit message suggestions",
    "purpose": "Better commit history.",
@@ -2112,7 +2112,7 @@
   },
   {
    "id": "D140",
-   "planned_date": "2027-09-18",
+   "planned_date": "2028-04-14",
    "area": "Education",
    "title": "Spaced repetition for flashcards",
    "purpose": "Remember more with less time.",
@@ -2127,7 +2127,7 @@
   },
   {
    "id": "D141",
-   "planned_date": "2027-09-20",
+   "planned_date": "2028-04-18",
    "area": "Performance",
    "title": "Cold start reduction",
    "purpose": "Faster first response after idle.",
@@ -2142,7 +2142,7 @@
   },
   {
    "id": "D142",
-   "planned_date": "2027-09-22",
+   "planned_date": "2028-04-21",
    "area": "Settings",
    "title": "Theme scheduling",
    "purpose": "Light by day, dark by night.",
@@ -2157,7 +2157,7 @@
   },
   {
    "id": "D143",
-   "planned_date": "2027-09-24",
+   "planned_date": "2028-04-25",
    "area": "UX",
    "title": "Help center inside the app",
    "purpose": "Answers without leaving Approx.",
@@ -2172,7 +2172,7 @@
   },
   {
    "id": "D144",
-   "planned_date": "2027-09-26",
+   "planned_date": "2028-04-28",
    "area": "Chat",
    "title": "Retry with web research",
    "purpose": "Better answers on current topics.",
@@ -2187,7 +2187,7 @@
   },
   {
    "id": "D145",
-   "planned_date": "2027-09-28",
+   "planned_date": "2028-05-02",
    "area": "Files",
    "title": "OCR for scanned PDFs",
    "purpose": "Use scanned documents as context.",
@@ -2202,7 +2202,7 @@
   },
   {
    "id": "D146",
-   "planned_date": "2027-09-30",
+   "planned_date": "2028-05-05",
    "area": "Security",
    "title": "Session timeout settings",
    "purpose": "Control idle sign-out.",
@@ -2217,7 +2217,7 @@
   },
   {
    "id": "D147",
-   "planned_date": "2027-10-02",
+   "planned_date": "2028-05-09",
    "area": "AI",
    "title": "Agent run transparency",
    "purpose": "See what an agent did.",
@@ -2232,7 +2232,7 @@
   },
   {
    "id": "D148",
-   "planned_date": "2027-10-04",
+   "planned_date": "2028-05-12",
    "area": "Projects",
    "title": "Project export",
    "purpose": "Take a project with you.",
@@ -2247,7 +2247,7 @@
   },
   {
    "id": "D149",
-   "planned_date": "2027-10-06",
+   "planned_date": "2028-05-16",
    "area": "Artifacts",
    "title": "Spreadsheet formulas expansion",
    "purpose": "More useful sheets.",
@@ -2262,7 +2262,7 @@
   },
   {
    "id": "D150",
-   "planned_date": "2027-10-08",
+   "planned_date": "2028-05-19",
    "area": "Accessibility",
    "title": "Annual accessibility review",
    "purpose": "Keep quality high.",
@@ -2277,7 +2277,7 @@
   },
   {
    "id": "D151",
-   "planned_date": "2027-10-10",
+   "planned_date": "2028-05-23",
    "area": "Mobile",
    "title": "Low-data mode",
    "purpose": "Use Approx on expensive data.",
@@ -2292,7 +2292,7 @@
   },
   {
    "id": "D152",
-   "planned_date": "2027-10-12",
+   "planned_date": "2028-05-26",
    "area": "Chat",
    "title": "Conversation sharing with privacy controls",
    "purpose": "Share safely.",
@@ -2307,7 +2307,7 @@
   },
   {
    "id": "D153",
-   "planned_date": "2027-10-14",
+   "planned_date": "2028-05-30",
    "area": "Work",
    "title": "Multi-step workflows",
    "purpose": "Chain tasks together.",
@@ -2322,7 +2322,7 @@
   },
   {
    "id": "D154",
-   "planned_date": "2027-10-16",
+   "planned_date": "2028-06-02",
    "area": "Code",
    "title": "Approx Code: repository insights",
    "purpose": "Understand a codebase faster.",
@@ -2337,7 +2337,7 @@
   },
   {
    "id": "D155",
-   "planned_date": "2027-10-18",
+   "planned_date": "2028-06-06",
    "area": "Education",
    "title": "Classroom spaces",
    "purpose": "Group study with others.",
@@ -2352,7 +2352,7 @@
   },
   {
    "id": "D156",
-   "planned_date": "2027-10-20",
+   "planned_date": "2028-06-09",
    "area": "Performance",
    "title": "Edge caching for public pages",
    "purpose": "Fast legal and help pages.",
@@ -2367,7 +2367,7 @@
   },
   {
    "id": "D157",
-   "planned_date": "2027-10-22",
+   "planned_date": "2028-06-13",
    "area": "Settings",
    "title": "Accessibility settings page",
    "purpose": "All comfort options in one place.",
@@ -2382,7 +2382,7 @@
   },
   {
    "id": "D158",
-   "planned_date": "2027-10-24",
+   "planned_date": "2028-06-16",
    "area": "UX",
    "title": "Year-end design consistency pass",
    "purpose": "A polished, consistent app.",
@@ -2397,7 +2397,7 @@
   },
   {
    "id": "D159",
-   "planned_date": "2027-10-26",
+   "planned_date": "2028-06-20",
    "area": "Chat",
    "title": "Multi-file attachments in one message",
    "purpose": "Send several files at once.",
@@ -2412,7 +2412,7 @@
   },
   {
    "id": "D160",
-   "planned_date": "2027-10-28",
+   "planned_date": "2028-06-23",
    "area": "Files",
    "title": "Audio file transcription",
    "purpose": "Use recordings as context.",
@@ -2427,7 +2427,7 @@
   },
   {
    "id": "D161",
-   "planned_date": "2027-10-30",
+   "planned_date": "2028-06-27",
    "area": "AI",
    "title": "Model status in the selector",
    "purpose": "Know which models work right now.",
@@ -2442,7 +2442,7 @@
   },
   {
    "id": "D162",
-   "planned_date": "2027-11-01",
+   "planned_date": "2028-06-30",
    "area": "Projects",
    "title": "Pin files in a project",
    "purpose": "Keep key files on top.",
@@ -2457,7 +2457,7 @@
   },
   {
    "id": "D163",
-   "planned_date": "2027-11-03",
+   "planned_date": "2028-07-04",
    "area": "Mobile",
    "title": "Offline reading of recent chats",
    "purpose": "Read chats without signal.",
@@ -2472,7 +2472,7 @@
   },
   {
    "id": "D164",
-   "planned_date": "2027-11-05",
+   "planned_date": "2028-07-07",
    "area": "Work",
    "title": "Background task cancellation",
    "purpose": "Stop tasks that are no longer needed.",
@@ -2487,7 +2487,7 @@
   },
   {
    "id": "D165",
-   "planned_date": "2027-11-07",
+   "planned_date": "2028-07-11",
    "area": "Code",
    "title": "Approx Code: snippet library",
    "purpose": "Reuse code you like.",
@@ -2502,7 +2502,7 @@
   },
   {
    "id": "D166",
-   "planned_date": "2027-11-09",
+   "planned_date": "2028-07-14",
    "area": "Education",
    "title": "Reading mode for long explanations",
    "purpose": "Focus on learning.",
@@ -2517,7 +2517,7 @@
   },
   {
    "id": "D167",
-   "planned_date": "2027-11-11",
+   "planned_date": "2028-07-18",
    "area": "Settings",
    "title": "Connected apps overview",
    "purpose": "See all connections in one place.",
@@ -2532,7 +2532,7 @@
   },
   {
    "id": "D168",
-   "planned_date": "2027-11-13",
+   "planned_date": "2028-07-21",
    "area": "UX",
    "title": "Contextual tips",
    "purpose": "Discover features gradually.",
@@ -2547,7 +2547,7 @@
   },
   {
    "id": "D169",
-   "planned_date": "2027-11-15",
+   "planned_date": "2028-07-25",
    "area": "Security",
    "title": "Download links expiry",
    "purpose": "Protect shared files.",
@@ -2562,7 +2562,7 @@
   },
   {
    "id": "D170",
-   "planned_date": "2027-11-17",
+   "planned_date": "2028-07-28",
    "area": "Performance",
    "title": "Message rendering virtualisation",
    "purpose": "Huge chats stay smooth.",
@@ -2577,7 +2577,7 @@
   },
   {
    "id": "D171",
-   "planned_date": "2027-11-19",
+   "planned_date": "2028-08-01",
    "area": "Chat",
    "title": "Quick actions on selected answer text",
    "purpose": "Act on parts of answers.",
@@ -2592,7 +2592,7 @@
   },
   {
    "id": "D172",
-   "planned_date": "2027-11-21",
+   "planned_date": "2028-08-04",
    "area": "Artifacts",
    "title": "Artifact duplicate and fork",
    "purpose": "Build on existing work.",
@@ -2607,7 +2607,7 @@
   },
   {
    "id": "D173",
-   "planned_date": "2027-11-23",
+   "planned_date": "2028-08-08",
    "area": "Accessibility",
    "title": "Font for dyslexia option",
    "purpose": "Easier reading for more people.",
@@ -2622,7 +2622,7 @@
   },
   {
    "id": "D174",
-   "planned_date": "2027-11-25",
+   "planned_date": "2028-08-11",
    "area": "Mobile",
    "title": "Voice mode on lock screen notification",
    "purpose": "Control voice without unlocking.",
@@ -2637,7 +2637,7 @@
   },
   {
    "id": "D175",
-   "planned_date": "2027-11-27",
+   "planned_date": "2028-08-15",
    "area": "Work",
    "title": "Task outcomes as artifacts",
    "purpose": "Keep task results organised.",
@@ -2652,7 +2652,7 @@
   },
   {
    "id": "D176",
-   "planned_date": "2027-11-29",
+   "planned_date": "2028-08-18",
    "area": "Code",
    "title": "Approx Code: lint and format on request",
    "purpose": "Cleaner code changes.",
@@ -2667,7 +2667,7 @@
   },
   {
    "id": "D177",
-   "planned_date": "2027-12-01",
+   "planned_date": "2028-08-22",
    "area": "Education",
    "title": "Glossary builder",
    "purpose": "Collect key terms.",
@@ -2682,7 +2682,7 @@
   },
   {
    "id": "D178",
-   "planned_date": "2027-12-03",
+   "planned_date": "2028-08-25",
    "area": "Projects",
    "title": "Project member roles",
    "purpose": "Clear permissions.",
@@ -2697,7 +2697,7 @@
   },
   {
    "id": "D179",
-   "planned_date": "2027-12-05",
+   "planned_date": "2028-08-29",
    "area": "Quality",
    "title": "Automated visual regression tests",
    "purpose": "Catch UI breakage before release.",
@@ -2712,7 +2712,7 @@
   },
   {
    "id": "D180",
-   "planned_date": "2027-12-07",
+   "planned_date": "2028-09-01",
    "area": "Quality",
    "title": "Performance budget in CI",
    "purpose": "Keep the app fast.",
@@ -2727,7 +2727,7 @@
   },
   {
    "id": "D181",
-   "planned_date": "2027-12-09",
+   "planned_date": "2028-09-05",
    "area": "Chat",
    "title": "Chat-level instructions",
    "purpose": "Steer one conversation.",
@@ -2742,7 +2742,7 @@
   },
   {
    "id": "D182",
-   "planned_date": "2027-12-11",
+   "planned_date": "2028-09-08",
    "area": "Quality",
    "title": "Release notes in the app",
    "purpose": "Know what changed.",
@@ -2757,7 +2757,7 @@
   },
   {
    "id": "D183",
-   "planned_date": "2027-12-13",
+   "planned_date": "2028-09-12",
    "area": "Quality",
    "title": "Year review and roadmap refresh",
    "purpose": "Plan the next year from real usage.",
@@ -2770,5 +2770,14 @@
    "tests": [],
    "deployed": null
   }
- ]
+ ],
+ "calendar": {
+  "rule": "Every Tuesday and Friday",
+  "start": "2026-12-15",
+  "end": "2038-12-14",
+  "tuesdays": 627,
+  "fridays": 626,
+  "total_releases": 1253,
+  "note": "D-numbers are calendar slots; the admin Feature Catalogue is where features are approved and assigned."
+ }
 }

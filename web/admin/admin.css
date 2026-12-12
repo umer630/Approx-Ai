@@ -275,3 +275,30 @@ table.adm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
    which made mobile browsers zoom the whole panel out. */
 .adm-main { overflow-wrap: break-word; }
 .adm code.wrap { white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
+
+/* Feature Catalogue */
+.fc-filters { gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.fc-filters .input { flex: 1 1 180px; min-width: 0; }
+.fc-tabs { display: flex; gap: 6px; margin: 4px 0 12px; flex-wrap: wrap; }
+.fc-tab { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 7px 14px; font: inherit; cursor: pointer; color: var(--text); }
+.fc-tab.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.fc-tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--surface-2); color: var(--muted); }
+.fc-tag.ok { background: var(--green-soft); color: var(--green-2); }
+.fc-tag.bad { background: var(--danger-soft); color: var(--danger); }
+.fc-tag.warn { background: var(--warn-soft); color: var(--warn); }
+.fc-table .fc-name { white-space: normal; min-width: 220px; }
+.fc-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 8px; }
+.fc-kv dt { color: var(--muted); } .fc-kv dd { margin: 0; }
+.fc-pager { gap: 10px; align-items: center; margin-bottom: 10px; }
+.fc-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.fc-slot { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); }
+.fc-slot-h { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.fc-slot ul { margin: 0; padding-left: 16px; } .fc-slot li { margin: 4px 0; }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--green-2); text-decoration: underline; cursor: pointer; text-align: left; }
+.fc-scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .35); display: grid; place-items: center; z-index: 50; padding: 12px; overflow-y: auto; }
+.fc-panel { background: var(--surface); border-radius: 16px; padding: 18px; width: min(720px, 100%); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.fc-panel h2 { margin: 0; font-size: 18px; }
+.fc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin: 10px 0; }
+.fc-field { display: grid; gap: 4px; margin-bottom: 8px; font-size: 13px; } .fc-field > span { color: var(--muted); }
+.fc-actions { justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.fc-hist ul { padding-left: 16px; }

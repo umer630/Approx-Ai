@@ -48,9 +48,9 @@ const byMonth = {};
 for (const u of data.updates) (byMonth[u.planned_date.slice(0, 7)] ||= []).push(u);
 const counts = data.updates.reduce((a, u) => ((a[u.status] = (a[u.status] || 0) + 1), a), {});
 const areas = data.updates.reduce((a, u) => ((a[u.area] = (a[u.area] || 0) + 1), a), {});
-const master = `# Approx AI — 12-month update roadmap (D1–D${data.updates.length})
+const master = `# Approx AI — 12-year release programme (Tuesday/Friday, D1–D1253)
 
-One update every two days, ${data.updates[0].planned_date} → ${data.updates.at(-1).planned_date}. **Nothing here deploys by itself**:
+Releases on every Tuesday and Friday for 12 years (2026-12-15 → 2038-12-14: 627 Tuesdays + 626 Fridays = 1,253 slots, D1–D1253). The first ${data.updates.length} slots have proposals below (${data.updates[0].planned_date} → ${data.updates.at(-1).planned_date}); the admin Feature Catalogue (Admin → Feature Catalogue) is where features are approved, prioritised and assigned to a slot. **Nothing here deploys by itself**:
 each update goes live only when the owner sends its command (D1, D2, …) and the **Deploy update** workflow passes.
 
 - Updates: **${data.updates.length}** · Status: ${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(' · ')}
