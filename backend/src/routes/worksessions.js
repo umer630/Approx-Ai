@@ -355,6 +355,7 @@ export function registerWorkSessionRoutes(r) {
     const b = await readJson(req);
     if (b.title !== undefined) await run('UPDATE work_sessions SET title = ? WHERE id = ?', str(b.title, 'title', { min: 1, max: 120 }), s.id);
     if (b.status !== undefined) await run('UPDATE work_sessions SET status = ? WHERE id = ?', oneOf(b.status, 'status', ['active', 'archived']), s.id);
+    if (b.pinned !== undefined) await run('UPDATE work_sessions SET pinned_at = ? WHERE id = ?', b.pinned ? ts() : null, s.id);
     if (b.context !== undefined) await run('UPDATE work_sessions SET context = ? WHERE id = ?', str(b.context, 'context', { max: 8000, required: false }) || '', s.id);
     await run('UPDATE work_sessions SET updated_at = ? WHERE id = ?', ts(), s.id);
     sendJson(res, 200, { session: await sessionDetail(await ownSession(u.id, s.id)) });

@@ -376,9 +376,11 @@ function sessionState(s) {
   if (s.status === 'archived') return ['archived', 'Archived'];
   return ['idle', ''];
 }
-function sessionRow(s) {
+function sessionRow(s, onPin) {
   const [st, label] = sessionState(s);
-  return h('a', { class: 'session-row', href: `#/s/${s.id}`, 'data-state': st },
+  const pin = onPin ? h('button', { class: `icon-btn sr-pin${s.pinned ? ' on' : ''}`, 'aria-pressed': String(!!s.pinned), 'aria-label': s.pinned ? `Unpin ${s.title}` : `Pin ${s.title}`, title: s.pinned ? 'Unpin' : 'Pin',
+    onclick: async (e) => { e.preventDefault(); e.stopPropagation(); try { await api(`/api/work-sessions/${s.id}`, { method: 'PATCH', body: { pinned: !s.pinned } }); onPin(); } catch (err) { toast(err.message || 'Could not update the pin'); } } }, icon('pin')) : null;
+  return h('a', { class: 'session-row', href: `#/s/${s.id}`, 'data-state': st }, pin,
     h('span', { class: `sr-ind ${st}`, 'aria-hidden': 'true' }, st === 'stopped' ? icon('warn') : null),
     h('div', { class: 'sr-body' },
       h('div', { class: 'sr-top' }, h('span', { class: 'sr-title' }, s.title), h('span', { class: 'sr-time' }, shortAgo(s.last_activity))),
@@ -392,13 +394,20 @@ export async function codePage(filter = 'all') {
   setHeaderActions(h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('clock')));
   const devices = h('div', { class: 'device-list' });
   const list = h('div', { class: 'session-list' }, skel(3));
+  const pinned = h('div', { class: 'session-list pinned-list' });
   const q = h('input', { class: 'input search-field', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search sessions' });
+  // Bottom composer (reference: Code screen): type what the session is for, then choose environment and repository.
+  const nsText = h('input', { class: 'cc-input', type: 'text', maxlength: '120', placeholder: 'New session', 'aria-label': 'New session', autocomplete: 'off' });
+  const startNew = () => go(`#/code/new${nsText.value.trim() ? `?title=${encodeURIComponent(nsText.value.trim())}` : ''}`);
+  nsText.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); startNew(); } });
   const searchBar = h('div', { class: 'search-bar hidden' }, q);
   const FILTERS = [['all', 'All sessions'], ['active', 'Active'], ['archived', 'Archived']];
   const load = guard(list, 3, async () => {
     const view = filter === 'all' ? 'recent' : filter;
     const r = await api(`/api/session-history?workspace=code&view=${view}${q.value.trim() ? `&q=${encodeURIComponent(q.value.trim())}` : ''}`);
-    list.replaceChildren(...(r.sessions.length ? r.sessions.map(sessionRow) : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one with New session.')]));
+    const pins = r.sessions.filter((x) => x.pinned), rest = r.sessions.filter((x) => !x.pinned);
+    pinned.replaceChildren(...(pins.length ? pins.map((x) => sessionRow(x, load)) : [h('div', { class: 'pin-empty' }, 'Pin sessions you use often. They’ll show here.')]));
+    list.replaceChildren(...(rest.length ? rest.map((x) => sessionRow(x, load)) : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one below.')]));
   });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   const perm = h('span', { class: 'badge' }, '…');
@@ -406,7 +415,8 @@ export async function codePage(filter = 'all') {
   setMain(h('div', { class: 'page code-landing' },
     h('div', { class: 'sec-label' }, 'Devices'), devices,
     h('button', { class: 'pill-btn add-device', onclick: (e) => { e.currentTarget.classList.add('busy'); addDevice().finally(() => document.querySelector('.add-device')?.classList.remove('busy')); } }, icon('plus'), 'Add device'),
-    h('div', { class: 'sec-head' }, h('span', { class: 'sec-label' }, filter === 'all' ? 'Sessions' : `Sessions · ${FILTERS.find((f) => f[0] === filter)[1]}`),
+    filter === 'all' ? h('div', { class: 'sec-label' }, 'Pinned') : null, filter === 'all' ? pinned : null,
+    h('div', { class: 'sec-head' }, h('span', { class: 'sec-label' }, filter === 'all' ? 'Recent sessions' : `Sessions · ${FILTERS.find((f) => f[0] === filter)[1]}`),
       h('button', { class: 'icon-btn', 'aria-label': 'Filter sessions', title: 'Filter sessions', onclick: () => sheet('Show', (s2, close) => s2.append(h('div', { class: 'list' },
         FILTERS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === filter), onclick: () => { close(); codePage(k); } }, h('span', { class: 'grow' }, l), k === filter ? icon('check') : null))))) }, icon('filter'))),
     searchBar, list,
@@ -414,7 +424,10 @@ export async function codePage(filter = 'all') {
       h('div', { class: 'code-topbar' }, h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm)),
     h('div', { class: 'float-bar' },
       h('button', { class: 'round-fab', 'aria-label': 'Search sessions', onclick: () => { searchBar.classList.toggle('hidden'); if (!searchBar.classList.contains('hidden')) q.focus(); else if (q.value) { q.value = ''; load(); } } }, icon('search')),
-      h('button', { class: 'pill-fab code-new', onclick: () => newSessionSheet('code') }, icon('plus'), 'New session'))));
+      h('form', { class: 'code-composer', onsubmit: (e) => { e.preventDefault(); startNew(); } },
+        h('button', { class: 'cc-btn', type: 'button', 'aria-label': 'New session options', onclick: () => newSessionSheet('code') }, icon('plus')),
+        nsText,
+        h('button', { class: 'cc-btn cc-send code-new', type: 'submit', 'aria-label': 'Start a new session' }, icon('send'))))));
   api('/api/devices').then((dr) => devices.replaceChildren(...dr.devices.map((d) => h('div', { class: 'device-row' },
     h('span', { class: `sr-ind ${d.online ? 'running' : 'idle'}`, 'aria-hidden': 'true' }),
     h('div', { class: 'sr-body' }, h('div', { class: 'sr-title' }, d.name), h('div', { class: 'sr-sub' }, d.status === 'pending' ? 'Waiting for pairing' : d.online ? `Online${d.hostname ? ` · ${d.hostname}` : ''}` : `Offline${d.last_seen_at ? ` · seen ${ago(d.last_seen_at)}` : ''}`)),

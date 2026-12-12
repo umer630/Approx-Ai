@@ -162,8 +162,8 @@ const TAGLINES = ['A clean slate. A smarter beginning.', 'Your next great idea s
   ok('GitHub import: text files imported as the first commit, binary skipped, selected', JSON.stringify(files) === '["README.md","src/index.js"]' && imp.current_branch === 'main', JSON.stringify(files));
 
   // 11. Existing flows untouched: the Code landing still lists sessions; the old session page still opens.
-  await p.goto(BASE + '/#/w/code'); await p.waitForSelector('.session-list');
-  ok('Code landing lists the new session', /Login page/.test(await p.locator('.session-list').innerText()));
+  await p.goto(BASE + '/#/w/code'); await p.waitForSelector('.session-list:not(.pinned-list)');
+  ok('Code landing lists the new session', /Login page/.test(await p.locator('.session-list:not(.pinned-list)').innerText()));
 
   // 12. Layout: phone (no overflow, Start reachable with the keyboard open), desktop, dark theme, reduced motion.
   await p.goto(BASE + '/#/code/new'); await p.waitForSelector('.ns-start');

@@ -1072,6 +1072,9 @@ async function migrate(c) {
         PRIMARY KEY (minute, route, code))` },
     ]);
   }
+
+  // Approx Code "Pinned": sessions a person pins show above recent sessions.
+  if (!(await hasColumn(c, 'work_sessions', 'pinned_at'))) await c.execute('ALTER TABLE work_sessions ADD COLUMN pinned_at INTEGER');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

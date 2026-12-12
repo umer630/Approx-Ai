@@ -26,6 +26,7 @@ export async function newCodeSession() {
   const envChip = h('button', { class: 'ns-chip', type: 'button', 'aria-haspopup': 'dialog' }, icon('cloud'), h('span', { class: 'ns-chip-t' }, 'Default'));
   const repoChip = h('button', { class: 'ns-chip ns-repo', type: 'button', 'aria-haspopup': 'menu' }, icon('code'), h('span', { class: 'ns-chip-t' }, 'Loading repositories…'));
   const title = h('input', { class: 'ns-input', type: 'text', maxlength: '120', placeholder: 'Name your session (optional)', 'aria-label': 'Session title (optional)', autocomplete: 'off' });
+  if (params.get('title')) title.value = params.get('title').slice(0, 120);
   const fileInput = h('input', { type: 'file', class: 'hidden', accept: ACCEPT, 'aria-label': 'Attach a file' });
   const attach = h('div', { class: 'ns-attach' });
   const note = h('p', { class: 'ns-note' });

@@ -159,11 +159,11 @@ export function registerHubRoutes(r) {
         (SELECT status FROM agent_runs a WHERE a.session_id = s.id ORDER BY a.created_at DESC LIMIT 1) last_run_status,
         (SELECT substr(m.content, 1, 160) FROM messages m JOIN chats c ON c.id = m.chat_id WHERE c.session_id = s.id AND c.user_id = s.user_id ORDER BY m.created_at DESC LIMIT 1) last_message
       FROM work_sessions s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN devices d ON d.id = s.device_id
-      WHERE ${where.join(' AND ')} ORDER BY COALESCE(s.last_opened_at, s.updated_at) DESC LIMIT 100`, ...args);
+      WHERE ${where.join(' AND ')} ORDER BY (s.pinned_at IS NULL), COALESCE(s.last_opened_at, s.updated_at) DESC LIMIT 100`, ...args);
     sendJson(res, 200, { sessions: rows.map((s) => ({ id: s.id, kind: s.kind, workspace: s.kind === 'work' ? 'Co Approx' : s.kind === 'code' ? 'Code' : 'Education',
       title: s.title, status: s.last_run_status === 'running' ? 'running' : s.status, project: s.project_id ? { id: s.project_id, name: s.project_name } : null,
       branch: s.branch, device: s.device_id ? { id: s.device_id, name: s.device_name } : null, thread_count: s.thread_count, open_tasks: s.open_tasks,
-      created_at: s.created_at, last_activity: Math.max(s.updated_at, s.last_opened_at || 0), last_run_status: s.last_run_status || null,
+      pinned: !!s.pinned_at, created_at: s.created_at, last_activity: Math.max(s.updated_at, s.last_opened_at || 0), last_run_status: s.last_run_status || null,
       last_message: s.last_message ? s.last_message.replace(/\s+/g, ' ').slice(0, 140) : null })) });
   });
 

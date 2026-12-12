@@ -1741,3 +1741,16 @@ a.cx-card.cx-plan { cursor: pointer; }
 .st-instr { display: block; width: 100%; box-sizing: border-box; resize: vertical; min-height: 96px; }
 .st-instr-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; width: 100%; }
 .st-personal .st-group .st-row .input { flex: 1; min-width: 0; }
+
+/* Approx Code landing: Pinned + bottom "New session" composer (reference: Code screen) */
+.code-landing .pin-empty { background: var(--surface-2); border-radius: var(--radius); padding: 26px 18px; text-align: center; color: var(--muted); font-size: .95rem; margin: 6px 0 14px; }
+.code-landing .pinned-list:not(:empty) { margin-bottom: 10px; }
+.session-row:has(.sr-pin) { grid-template-columns: 22px minmax(0, 1fr) 36px; }
+.session-row .sr-pin { order: 9; grid-column: 3; grid-row: 1; align-self: center; width: 36px; height: 36px; opacity: .45; }
+.session-row .sr-pin.on { opacity: 1; color: var(--green-2); }
+.session-row:hover .sr-pin, .session-row .sr-pin:focus-visible { opacity: 1; }
+.code-composer { flex: 1; display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px; box-shadow: 0 6px 22px rgb(0 0 0 / .08); margin-left: 10px; min-width: 0; }
+.code-composer .cc-input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-size: 1.02rem; color: var(--text); padding: 8px 4px; outline: none; }
+.code-composer .cc-btn { flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--surface-2); color: var(--text); cursor: pointer; }
+.code-composer .cc-send { background: var(--green); color: var(--on-green); }
+.code-composer:focus-within { border-color: var(--green); }
