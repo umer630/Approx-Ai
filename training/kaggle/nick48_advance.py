@@ -112,6 +112,27 @@ def output_files(slug: str) -> dict[str, str]:
                 return files
 
 
+def log_tail(files: dict[str, str], n: int = 40) -> None:
+    """A failed session: print the end of Kaggle's own session log, so the cause is visible in the tick output."""
+    name = next((f for f in files if f.endswith(".log")), None)
+    if not name:
+        say("LOG_TAIL", detail=f"no .log file in the output ({len(files)} files)")
+        return
+    try:
+        raw = requests.get(files[name], timeout=120).text
+        try:
+            lines = [str(e.get("data", "")).rstrip() for e in json.loads(raw)]
+        except Exception:  # noqa: BLE001 - not the JSON log format
+            lines = raw.splitlines()
+        tail = [x for x in "\n".join(lines).splitlines() if x.strip()][-n:]
+        print("LOG_TAIL_BEGIN", name, flush=True)
+        for x in tail:
+            print("  | " + x[:400], flush=True)
+        print("LOG_TAIL_END", flush=True)
+    except Exception as e:  # noqa: BLE001
+        say("LOG_TAIL", detail=f"could not read {name}: {type(e).__name__}")
+
+
 def fetch_json(url: str):
     r = requests.get(url, timeout=120)
     r.raise_for_status()
@@ -231,6 +252,8 @@ def tick(dry_run: bool, min_idle: int, log_seconds: int) -> int:
         return watch(latest, runs[latest], log_seconds)
 
     files = retrying(output_files, latest)
+    if str(st["status"]).upper() in ("ERROR", "FAILED", "CANCEL_ACKNOWLEDGED"):
+        log_tail(files)
     if "progress.json" not in files:          # output not published yet, or lost: never treat that as "no checkpoint"
         age_h = (now() - runs[latest]).total_seconds() / 3600
         if age_h > 15:                        # started > 15 h ago (12 h session limit + 3 h for Kaggle to publish)
