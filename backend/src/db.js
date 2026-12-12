@@ -1082,6 +1082,17 @@ async function migrate(c) {
   }
   await c.execute(`CREATE TABLE IF NOT EXISTS auth_oauth_states (state_hash TEXT PRIMARY KEY, browser_hash TEXT NOT NULL, provider TEXT NOT NULL,
     expires_at INTEGER NOT NULL, used_at INTEGER)`);
+  // Person-to-person messages (routes/dm.js): one conversation per pair of people, its two participants, and messages.
+  await c.execute(`CREATE TABLE IF NOT EXISTS dm_conversations (id TEXT PRIMARY KEY, pair_key TEXT NOT NULL UNIQUE,
+    created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL, last_message_at INTEGER)`);
+  await c.execute(`CREATE TABLE IF NOT EXISTS dm_participants (conversation_id TEXT NOT NULL REFERENCES dm_conversations(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, last_read_at INTEGER NOT NULL DEFAULT 0, joined_at INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, user_id))`);
+  await c.execute('CREATE INDEX IF NOT EXISTS dm_participants_user ON dm_participants(user_id)');
+  await c.execute(`CREATE TABLE IF NOT EXISTS dm_messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES dm_conversations(id) ON DELETE CASCADE,
+    sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, content TEXT NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+    UNIQUE (conversation_id, sender_id, client_id))`);
+  await c.execute('CREATE INDEX IF NOT EXISTS dm_messages_conv ON dm_messages(conversation_id, created_at)');
   // Admin Feature Catalogue (see featurecatalog.js).
   await c.execute(`CREATE TABLE IF NOT EXISTS feature_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', release_id TEXT, dependencies TEXT NOT NULL DEFAULT '[]',

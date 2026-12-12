@@ -62,6 +62,8 @@ const routes = [
   [/^#\/meetings$/, () => shell(() => agents.meetingsPage(), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)$/, (m) => shell(() => agents.meetingPage(m[1]), { composer: false })],
   [/^#\/meetings\/(mtg_\w+)\/live$/, (m) => shell(() => agents.meetingPanelPage(m[1]), { composer: false })],
+  [/^#\/messages$/, () => shell(() => import('./messages.js').then((v) => v.messagesPage()), { composer: false })],
+  [/^#\/messages\/(dmc_\w+)$/, (m) => shell(() => import('./messages.js').then((v) => v.conversationPage(m[1])), { composer: false })],
   [/^#\/rooms$/, () => shell(() => import('./voicerooms.js').then((v) => v.roomsPage()), { composer: false })],
   [/^#\/rooms\/join\/([A-Za-z0-9]{6,40})$/, (m) => shell(() => import('./voicerooms.js').then((v) => v.roomJoinPage(m[1])), { composer: false })],
   [/^#\/rooms\/(mtg_\w+)$/, (m) => shell(() => import('./voicerooms.js').then((v) => v.roomPage(m[1])), { composer: false })],
@@ -583,7 +585,7 @@ const fabWorkspace = () => state.models.some((m) => m.workspace === 'fab500x-cod
 // Sidebar (reference screen 3): brand + search · Projects, Code, Artifacts, Scheduled (+ Approx Work, Education,
 // Research) · Recents · avatar (Settings) and New chat at the bottom.
 const DRAWER_LINKS = [
-  ['#/projects', 'projects', 'Projects'], ['#/docs', 'doc', 'Approx Doc'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
+  ['#/projects', 'projects', 'Projects'], ['#/docs', 'doc', 'Approx Doc'], ['#/messages', 'mail', 'Messages'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts'], ['#/scheduled', 'clock', 'Scheduled'],
   ['#/w/education', 'doc', 'Education'], ['#/research', 'globe', 'Research']];
 // Approx Work is no longer a separate destination: its tasks run in Basic Chat ("Assign a task", Add to session →
 // "Background tasks & activity"); the #/work page stays reachable from there and from old links.
@@ -596,6 +598,14 @@ function tabFor(route) {
   if (route.startsWith('#/code/new')) return '#/w/code';
   if (route === '#/projects' || route === '#/code' || route.startsWith('#/w/code') || route === '#/artifacts') return route === '#/code' ? '#/w/code' : route.replace(/^(#\/w\/code).*/, '$1');
   return null;
+}
+// Messages unread count in the menu: refreshed every 30 seconds while signed in (and on every page change).
+let dmBadgeTimer = null;
+export async function refreshDmBadge() {
+  const b = document.getElementById('dm-unread-badge'); if (!b) return;
+  try { const r = await api('/api/dm/unread'); b.textContent = r.unread > 99 ? '99+' : String(r.unread); b.classList.toggle('hidden', !r.unread); b.setAttribute('aria-label', `${r.unread} unread messages`); }
+  catch { /* signed out or offline */ }
+  clearTimeout(dmBadgeTimer); dmBadgeTimer = setTimeout(refreshDmBadge, 30000);
 }
 function syncTabbar() {
   if (!tabbarEl) return;
@@ -629,7 +639,8 @@ function buildShell() {
     h('div', { class: 'drawer-head' }, h('a', { class: 'drawer-brand', href: '#/', onclick: () => newChat() }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
       h('a', { class: 'icon-btn', href: '#/history?search', 'aria-label': 'Search', title: 'Search conversations' }, icon('search')),
       h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
-    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]))),
+    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]),
+      x[0] === '#/messages' ? h('span', { class: 'dm-badge hidden', id: 'dm-unread-badge' }) : null)),
       // FAB 500X Code appears only for accounts holding the (server-checked) private grant.
       fabWorkspace() ? h('a', { href: '#/fab500x', 'data-route': '#/fab500x', class: 'drawer-fab' }, icon('shield'), h('span', {}, 'FAB 500X Code')) : null),
     h('hr', { class: 'drawer-sep' }),
@@ -667,12 +678,13 @@ function shell(renderMain, { composer = true } = {}) {
   setHeaderBack(null);
   setHeaderTitle(composer ? (state.chat?.title || 'New chat') : pageTitle(route));
   refreshUnread(false);   // menu badge stays current on desktop, where the menu is always visible
+  refreshDmBadge();
   mainEl.scrollTop = 0;
   return renderMain();
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
