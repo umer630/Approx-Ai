@@ -1,15 +1,17 @@
-# Incident monitor. Every 5 minutes (and on demand) it asks production to run its lightweight checks — database
-# round-trip, sign-in service health, server 5xx errors — and to open / update / resolve incidents and alert the verified
-# emergency contacts (one alert per incident per contact). No AI generation, nothing is switched off, the database is
-# never stopped or reset.
+# Incident monitor. Every 5 minutes (and on demand), two independent layers:
 #
-# Authentication: a GitHub Actions OIDC identity token (audience "approx-ai-incident-monitor") — no stored secret.
+# 1. EXTERNAL monitor (scripts/monitor/external.mjs) — runs here on GitHub, outside Approx AI, so it works even when the
+#    application, its database or its start-up is completely down. It checks GET /api/health (3 attempts) and e-mails the
+#    administrator through the EMERGENCY_* secrets: ONE alert per outage, follow-ups at 1 h, 6 h and then daily while it
+#    lasts, and ONE recovery e-mail (service, start, recovery time, duration, current status) after 2 clean checks.
+#    Outage state is kept between runs in the Actions cache. A failed send is retried on the next run.
+# 2. IN-APP checks — asks production to run its own checks (database, sign-in service, AI service, 5xx errors) and to
+#    open / follow up / resolve incidents for the verified emergency contacts (Admin → System Health & Alerts).
 #
-# When production itself cannot answer (down, or the database is unreachable) the server cannot send email, so this
-# run FAILS — GitHub then notifies the repository owner by email. Optionally, if the repository secrets
-# EMERGENCY_SMTP_USER, EMERGENCY_SMTP_PASS (a Gmail App Password) and EMERGENCY_ALERT_TO (comma-separated addresses)
-# are set, the run also sends ONE outage email itself — only when the previous scheduled run succeeded (so a long outage
-# is not re-alerted every 5 minutes). Nothing is sent if those secrets are not set.
+# No AI generation, nothing is switched off, the database is never stopped or reset.
+# Authentication for layer 2: a GitHub Actions OIDC identity token (audience "approx-ai-incident-monitor") — no stored secret.
+# Secrets for layer 1 (optional but needed for e-mail): EMERGENCY_SMTP_USER, EMERGENCY_SMTP_PASS (Gmail App Password),
+# EMERGENCY_ALERT_TO (comma-separated administrator addresses). Without them GitHub's failed-run e-mail is the only alert.
 name: incident-monitor
 
 on:
@@ -19,8 +21,8 @@ on:
 
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
-  actions: read     # read the previous run's result (outage de-duplication)
-  contents: none
+  actions: write    # save the external monitor's outage state in the Actions cache
+  contents: read    # check out scripts/monitor
 
 concurrency:
   group: incident-monitor
@@ -29,13 +31,39 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
     env:
       ENDPOINT: https://approx-ai.vercel.app/api/incidents/monitor
       AUDIENCE: approx-ai-incident-monitor
     steps:
-      - name: Run production checks
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/monitor
+      - name: Restore outage state
+        uses: actions/cache/restore@v4
+        with:
+          path: monitor-state.json
+          key: monitor-state-${{ github.run_id }}
+          restore-keys: monitor-state-
+      - name: External health check and alert e-mails
+        id: ext
+        continue-on-error: true
+        env:
+          EMERGENCY_SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
+          EMERGENCY_SMTP_PASS: ${{ secrets.EMERGENCY_SMTP_PASS }}
+          EMERGENCY_ALERT_TO: ${{ secrets.EMERGENCY_ALERT_TO }}
+        run: |
+          cd scripts/monitor && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
+          node external.mjs "$GITHUB_WORKSPACE/monitor-state.json"
+      - name: Save outage state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: monitor-state.json
+          key: monitor-state-${{ github.run_id }}
+      - name: Run production checks (in-app incidents)
         id: run
+        if: steps.ext.outputs.up == '1'
         shell: bash
         run: |
           set -uo pipefail
@@ -59,26 +87,8 @@ jobs:
           if [ "$(jq -r '.ok' body.json)" = true ]; then echo "::notice title=Checks clean::$(jq -c '{database_ms, auth, errors_5xx}' body.json)"
           else echo "::warning title=Problems detected::$(jq -c '{problems, opened: [.opened[].id], updated}' body.json)"; fi
 
-      - name: Outage email (only if the emergency secrets are set; once per outage)
-        if: failure() && steps.run.outputs.outage == '1'
-        shell: bash
-        env:
-          SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
-          SMTP_PASS: ${{ secrets.EMERGENCY_SMTP_PASS }}
-          ALERT_TO: ${{ secrets.EMERGENCY_ALERT_TO }}
-          GH_TOKEN: ${{ github.token }}
+      - name: Fail the run when production is down
+        if: steps.ext.outputs.up != '1'
         run: |
-          set -uo pipefail
-          if [ -z "${SMTP_USER}" ] || [ -z "${SMTP_PASS}" ] || [ -z "${ALERT_TO}" ]; then echo "Emergency SMTP secrets not set — GitHub's failed-run notification is the alert."; exit 0; fi
-          prev=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/incident-monitor.yml/runs?event=schedule&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion' 2>/dev/null || echo unknown)
-          if [ "$prev" = failure ]; then echo "Previous run already reported this outage — not re-alerting."; exit 0; fi
-          mkdir -p "$RUNNER_TEMP/mail" && cd "$RUNNER_TEMP/mail" && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
-          node -e '
-            const nm = require("nodemailer");
-            const t = nm.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS.replace(/\s+/g, "") } });
-            const to = process.env.ALERT_TO.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 12);
-            const run = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-            t.sendMail({ from: process.env.SMTP_USER, bcc: to, subject: "[Approx AI CRITICAL] Production is not answering",
-              text: `The incident monitor could not reach https://approx-ai.vercel.app (three attempts failed) at ${new Date().toISOString()}.\n\nThe server cannot send alerts while it is down. Nothing has been switched off automatically.\nRun: ${run}\nAdmin: https://approx-ai.vercel.app/admin/incidents\n\n— Approx AI incident monitor (GitHub Actions)` })
-              .then((i) => console.log(`::notice title=Outage email::accepted by SMTP for ${to.length} recipient(s) (${i.messageId}); inbox delivery not confirmed`))
-              .catch((e) => { console.log(`::error title=Outage email::not sent (${e.code || e.message})`); process.exitCode = 0; });'
+          echo "::error title=Approx AI down::see the external health check step (alert e-mails are handled there)"
+          exit 1

@@ -139,12 +139,20 @@ async function recentErrors() {
   return { total: rows.reduce((a, r) => a + Number(r.n), 0), window_min: ERROR_WINDOW_MIN, top: rows.map((r) => ({ route: r.route, code: r.code, n: Number(r.n) })) };
 }
 
+/** AI service: reads the last real fallback-model probe (model router). No generation here, so the monitor never spends AI quota. */
+async function aiHealth() {
+  const row = await one("SELECT verified_detail, last_health_check FROM model_registry WHERE model_id = 'gaga-1.5'").catch(() => null);
+  const d = parse(row?.verified_detail, null);
+  if (!d) return { status: 'unknown' };
+  return { status: d.ok ? 'ok' : 'failing', at: d.at || row.last_health_check || null, error: d.ok ? undefined : clean(d.error, 80) };
+}
+
 /** Lightweight checks → list of problems ({fingerprint, kind, severity, title, detail}). No AI generation. */
 async function runChecks() {
   const t0 = performance.now();
   await one('SELECT 1 AS x');                                    // if this throws, the caller answers 503 (database down)
   const dbMs = Math.round(performance.now() - t0);
-  const [auth, errors] = await Promise.all([supabaseHealth(), recentErrors()]);
+  const [auth, errors, ai] = await Promise.all([supabaseHealth(), recentErrors(), aiHealth()]);
   const problems = [];
   const prev = await one("SELECT detail FROM incident_checks WHERE source != 'admin_preview' ORDER BY id DESC LIMIT 1");
   const prevAuthBad = prev ? !['ok', 'not_configured'].includes(parse(prev.detail, {}).auth?.status) : false;
@@ -153,11 +161,17 @@ async function runChecks() {
     problems.push({ fingerprint: 'auth_unavailable', kind: 'auth_unavailable', severity: 'critical', title: 'Sign-in service (Supabase Auth) is not answering',
       detail: { auth, consecutive_failures: 2 } });
   }
+  // AI service: two consecutive failing probes (the probe itself already retries the provider).
+  const prevAiBad = prev ? parse(prev.detail, {}).ai?.status === 'failing' : false;
+  if (ai.status === 'failing' && prevAiBad) {
+    problems.push({ fingerprint: 'ai_unavailable', kind: 'ai_unavailable', severity: 'major', title: 'AI service is not answering (fallback model probe failing)',
+      detail: { ai, consecutive_failures: 2 } });
+  }
   if (errors.total >= errorThreshold()) {
     problems.push({ fingerprint: 'server_errors', kind: 'server_errors', severity: errors.total >= errorThreshold() * 5 ? 'critical' : 'major',
       title: `${errors.total} server errors (5xx) in the last ${ERROR_WINDOW_MIN} minutes`, detail: { errors, threshold: errorThreshold() } });
   }
-  return { ok: !problems.length, db_ms: dbMs, auth, errors, problems };
+  return { ok: !problems.length, db_ms: dbMs, auth, ai, errors, problems };
 }
 
 // ---------------------------------------------------------------- incidents
@@ -167,7 +181,8 @@ const incidentView = (i, extra = {}) => ({ id: i.id, kind: i.kind, severity: i.s
 
 async function alertRows(id) {
   const rows = await all('SELECT contact_id, kind, email, status, provider_message_id, provider_response, created_at, sent_at FROM incident_alerts WHERE incident_id = ? ORDER BY created_at', id);
-  return rows.map((r) => ({ ...r, email: maskEmail(r.email), accepted: r.status === 'sent', delivered: null }));
+  const fu = await all("SELECT contact_id, 'followup:' || stage AS kind, email, status, provider_message_id, provider_response, created_at, sent_at FROM incident_followups WHERE incident_id = ? ORDER BY created_at", id).catch(() => []);
+  return [...rows, ...fu].map((r) => ({ ...r, email: maskEmail(r.email), accepted: r.status === 'sent', delivered: null }));
 }
 
 function alertBody(inc, link) {
@@ -175,6 +190,7 @@ function alertBody(inc, link) {
   const lines = [
     `Incident: ${inc.id}`, `Severity: ${inc.severity}`, `What: ${inc.title}`, `Detected: ${new Date(inc.opened_at).toISOString()}`,
     d.errors?.top?.length ? `Failing endpoints: ${d.errors.top.slice(0, 5).map((t) => `${t.route} (${t.code} ×${t.n})`).join(', ')}` : null,
+    d.ai ? `AI service: ${d.ai.status}${d.ai.error ? ` (${d.ai.error})` : ''}` : null,
     d.auth ? `Sign-in service: ${d.auth.status}${d.auth.error ? ` (${d.auth.error})` : ''}` : null,
     `Build: ${config.buildId || 'unknown'}`,
   ].filter(Boolean);
@@ -182,6 +198,47 @@ function alertBody(inc, link) {
     + (link ? `Emergency action — switch Approx AI to Maintenance Mode (administrator sign-in and confirmation required; single use, expires in 30 minutes):\n${link}\n\n` : '')
     + 'Nothing has been switched off automatically. The database is never stopped or reset by this system.\n'
     + `Incident history: ${appLink('/admin/incidents')}\n\n— Approx AI incident monitor`;
+}
+
+export const SERVICE_NAMES = { auth_unavailable: 'Sign-in service', server_errors: 'Approx AI API', ai_unavailable: 'AI service', database_unavailable: 'Database', app_down: 'Approx AI application' };
+export function formatDuration(ms) {
+  const m = Math.max(0, Math.round(ms / 60_000));
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return [d && `${d} d`, h && `${h} h`, `${mm} min`].filter(Boolean).join(' ');
+}
+export function recoveryBody(inc, status = 'Online — all monitor checks passing') {
+  const end = inc.resolved_at || now();
+  return [`Service: ${SERVICE_NAMES[inc.kind] || inc.kind}`, `What happened: ${inc.title}`, `Incident: ${inc.id}`,
+    `Incident started: ${new Date(inc.opened_at).toISOString()}`, `Recovered: ${new Date(end).toISOString()}`,
+    `Outage duration: ${formatDuration(end - inc.opened_at)}`, `Current status: ${status}`,
+    `Resolved by: ${inc.resolved_by === 'recovery_monitor' || !inc.resolved_by ? `${RECOVERY_CHECKS} consecutive clean checks` : 'an administrator'}`].join('\n')
+    + `\n\nIncident history: ${appLink('/admin/incidents')}\n\n— Approx AI incident monitor`;
+}
+
+/** Follow-up stage for an incident that is still open: '1h', '6h', then one per day ('d1', 'd2', …). null = none due yet. */
+export function followupStage(openedAt, at = now()) {
+  const h = (at - openedAt) / 3600_000;
+  if (h >= 24) return `d${Math.floor(h / 24)}`;
+  if (h >= 6) return '6h';
+  if (h >= 1) return '1h';
+  return null;
+}
+
+/** Controlled reminders while an incident stays open: at most one e-mail per contact per stage (primary key dedupe). */
+async function sendFollowups(inc, at = now()) {
+  const stage = followupStage(inc.opened_at, at);
+  const out = { stage, accepted: 0, failed: 0, already: 0 };
+  if (!stage) return out;
+  for (const c of await all("SELECT * FROM emergency_contacts WHERE status = 'active' ORDER BY created_at")) {
+    const ins = await run(`INSERT OR IGNORE INTO incident_followups (incident_id, contact_id, stage, email, status, created_at) VALUES (?,?,?,?, 'sending', ?)`, inc.id, c.id, stage, c.email, at);
+    if (!ins.changes) { out.already++; continue; }
+    const body = `STILL ONGOING — open for ${formatDuration(at - inc.opened_at)}.\n\n${alertBody(inc, null)}`;
+    const r = await sendMailDetailed(c.email, `[Approx AI ${inc.severity.toUpperCase()} — still ongoing] ${inc.title}`, body).catch((e) => ({ status: 'failed_error', response: e.message }));
+    await run('UPDATE incident_followups SET status = ?, provider_message_id = ?, provider_response = ?, sent_at = ? WHERE incident_id = ? AND contact_id = ? AND stage = ?',
+      r.status, r.messageId || null, r.response ? String(r.response).slice(0, 300) : null, r.status === 'sent' ? now() : null, inc.id, c.id, stage);
+    if (r.status === 'sent') out.accepted++; else out.failed++;
+  }
+  return out;
 }
 
 async function sendAlerts(inc, kind) {
@@ -198,8 +255,7 @@ async function sendAlerts(inc, kind) {
       link = appLink(`/admin/emergency?token=${encodeURIComponent(t)}`);
     }
     const subject = kind === 'alert' ? `[Approx AI ${inc.severity.toUpperCase()}] ${inc.title}` : `[Approx AI recovered] ${inc.title}`;
-    const body = kind === 'alert' ? alertBody(inc, link)
-      : `Incident ${inc.id} is resolved (${RECOVERY_CHECKS} consecutive clean checks or resolved by an administrator).\nOpened: ${new Date(inc.opened_at).toISOString()}\nResolved: ${new Date(inc.resolved_at || now()).toISOString()}\n\nIncident history: ${appLink('/admin/incidents')}\n\n— Approx AI incident monitor`;
+    const body = kind === 'alert' ? alertBody(inc, link) : recoveryBody(inc);
     const r = await sendMailDetailed(c.email, subject, body).catch((e) => ({ status: 'failed_error', response: e.message }));
     await run('UPDATE incident_alerts SET status = ?, provider_message_id = ?, provider_response = ?, sent_at = ? WHERE incident_id = ? AND contact_id = ? AND kind = ?',
       r.status, r.messageId || null, r.response ? String(r.response).slice(0, 300) : null, r.status === 'sent' ? now() : null, inc.id, c.id, kind);
@@ -216,7 +272,7 @@ export async function monitorTick({ source = 'monitor' } = {}) {
   const c = await runChecks();
   const ts = now();
   await run('INSERT INTO incident_checks (at, source, ok, detail) VALUES (?,?,?,?)', ts, source, c.ok ? 1 : 0,
-    JSON.stringify({ db_ms: c.db_ms, auth: c.auth, errors_total: c.errors.total, errors_top: c.errors.top.slice(0, 5), problems: c.problems.map((p) => p.fingerprint) }));
+    JSON.stringify({ db_ms: c.db_ms, auth: c.auth, ai: c.ai, errors_total: c.errors.total, errors_top: c.errors.top.slice(0, 5), problems: c.problems.map((p) => p.fingerprint) }));
   await run('DELETE FROM incident_checks WHERE at < ?', ts - 30 * 24 * 3600_000);
   await run('DELETE FROM server_error_minutes WHERE minute < ?', Math.floor(ts / 60_000) - 24 * 60);
   const opened = []; const updated = []; const resolved = [];
@@ -225,7 +281,7 @@ export async function monitorTick({ source = 'monitor' } = {}) {
     const cur = await one("SELECT * FROM incidents WHERE fingerprint = ? AND status = 'open'", p.fingerprint);
     if (cur) {
       await run('UPDATE incidents SET last_seen_at = ?, recovery_checks = 0, detail = ?, severity = ?, title = ? WHERE id = ?', ts, JSON.stringify(p.detail), cur.severity === 'critical' ? 'critical' : p.severity, p.title, cur.id);
-      updated.push(cur.id);
+      updated.push({ id: cur.id, followups: await sendFollowups(cur, ts) });
     } else {
       const id = newId('inc_');
       await run(`INSERT INTO incidents (id, fingerprint, kind, severity, title, detail, status, opened_at, last_seen_at) VALUES (?,?,?,?,?,?, 'open', ?, ?)`,
@@ -245,7 +301,7 @@ export async function monitorTick({ source = 'monitor' } = {}) {
       resolved.push({ id: inc.id, alerts: await sendAlerts({ ...inc, resolved_at: ts }, 'recovered') });
     } else await run('UPDATE incidents SET recovery_checks = ? WHERE id = ?', n, inc.id);
   }
-  return { checked_at: ts, ok: c.ok, database_ms: c.db_ms, auth: c.auth.status, errors_5xx: c.errors.total, problems: c.problems.map((p) => p.fingerprint), opened, updated, resolved };
+  return { checked_at: ts, ok: c.ok, database_ms: c.db_ms, auth: c.auth.status, ai: c.ai.status, errors_5xx: c.errors.total, problems: c.problems.map((p) => p.fingerprint), opened, updated, resolved };
 }
 
 export async function listIncidents({ limit = 50 } = {}) {
@@ -352,4 +408,41 @@ export async function readinessReport() {
   const blocking = items.filter((x) => x.blocking && x.status !== 'pass');
   return { generated_at: now(), ready: blocking.length === 0, blocking: blocking.map((x) => x.label), items,
     note: 'Ready means the blocking checks pass. It is not a claim about how many users the service can handle — only a measured load test establishes capacity.' };
+}
+
+// ---------------------------------------------------------------- System Health & Alerts (admin dashboard)
+const STALE_MS = 30 * 60_000;
+/**
+ * One read-only summary for the admin "System Health & Alerts" page. Uses the latest recorded monitor check (no new
+ * probes, no AI generation) so opening the page never costs quota. Contact addresses are masked.
+ */
+export async function systemHealth() {
+  const last = await one("SELECT at, source, ok, detail FROM incident_checks WHERE source != 'admin_preview' ORDER BY id DESC LIMIT 1");
+  const lastOk = await one("SELECT at, source FROM incident_checks WHERE ok = 1 AND source != 'admin_preview' ORDER BY id DESC LIMIT 1");
+  const d = parse(last?.detail, {});
+  const active = (await all("SELECT * FROM incidents WHERE status = 'open' ORDER BY opened_at DESC")).map((i) => incidentView(i));
+  const history = (await all("SELECT * FROM incidents ORDER BY opened_at DESC LIMIT 20")).map((i) => incidentView(i));
+  const mail = await one(`SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS accepted,
+    SUM(CASE WHEN status NOT IN ('sent','sending') THEN 1 ELSE 0 END) AS failed, MAX(sent_at) AS last_accepted_at
+    FROM (SELECT status, sent_at FROM incident_alerts UNION ALL SELECT status, sent_at FROM incident_followups)`);
+  const contacts = await one("SELECT COUNT(*) AS n FROM emergency_contacts WHERE status = 'active'");
+  const comp = (s) => (s == null ? 'unknown' : ['ok', 'not_configured'].includes(s) ? (s === 'ok' ? 'ok' : 'not_configured') : 'failing');
+  const components = {
+    backend: 'ok',                                        // this request was answered by the backend
+    database: 'ok',                                       // and it read the database to build this page
+    auth: comp(d.auth?.status),
+    ai: d.ai?.status === 'failing' ? 'failing' : d.ai?.status === 'ok' ? 'ok' : 'unknown',
+  };
+  const stale = !last || Date.now() - last.at > STALE_MS;
+  const critical = active.some((i) => i.severity === 'critical');
+  const status = critical ? 'down' : active.length || Object.values(components).includes('failing') ? 'degraded' : 'online';
+  return {
+    status, monitor_stale: stale, components,
+    last_check: last ? { at: last.at, source: last.source, ok: !!last.ok, database_ms: d.db_ms ?? null, errors_5xx: d.errors_total ?? null } : null,
+    last_successful_check_at: lastOk?.at || null,
+    active_incidents: active, alert_history: history,
+    email: { active_contacts: Number(contacts?.n || 0), total: Number(mail?.total || 0), accepted: Number(mail?.accepted || 0), failed: Number(mail?.failed || 0),
+      last_accepted_at: mail?.last_accepted_at || null, note: 'Accepted = the mail provider accepted the message; inbox delivery is not confirmed.' },
+    external_monitor: 'GitHub Actions "incident-monitor" checks /api/health from outside every 5 minutes and e-mails EMERGENCY_ALERT_TO even when this server is down.',
+  };
 }

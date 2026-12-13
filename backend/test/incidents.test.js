@@ -191,3 +191,66 @@ test('readiness report: blocking checks listed; never claims a capacity that was
   assert.ok(r.data.items.find((x) => x.id === 'mail').blocking);
   assert.match(r.data.note, /not a claim about how many users/);
 });
+
+test('follow-ups: a long incident gets ONE reminder per stage (1 h, 6 h, daily), never one per check', async () => {
+  process.env.INCIDENT_5XX_THRESHOLD = '5';
+  for (let i = 0; i < 6; i++) await recordServerError('/api/chats', 500, 'TypeError');
+  let r = await monitor();
+  const id = r.data.opened[0]?.id || r.data.updated[0]?.id;
+  assert.ok(id);
+  const before = mails.length;
+  r = await monitor();
+  assert.equal(r.data.updated[0].followups.stage, null, 'nothing due in the first hour');
+  await db.run('UPDATE incidents SET opened_at = ? WHERE id = ?', Date.now() - 2 * 3600_000, id);
+  r = await monitor(); await monitor();
+  assert.equal(mails.length, before + 1, 'one 1 h follow-up, not one per check');
+  assert.match(mails.at(-1).subject, /still ongoing/); assert.match(mails.at(-1).text, /STILL ONGOING — open for 2 h/);
+  await db.run('UPDATE incidents SET opened_at = ? WHERE id = ?', Date.now() - 7 * 3600_000, id);
+  await monitor(); await monitor();
+  assert.equal(mails.length, before + 2, 'one 6 h follow-up');
+  const d = (await req('GET', `/api/admin/incidents/${id}`, { token: ADMIN.token })).data;
+  assert.deepEqual(d.alerts.filter((a) => a.kind.startsWith('followup:')).map((a) => a.kind).sort(), ['followup:1h', 'followup:6h']);
+  assert.ok(d.alerts.every((a) => !a.email.includes('oncall1@')), 'addresses masked');
+  await db.run('DELETE FROM server_error_minutes'); await monitor(); await monitor();
+  const rec = mails.at(-1);
+  assert.match(rec.subject, /recovered/);
+  for (const re of [/Service: Approx AI API/, /Incident started: \d{4}-/, /Recovered: \d{4}-/, /Outage duration: 7 h/, /Current status: Online/]) assert.match(rec.text, re);
+  delete process.env.INCIDENT_5XX_THRESHOLD;
+});
+
+test('AI service: two consecutive failing probes open an incident; recovery e-mail names the service and duration', async () => {
+  const set = async (detail) => {
+    const u = await db.run("UPDATE model_registry SET verified_detail = ? WHERE model_id = 'gaga-1.5'", JSON.stringify(detail));
+    if (!u.changes) await db.run("INSERT INTO model_registry (model_id, display_name, provider, verified_detail, updated_at) VALUES ('gaga-1.5','Gaga 1.5','external',?,?)", JSON.stringify(detail), Date.now());
+  };
+  await set({ ok: false, error: 'provider_timeout', at: Date.now() });
+  let r = await monitor();
+  assert.ok(!r.data.problems.includes('ai_unavailable'), 'one failing probe is not an outage');
+  const before = mails.length;
+  r = await monitor();
+  assert.ok(r.data.problems.includes('ai_unavailable'));
+  assert.equal(mails.length, before + 1);
+  assert.match(mails.at(-1).text, /AI service: failing \(provider_timeout\)/);
+  assert.ok(!/key|token=|password/i.test(mails.at(-1).text.replace(/emergency\?token=\S+/, '')), 'no secrets in the alert');
+  const sh = await req('GET', '/api/admin/system-health', { token: ADMIN.token });
+  assert.deepEqual([sh.data.status, sh.data.components.ai], ['degraded', 'failing']);
+  await set({ ok: true, at: Date.now() });
+  await monitor(); await monitor();
+  assert.match(mails.at(-1).subject, /recovered/); assert.match(mails.at(-1).text, /Service: AI service/);
+});
+
+test('System Health & Alerts: admin only, overall status, components, email counts, no addresses', async () => {
+  assert.equal((await req('GET', '/api/admin/system-health')).status, 401);
+  assert.equal((await req('GET', '/api/admin/system-health', { token: USER.token })).status, 401, 'ordinary users are refused');
+  const r = await req('GET', '/api/admin/system-health', { token: ADMIN.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.status, 'online');
+  assert.deepEqual(Object.keys(r.data.components).sort(), ['ai', 'auth', 'backend', 'database']);
+  assert.equal(r.data.components.ai, 'ok');
+  assert.ok(r.data.last_successful_check_at > 0);
+  assert.equal(r.data.active_incidents.length, 0);
+  assert.ok(r.data.alert_history.length >= 2);
+  assert.ok(r.data.email.accepted >= 4 && r.data.email.failed === 0);
+  assert.match(r.data.email.note, /inbox delivery is not confirmed/);
+  assert.ok(!JSON.stringify(r.data).includes('@ops.dev'), 'no contact address in the summary');
+});

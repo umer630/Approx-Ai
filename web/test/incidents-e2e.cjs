@@ -36,6 +36,9 @@ const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); conso
   await a.waitForSelector('a[href="/admin/incidents"]');
   await a.click('a[href="/admin/incidents"]'); await a.waitForSelector('#ic-readiness .adm-table');
   ok('readiness report shown, production capacity "unknown" (no capacity claimed)', /Capacity is unknown/.test(await a.locator('tr[data-id="capacity_production"]').innerText()));
+  { const hc = await a.locator('#ic-health').innerText(); const nav = await a.locator('a[href="/admin/incidents"]').innerText();
+    ok('System Health & Alerts: nav label, overall status and the four components shown', /System Health & Alerts/.test(nav) && /System health/.test(hc) && /(Online|Degraded|Down)/.test(hc)
+      && ['Backend', 'Database', 'Authentication', 'AI service'].every((x) => hc.includes(x)) && /Alert e-mails:/.test(hc), hc.slice(0, 300)); }
   ok('no contacts and no incidents yet', await a.locator('#ic-no-contacts').count() === 1 && await a.locator('#ic-none').count() === 1);
 
   await a.fill('#ic-new-email', 'oncall@ops.dev'); await a.fill('#ic-new-name', 'On-call'); await a.click('.ic-form button[type=submit]');

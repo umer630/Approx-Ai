@@ -1,4 +1,4 @@
-// Admin → Incidents & Alerts: production readiness report, recovery monitoring (the monitor's real checks), incident
+// Admin → System Health & Alerts: overall status (Online / Degraded / Down), component health, e-mail delivery; production readiness report, recovery monitoring (the monitor's real checks), incident
 // history with root-cause notes, and the emergency alert contacts (superadmin). Plus the page an alert's emergency link
 // opens: it shows the incident and asks for an explicit confirmation before Maintenance Mode is switched ON.
 import { h, icon, toast, confirmDialog } from '/js/ui.js';
@@ -11,7 +11,7 @@ const card = (title, ...kids) => h('section', { class: 'adm-card' }, h('h2', {},
 
 export async function incidentsPage(main, { api, me }) {
   const isSuper = me?.role === 'superadmin';
-  const readiness = h('div', { id: 'ic-readiness' }); const monitor = h('div', { id: 'ic-monitor' });
+  const health = h('div', { id: 'ic-health' }); const readiness = h('div', { id: 'ic-readiness' }); const monitor = h('div', { id: 'ic-monitor' });
   const list = h('div', { id: 'ic-list' }); const contacts = h('div', { id: 'ic-contacts' }); const detail = h('div', { id: 'ic-detail' });
   const checkBtn = h('button', { class: 'btn', id: 'ic-check', onclick: async () => {
     checkBtn.disabled = true;
@@ -20,10 +20,11 @@ export async function incidentsPage(main, { api, me }) {
   } }, icon('refresh'), 'Run check now');
   main.replaceChildren(h('div', { class: 'lt' },
     h('p', { class: 'small muted' }, 'The incident monitor runs every 5 minutes (GitHub Actions): database round-trip, sign-in service health and server errors. It never stops or resets the database, and never switches anything off by itself.'),
-    h('div', { class: 'row ic-actions' }, checkBtn), readiness, monitor, list, detail, contacts));
+    h('div', { class: 'row ic-actions' }, checkBtn), health, readiness, monitor, list, detail, contacts));
 
   const load = async () => {
-    const [r, o, c] = await Promise.all([api('/api/admin/readiness'), api('/api/admin/incidents'), api('/api/admin/emergency-contacts')]);
+    const [sh, r, o, c] = await Promise.all([api('/api/admin/system-health'), api('/api/admin/readiness'), api('/api/admin/incidents'), api('/api/admin/emergency-contacts')]);
+    health.replaceChildren(healthCard(sh));
     readiness.replaceChildren(readinessCard(r));
     monitor.replaceChildren(monitorCard(o));
     list.replaceChildren(incidentList(o, (id) => showIncident(id)));
@@ -165,4 +166,19 @@ export async function emergencyPage(main, { api }) {
       h('dt', {}, 'Link expires'), h('dd', {}, when(p.expires_at))),
     h('p', { class: 'small muted' }, 'This link works once. The switch is recorded in the audit log with your administrator account.'),
     btn, out));
+}
+
+const OVERALL = { online: ['ok', 'Online'], degraded: ['warn', 'Degraded'], down: ['bad', 'Down'] };
+const COMP = { ok: ['ok', 'OK'], failing: ['bad', 'Failing'], not_configured: ['neutral', 'Not configured'], unknown: ['neutral', 'Unknown'] };
+function healthCard(s) {
+  const [cls, label] = OVERALL[s.status] || ['neutral', s.status];
+  const comp = (name, key) => { const [c, t] = COMP[s.components[key]] || COMP.unknown; return h('li', {}, h('span', {}, name), pill(c, t)); };
+  const e = s.email;
+  return card(['System health ', pill(cls, label)],
+    s.monitor_stale ? h('p', { class: 'small muted', id: 'ic-stale' }, 'No monitor check in the last 30 minutes — status may be out of date. Use "Run check now".') : null,
+    h('ul', { class: 'feed', id: 'ic-components' }, comp('Backend', 'backend'), comp('Database', 'database'), comp('Authentication', 'auth'), comp('AI service', 'ai')),
+    h('p', { class: 'small' }, `Last check: ${when(s.last_check?.at)}${s.last_check ? ` (${s.last_check.ok ? 'passed' : 'problems found'})` : ''} · Last successful check: ${when(s.last_successful_check_at)}`),
+    h('p', { class: 'small' }, `Active incidents: ${s.active_incidents.length} · Incidents recorded: ${s.alert_history.length}`),
+    h('p', { class: 'small', id: 'ic-email' }, `Alert e-mails: ${e.accepted} accepted by the mail provider, ${e.failed} failed (of ${e.total}) · ${e.active_contacts} verified contact(s) · last accepted ${when(e.last_accepted_at)}. ${e.note}`),
+    h('p', { class: 'small muted' }, s.external_monitor));
 }

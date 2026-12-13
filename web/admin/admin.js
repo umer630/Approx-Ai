@@ -61,12 +61,12 @@ const ROUTES = [
   [/^\/admin\/maintenance\/?$/, () => page('Maintenance', maintenanceAdminPage)],
   [/^\/admin\/load\/?$/, () => page('Load & Performance', (el) => loadPerformancePage(el, { api }))],
   [/^\/admin\/health\/?$/, () => page('API Health', (el) => apiHealthPage(el, { api }))],
-  [/^\/admin\/incidents\/?$/, () => page('Incidents & Alerts', (el) => incidentsPage(el, { api, me }))],
+  [/^\/admin\/incidents\/?$/, () => page('System Health & Alerts', (el) => incidentsPage(el, { api, me }))],
   [/^\/admin\/features\/?$/, () => page('Feature Catalogue', (el) => featureCatalogPage(el, { api }))],
   [/^\/admin\/emergency\/?$/, () => page('Emergency action', (el) => emergencyPage(el, { api }), '/admin/incidents')],
 ];
 const NAV = [['/admin', 'Dashboard', 'gauge'], ['/admin/clients', 'Clients', 'user'], ['/admin/usage', 'Usage', 'data'], ['/admin/models', 'Models', 'layers'], ['/admin/connectors', 'Connectors', 'blocks'],
-  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool'], ['/admin/load', 'Load & Performance', 'waveform'], ['/admin/health', 'API Health', 'checkbadge'], ['/admin/incidents', 'Incidents & Alerts', 'bell'], ['/admin/features', 'Feature Catalogue', 'kanban']];
+  ['/admin/activity', 'Activity', 'history'], ['/admin/audit', 'Audit log', 'shield'], ['/admin/maintenance', 'Maintenance', 'tool'], ['/admin/load', 'Load & Performance', 'waveform'], ['/admin/health', 'API Health', 'checkbadge'], ['/admin/incidents', 'System Health & Alerts', 'bell'], ['/admin/features', 'Feature Catalogue', 'kanban']];
 let flash = null;
 
 function navigate(path, { replace = false, expired = false } = {}) {

@@ -88,6 +88,7 @@ export function registerIncidentRoutes(r) {
     const a = requireRole(ctx, ...ADMIN); await rateLimit(`incident-check:${a.id}`, 20, 3600_000);
     sendJson(res, 200, await inc.monitorTick({ source: 'admin' }));
   });
+  r.get('/api/admin/system-health', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); res.setHeader('Cache-Control', 'no-store'); sendJson(res, 200, await inc.systemHealth()); });
   r.get('/api/admin/readiness', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); res.setHeader('Cache-Control', 'no-store'); sendJson(res, 200, await inc.readinessReport()); });
 
   // ------------------------------------------------ emergency maintenance link (admin sign-in + explicit POST)

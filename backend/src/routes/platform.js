@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { one, all, run, now, audit, describeDbError } from '../db.js';
+import { one, all, run, now, audit, describeDbError, dbInitStatus } from '../db.js';
 import { readJson, readBodyToFile, sendJson, bad, notFound, forbidden, newId, str, HttpError, clientIp } from '../http.js';
 import { requireUser, requireRole, requireScope, requireVerified, requirePrivileged, rateLimit } from '../security.js';
 import { modelsForUser, getModel, canUseModel, listModels } from '../models.js';
@@ -70,10 +70,12 @@ export function registerPlatformRoutes(r) {
       db = e.code === 'database_not_configured' ? 'not_configured' : 'error';
       if (db === 'error') { dbError = describeDbError(e); console.error('[health] database error:', e); }
     }
+    // Which start-up step failed (connect / schema / migrate / catalog / seed), so a monitor can name a failed migration.
+    const dbStage = db === 'error' ? dbInitStatus().last_error?.stage || null : null;
     // Internal fallback readiness from a real generation (rate-limited); never names the model or provider.
     const fallback = db === 'ok' ? await (await import('./modelrouter.js')).fallbackProbe().catch(() => ({ configured: false, ok: false })) : undefined;
     sendJson(res, db === 'ok' ? 200 : 503, { status: db === 'ok' ? 'ok' : 'degraded', service: 'approx-ai-api', version: VERSIONS.backend, database: db, ...(fallback ? { fallback } : {}),
-      ...(dbError ? { database_error: dbError } : {}), ...(foreignKeys ? { foreign_keys: foreignKeys } : {}),
+      ...(dbError ? { database_error: dbError } : {}), ...(dbStage ? { database_failed_stage: dbStage } : {}), ...(foreignKeys ? { foreign_keys: foreignKeys } : {}),
       build_id: config.buildId, public_url: config.publicUrl || null, auth_provider: 'supabase', auth_configured: supabaseConfigured(), integrations: await integrationsReady(), auth_callback_url: config.supabase.callbackUrl, mail_transport: config.mail.transport, mail_configured: mailConfigured(), runtime: config.serverless ? 'serverless' : 'server', registry_source: config.registry.source, file_storage: config.files.storage, time: new Date().toISOString() });
   };
   // Database round-trip only (no model call, no secrets): what the load tests measure for "database".

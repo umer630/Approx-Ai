@@ -1093,6 +1093,11 @@ async function migrate(c) {
     sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, content TEXT NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
     UNIQUE (conversation_id, sender_id, client_id))`);
   await c.execute('CREATE INDEX IF NOT EXISTS dm_messages_conv ON dm_messages(conversation_id, created_at)');
+  // Incident follow-up alerts (incidents.js): while an incident stays open, contacts get at most one follow-up per stage
+  // (1 h, 6 h, then once a day), so a long outage is neither silent nor a flood.
+  await c.execute(`CREATE TABLE IF NOT EXISTS incident_followups (incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL, stage TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL, provider_message_id TEXT, provider_response TEXT,
+    created_at INTEGER NOT NULL, sent_at INTEGER, PRIMARY KEY (incident_id, contact_id, stage))`);
   // Admin Feature Catalogue (see featurecatalog.js).
   await c.execute(`CREATE TABLE IF NOT EXISTS feature_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', release_id TEXT, dependencies TEXT NOT NULL DEFAULT '[]',
@@ -1138,22 +1143,33 @@ function rawClient() {
   return _client;
 }
 
+// Which start-up step the database is in, and the last start-up failure (stage + driver error code, never a message
+// that could carry a URL or token). Read by /api/health so an outside monitor can tell "migration failed" from "unreachable".
+let _initStage = 'idle';
+let _lastInitError = null;
+export const dbInitStatus = () => ({ stage: _initStage, last_error: _lastInitError });
+
 /** Returns a ready libSQL client (schema applied, migrations + catalog sync run once). */
 export function getDb() {
   if (!_initPromise) {
     _initPromise = (async () => {
+      _initStage = 'connect';
       const c = rawClient();
       if (_local) {
         // Local-file settings. A remote libSQL server (Turso) manages its own journal and rejects journal_mode.
         await c.execute('PRAGMA journal_mode = WAL');
         await c.execute('PRAGMA foreign_keys = ON');
       }
-      await c.executeMultiple(SCHEMA);
-      await migrate(c);
-      await syncCatalog(c);
-      await seedLifecycle(c);
+      _initStage = 'schema'; await c.executeMultiple(SCHEMA);
+      _initStage = 'migrate'; await migrate(c);
+      _initStage = 'catalog'; await syncCatalog(c);
+      _initStage = 'seed'; await seedLifecycle(c);
+      _initStage = 'ready'; _lastInitError = null;
       return c;
-    })().catch((e) => { _initPromise = null; throw e; });
+    })().catch((e) => {
+      _lastInitError = { stage: _initStage, at: Date.now(), code: String(e?.code || e?.name || 'error').slice(0, 60) };
+      _initPromise = null; throw e;
+    });
   }
   return _initPromise;
 }
