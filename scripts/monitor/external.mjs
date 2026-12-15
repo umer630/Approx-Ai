@@ -43,10 +43,11 @@ async function gh(path) {
 const found = {};
 if (process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
   try {
-    const [dep] = await gh('/deployments?environment=Production&per_page=1');
-    const [st] = dep ? await gh(`/deployments/${dep.id}/statuses?per_page=1`) : [];
-    if (st && ['failure', 'error'].includes(st.state)) found['APPROX-ERR-007'] = `latest Production deployment of ${String(dep.sha).slice(0, 7)} is "${st.state}" (${st.description || 'no description'}) since ${st.created_at}`;
-    console.log(`deployment: ${dep ? `${String(dep.sha).slice(0, 7)} ${st?.state || 'no status'}` : 'none'}`);
+    // Vercel reports each deployment as a commit status ("Vercel – approx-ai") on the production branch head.
+    const branch = process.env.MONITOR_PROD_BRANCH || 'ccr-b9e70091-57vl48', ctxName = process.env.MONITOR_VERCEL_CONTEXT || 'Vercel – approx-ai';
+    const st = ((await gh(`/commits/${encodeURIComponent(branch)}/status`)).statuses || []).find((x) => x.context === ctxName);
+    if (st && ['failure', 'error'].includes(st.state)) found['APPROX-ERR-007'] = `"${ctxName}" is "${st.state}" on ${branch} (${st.description || 'no description'}) since ${st.updated_at}`;
+    console.log(`deployment (${ctxName}): ${st ? `${st.state} — ${st.description}` : 'no status'}`);
   } catch (e) { console.log(`::warning title=Deployment check::${e.message}`); }
   for (const wf of String(process.env.MONITOR_JOB_WORKFLOWS || '').split(',').map((x) => x.trim()).filter(Boolean)) {
     try {

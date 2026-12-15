@@ -24,7 +24,7 @@ permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
   actions: write    # save the external monitor's outage state in the Actions cache
   contents: read    # check out scripts/monitor and the shared alert registry / templates (backend/src)
-  deployments: read # external signal: failed production deployment (APPROX-ERR-007)
+  statuses: read    # external signal: failed Vercel production deployment (APPROX-ERR-007)
 
 concurrency:
   group: incident-monitor
