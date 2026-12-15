@@ -15,6 +15,8 @@ The test is the isolated kit (`loadtest/isolated/`). It ran on one 4-vCPU / 16 G
 | Dec 13 | 250 | 1,146 req/s | 34 ms | 125 ms | 0 % | pass |
 | Dec 15 | 500 | 1,093 req/s | 292 ms | 2,466 ms | 0 % | pass |
 | Dec 15 | 1,000 | 1,128 req/s | 458 ms | 3,730 ms | 0.28 % (308 timeouts) | **fail** |
+| Dec 15, S1 (3 app processes) | 500 | 1,956 req/s | 86 ms | 416 ms | 0 % | pass |
+| Dec 15, S1 (3 app processes) | 1,000 | 1,957 req/s | 356 ms | 2,651 ms | 0 % (0 timeouts) | **fail** (p99 limit) |
 
 **Bottleneck found:** one Node.js process is CPU-bound at about 1,100 req/s.
 - Database round-trips stayed at 1.4 ms or less, and memory stayed at 254 MB or less.
@@ -74,4 +76,6 @@ The plan keeps a bounded working set, for example 1–10 B rows. It counts cumul
 
 | Stage | Code | Symptom | Root cause | Fix | Regression | Status |
 |---|---|---|---|---|---|---|
-| Dec 15, 1,000 users | APPROX-ERR-008 NETWORK_TIMEOUT (308 client timeouts), APPROX-ERR-005 (CPU) | p99 3.7 s, 0.28 % timeouts | Single Node process CPU-bound (about 1,100 req/s); app, auth stub and k6 share 4 cores | Multi-process mode (c944812) plus local `busy_timeout` | Pending: S1 rerun | open |
+| Dec 15, 1,000 users | APPROX-ERR-008 NETWORK_TIMEOUT (308 client timeouts), APPROX-ERR-005 (CPU) | p99 3.7 s, 0.28 % timeouts | Single Node process CPU-bound (about 1,100 req/s); app, auth stub and k6 share 4 cores | Multi-process mode (c944812) plus local `busy_timeout` | S1 rerun: throughput +78 %, timeouts 0, errors 0 at 1,000 users; 500 users p99 2,466 → 416 ms | partly fixed |
+| Dec 15, S1 1,000 users | APPROX-ERR-005 SERVER_RESOURCE_EXHAUSTION (machine) | p99 2.65 s, machine CPU 94 % | The whole 4-core sandbox is saturated (3 app processes + k6 + auth stub). DB probe stays under 1 ms, so this is a test-machine limit, not an application or database defect. | Needs separate machines for generator and app (stage S2). No code change. | n/a | open: needs S2 |
+| Dec 15, S1 | (kit bug) | Report written, then cleanup crashed in multi-process mode (`app is not defined`) | Cleanup referenced the single-process server | Fixed in the load-test kit (stopApp) | Rerun cleanly | fixed |
