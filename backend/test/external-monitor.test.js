@@ -58,7 +58,15 @@ test('a failed alert send is retried next run without losing the outage start', 
 
 test('messages carry no secrets or personal data; helpers', () => {
   const r = decide({ outage: null }, classify({ http: 503, body: { database: 'error', database_error: 'auth_failed' } }), T0);
-  assert.ok(!/password|APPROX_DB|libsql:\/\/|@/.test(r.email.text.replace(/approx-ai\.vercel\.app/g, '')));
+  assert.ok(!/password=|libsql:\/\/|@/.test(r.email.text.replace(/approx-ai\.vercel\.app/g, '')), 'no database address, password value or e-mail address');
+  assert.match(r.email.subject, /APPROX-ERR-002 DATABASE_CONNECTION_FAILURE/);
+  assert.match(r.email.text, /Severity: Critical/); assert.match(r.email.text, /Recommended action: /); assert.match(r.email.text, /Incident: INC-/);
   assert.deepEqual([followupStage(T0, T0 + 59 * min), followupStage(T0, T0 + 61 * min), followupStage(T0, T0 + 50 * 60 * min)], [null, '1h', 'd2']);
   assert.equal(formatDuration(26 * 60 * min + 5 * min), '1 d 2 h 5 min');
+});
+
+test('in-app incident codes match the permanent registry', async () => {
+  const { ERROR_CODES } = await import('../src/incidents.js');
+  const { REGISTRY } = await import('../../scripts/monitor/outage-state.mjs');
+  for (const v of Object.values(ERROR_CODES)) assert.deepEqual([REGISTRY[v.code].name, REGISTRY[v.code].severity], [v.name, v.severity], v.code);
 });

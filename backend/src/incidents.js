@@ -188,7 +188,7 @@ async function alertRows(id) {
 function alertBody(inc, link) {
   const d = parse(inc.detail, {});
   const lines = [
-    `Incident: ${inc.id}`, `Severity: ${inc.severity}`, `What: ${inc.title}`, `Detected: ${new Date(inc.opened_at).toISOString()}`,
+    codeLine(inc.kind), `Incident: ${inc.id}`, `Severity: ${inc.severity}`, `What: ${inc.title}`, `Detected: ${new Date(inc.opened_at).toISOString()}`,
     d.errors?.top?.length ? `Failing endpoints: ${d.errors.top.slice(0, 5).map((t) => `${t.route} (${t.code} ×${t.n})`).join(', ')}` : null,
     d.ai ? `AI service: ${d.ai.status}${d.ai.error ? ` (${d.ai.error})` : ''}` : null,
     d.auth ? `Sign-in service: ${d.auth.status}${d.auth.error ? ` (${d.auth.error})` : ''}` : null,
@@ -200,6 +200,13 @@ function alertBody(inc, link) {
     + `Incident history: ${appLink('/admin/incidents')}\n\n— Approx AI incident monitor`;
 }
 
+/** Registry codes (monitoring/error-registry.json; a test keeps these identical) for the in-app incident kinds. */
+export const ERROR_CODES = {
+  server_errors: { code: 'APPROX-ERR-003', name: 'API_SERVER_ERROR', severity: 'High' },
+  auth_unavailable: { code: 'APPROX-ERR-006', name: 'AUTHENTICATION_FAILURE', severity: 'Critical' },
+  ai_unavailable: { code: 'APPROX-ERR-004', name: 'AI_PROVIDER_FAILURE', severity: 'High' },
+};
+const codeLine = (kind) => (ERROR_CODES[kind] ? `${ERROR_CODES[kind].code}: ${ERROR_CODES[kind].name} (${ERROR_CODES[kind].severity})` : null);
 export const SERVICE_NAMES = { auth_unavailable: 'Sign-in service', server_errors: 'Approx AI API', ai_unavailable: 'AI service', database_unavailable: 'Database', app_down: 'Approx AI application' };
 export function formatDuration(ms) {
   const m = Math.max(0, Math.round(ms / 60_000));
@@ -208,10 +215,10 @@ export function formatDuration(ms) {
 }
 export function recoveryBody(inc, status = 'Online — all monitor checks passing') {
   const end = inc.resolved_at || now();
-  return [`Service: ${SERVICE_NAMES[inc.kind] || inc.kind}`, `What happened: ${inc.title}`, `Incident: ${inc.id}`,
+  return [codeLine(inc.kind), `Service: ${SERVICE_NAMES[inc.kind] || inc.kind}`, `What happened: ${inc.title}`, `Incident: ${inc.id}`,
     `Incident started: ${new Date(inc.opened_at).toISOString()}`, `Recovered: ${new Date(end).toISOString()}`,
     `Outage duration: ${formatDuration(end - inc.opened_at)}`, `Current status: ${status}`,
-    `Resolved by: ${inc.resolved_by === 'recovery_monitor' || !inc.resolved_by ? `${RECOVERY_CHECKS} consecutive clean checks` : 'an administrator'}`].join('\n')
+    `Resolved by: ${inc.resolved_by === 'recovery_monitor' || !inc.resolved_by ? `${RECOVERY_CHECKS} consecutive clean checks` : 'an administrator'}`].filter(Boolean).join('\n')
     + `\n\nIncident history: ${appLink('/admin/incidents')}\n\n— Approx AI incident monitor`;
 }
 
@@ -254,7 +261,8 @@ async function sendAlerts(inc, kind) {
         newId('etk_'), sha(t), inc.id, c.id, 'maintenance_on', now(), now() + EMERGENCY_TTL_MS);
       link = appLink(`/admin/emergency?token=${encodeURIComponent(t)}`);
     }
-    const subject = kind === 'alert' ? `[Approx AI ${inc.severity.toUpperCase()}] ${inc.title}` : `[Approx AI recovered] ${inc.title}`;
+    const ec = ERROR_CODES[inc.kind] ? `${ERROR_CODES[inc.kind].code} ${ERROR_CODES[inc.kind].name}: ` : '';
+    const subject = kind === 'alert' ? `[Approx AI ${inc.severity.toUpperCase()}] ${ec}${inc.title}` : `[Approx AI recovered] ${ec}${inc.title}`;
     const body = kind === 'alert' ? alertBody(inc, link) : recoveryBody(inc);
     const r = await sendMailDetailed(c.email, subject, body).catch((e) => ({ status: 'failed_error', response: e.message }));
     await run('UPDATE incident_alerts SET status = ?, provider_message_id = ?, provider_response = ?, sent_at = ? WHERE incident_id = ? AND contact_id = ? AND kind = ?',
