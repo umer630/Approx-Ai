@@ -6,7 +6,8 @@
 #    lasts, and ONE recovery e-mail (service, start, recovery time, duration, current status) after 2 clean checks.
 #    Outage state is kept between runs in the Actions cache. A failed send is retried on the next run.
 # 2. IN-APP checks — asks production to run its own checks (database, sign-in service, AI service, 5xx errors) and to
-#    open / follow up / resolve incidents for the verified emergency contacts (Admin → System Health & Alerts).
+#    open / follow up / resolve incidents for the verified emergency contacts (Admin → Emergency Alerts & Monitoring).
+#    Both layers use the same error registry and e-mail templates (backend/src/errorregistry.json, alerttemplates.js).
 #
 # No AI generation, nothing is switched off, the database is never stopped or reset.
 # Authentication for layer 2: a GitHub Actions OIDC identity token (audience "approx-ai-incident-monitor") — no stored secret.
@@ -22,7 +23,8 @@ on:
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
   actions: write    # save the external monitor's outage state in the Actions cache
-  contents: read    # check out scripts/monitor
+  contents: read    # check out scripts/monitor and the shared alert registry / templates (backend/src)
+  deployments: read # external signal: failed production deployment (APPROX-ERR-007)
 
 concurrency:
   group: incident-monitor
@@ -38,7 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/monitor
+          sparse-checkout: |
+            scripts/monitor
+            backend/src
       - name: Restore outage state
         uses: actions/cache/restore@v4
         with:
@@ -52,6 +56,16 @@ jobs:
           EMERGENCY_SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
           EMERGENCY_SMTP_PASS: ${{ secrets.EMERGENCY_SMTP_PASS }}
           EMERGENCY_ALERT_TO: ${{ secrets.EMERGENCY_ALERT_TO }}
+          # Optional one-way SMS (off until all are set; see docs/monitoring/emergency-alerts.md).
+          SMS_PROVIDER: ${{ secrets.SMS_PROVIDER }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          TWILIO_MESSAGING_SERVICE_SID: ${{ secrets.TWILIO_MESSAGING_SERVICE_SID }}
+          ALERT_SMS_TO: ${{ secrets.ALERT_SMS_TO }}
+          # Read-only GitHub API checks: failed production deployment (APPROX-ERR-007), failing scheduled jobs (APPROX-ERR-013).
+          GITHUB_TOKEN: ${{ github.token }}
+          MONITOR_JOB_WORKFLOWS: maintenance-mail-pump.yml,nick48-kaggle-continue.yml
         run: |
           cd scripts/monitor && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
           node external.mjs "$GITHUB_WORKSPACE/monitor-state.json"

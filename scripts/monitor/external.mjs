@@ -2,7 +2,9 @@
 // Checks GET /api/health from outside (3 attempts), decides with outage-state.mjs, e-mails the administrator through the
 // EMERGENCY_* SMTP secrets, and writes the new state back only when the e-mail was accepted (or none was needed).
 import fs from 'node:fs';
-import { classify, decide } from './outage-state.mjs';
+import { classify, decide, decideSignals } from './outage-state.mjs';
+import { BY_CODE } from '../../backend/src/alerttemplates.js';
+import { sendSms, smsConfigured, smsRecipients, maskPhone } from '../../backend/src/sms.js';
 
 const SITE = (process.env.MONITOR_SITE || 'https://approx-ai.vercel.app').replace(/\/$/, '');
 const statePath = process.argv[2] || 'monitor-state.json';
@@ -24,39 +26,79 @@ for (let i = 1; i <= 3; i++) {
   await new Promise((r) => setTimeout(r, i * 15_000));
 }
 
-let state = { outage: null };
-try { state = JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch { /* first run */ }
+let state = { outage: null, signals: {} };
+try { state = { signals: {}, ...JSON.parse(fs.readFileSync(statePath, 'utf8')) }; } catch { /* first run */ }
 const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : '';
-const { state: next, email } = decide(state, obs, Date.now(), { site: SITE, runUrl });
+const at = Date.now();
+const { state: next, email } = decide(state, obs, at, { site: SITE, runUrl });
 out('up', obs.up ? '1' : '0');
 
-let commit = true;
-if (email) {
-  const { EMERGENCY_SMTP_USER: user, EMERGENCY_SMTP_PASS: pass, EMERGENCY_ALERT_TO: to } = process.env;
-  if (!user || !pass || !to) {
-    console.log(`::warning title=External monitor::${email.kind} e-mail due but EMERGENCY_SMTP_USER / EMERGENCY_SMTP_PASS / EMERGENCY_ALERT_TO are not set`);
-    commit = false;                                       // retried once the secrets exist
-  } else {
-    const nm = (await import('nodemailer')).default;
-    const t = nm.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass: pass.replace(/\s+/g, '') } });
-    const list = to.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
-    let sent = false;
-    for (let a = 1; a <= 3 && !sent; a++) {
-      try {
-        const i = await t.sendMail({ from: user, bcc: list, subject: email.subject, text: email.text });
-        console.log(`::notice title=${email.kind} e-mail::accepted by SMTP for ${list.length} recipient(s) (${i.messageId}); inbox delivery not confirmed`);
-        sent = true;
-      } catch (e) {
-        console.log(`::warning title=${email.kind} e-mail::attempt ${a} failed (${e.code || e.responseCode || 'error'})`);
-        if (a < 3) await new Promise((r) => setTimeout(r, a * 5000));
-      }
-    }
-    commit = sent;
+// Secondary signals through the GitHub API (read-only, GITHUB_TOKEN): failed production deployment, failing scheduled jobs.
+async function gh(path) {
+  const r = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}${path}`, { signal: AbortSignal.timeout(15_000),
+    headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
+  if (!r.ok) throw new Error(`GitHub API ${path.split('?')[0]} HTTP ${r.status}`);
+  return r.json();
+}
+const found = {};
+if (process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
+  try {
+    const [dep] = await gh('/deployments?environment=Production&per_page=1');
+    const [st] = dep ? await gh(`/deployments/${dep.id}/statuses?per_page=1`) : [];
+    if (st && ['failure', 'error'].includes(st.state)) found['APPROX-ERR-007'] = `latest Production deployment of ${String(dep.sha).slice(0, 7)} is "${st.state}" (${st.description || 'no description'}) since ${st.created_at}`;
+    console.log(`deployment: ${dep ? `${String(dep.sha).slice(0, 7)} ${st?.state || 'no status'}` : 'none'}`);
+  } catch (e) { console.log(`::warning title=Deployment check::${e.message}`); }
+  for (const wf of String(process.env.MONITOR_JOB_WORKFLOWS || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    try {
+      const runs = (await gh(`/actions/workflows/${encodeURIComponent(wf)}/runs?status=completed&per_page=3`)).workflow_runs || [];
+      if (runs.length === 3 && runs.every((r) => r.conclusion === 'failure')) found['APPROX-ERR-013'] = `${found['APPROX-ERR-013'] ? `${found['APPROX-ERR-013']}; ` : ''}${wf}: last 3 runs failed (latest ${runs[0].html_url})`;
+      console.log(`job ${wf}: ${runs.map((r) => r.conclusion).join(',') || 'no runs'}`);
+    } catch (e) { console.log(`::warning title=Job check::${e.message}`); }
   }
 }
+const sig = decideSignals(state.signals || {}, found, at, { site: SITE, runUrl });
+
+// ---------------------------------------------------------------- delivery (SMTP e-mail; optional one-way SMS)
+const { EMERGENCY_SMTP_USER: user, EMERGENCY_SMTP_PASS: pass, EMERGENCY_ALERT_TO: to } = process.env;
+let transport = null;
+async function sendEmail(m) {
+  if (!user || !pass || !to) {
+    console.log(`::warning title=External monitor::${m.kind} e-mail (${m.code}) due but EMERGENCY_SMTP_USER / EMERGENCY_SMTP_PASS / EMERGENCY_ALERT_TO are not set`);
+    return false;                                       // retried once the secrets exist
+  }
+  transport ||= (await import('nodemailer')).default.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass: pass.replace(/\s+/g, '') } });
+  const list = to.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
+  for (let a = 1; a <= 3; a++) {
+    try {
+      const i = await transport.sendMail({ from: user, bcc: list, subject: m.subject, text: m.text });
+      console.log(`::notice title=${m.kind} e-mail ${m.code}::accepted by SMTP for ${list.length} recipient(s) (${i.messageId}; ${String(i.response || '').slice(0, 80)}); inbox delivery not confirmed`);
+      return true;
+    } catch (e) {
+      console.log(`::warning title=${m.kind} e-mail::attempt ${a} failed (${e.code || e.responseCode || 'error'})`);
+      if (a < 3) await new Promise((r) => setTimeout(r, a * 5000));
+    }
+  }
+  return false;
+}
+async function maybeSms(m) {
+  if (m.kind === 'followup' || !BY_CODE[m.code]?.sms_default || !smsConfigured()) return;
+  for (const n of smsRecipients()) {
+    const r = await sendSms(n, m.sms);
+    console.log(`SMS ${m.kind} ${m.code} → ${maskPhone(n)}: ${r.status}${r.messageId ? ` (${r.messageId})` : ''}${r.response ? ` ${r.response}` : ''}`);
+  }
+}
+
+let commit = true;
+if (email) { commit = await sendEmail(email); if (commit) await maybeSms(email); }
 // A failed send keeps the outage (and its start time) but un-marks that stage, so the next run retries it. A failed
 // recovery e-mail keeps the outage open, so the recovery is announced on the next clean run.
-const saved = commit ? next : (email && email.kind !== 'recovered' && next.outage) ? { outage: { ...next.outage, sent: next.outage.sent.filter((s) => s !== email.stage) } } : state;
+const saved = commit ? next : (email && email.kind !== 'recovered' && next.outage) ? { outage: { ...next.outage, sent: next.outage.sent.filter((s) => s !== email.stage) } } : { outage: state.outage };
+saved.signals = { ...sig.signals };
+for (const m of sig.emails) {
+  if (await sendEmail(m)) { await maybeSms(m); continue; }
+  if (m.kind === 'alert') delete saved.signals[m.code];  // not announced: treat as new next run
+  else saved.signals[m.code] = state.signals[m.code];    // recovery not announced: keep it open
+}
 fs.writeFileSync(statePath, JSON.stringify(saved));
 console.log(`state: ${JSON.stringify(saved)}`);
 if (!obs.up) { console.log(`::error title=Approx AI down::${obs.service}: ${obs.reason}`); process.exitCode = 1; }
