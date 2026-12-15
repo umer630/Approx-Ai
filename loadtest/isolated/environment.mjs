@@ -55,9 +55,10 @@ const db = await import(path.join(root, 'backend/src/db.js'));
 // SERVER_PROCS > 1 runs several copies of the app behind one port (node:cluster), like serverless instances
 // sharing one database. The default (1) is a single process, as before.
 const PROCS = Math.max(1, Math.min(os.cpus().length, parseInt(process.env.SERVER_PROCS || '1', 10) || 1));
-let BASE;
+let BASE; let stopApp = () => {};
 if (PROCS === 1) {
   const app = createServer();
+  stopApp = () => { app.close(); app.closeAllConnections?.(); };
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   BASE = `http://127.0.0.1:${app.address().port}`;
 } else {
@@ -68,7 +69,8 @@ if (PROCS === 1) {
   const cluster = (await import('node:cluster')).default;
   cluster.setupPrimary({ exec: path.join(here, 'worker.mjs'), args: [String(port)], silent: false });
   await Promise.all(Array.from({ length: PROCS }, () => new Promise((r, j) => { const w = cluster.fork(process.env); w.once('message', (m) => m === 'listening' && r()); w.once('exit', (c) => j(new Error(`app process exited ${c}`))); })));
-  process.on('exit', () => { for (const w of Object.values(cluster.workers)) w.kill(); });
+  stopApp = () => { for (const w of Object.values(cluster.workers)) w.kill(); };
+  process.on('exit', stopApp);
   BASE = `http://127.0.0.1:${port}`;
 }
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
@@ -223,6 +225,6 @@ fs.writeFileSync(path.join(outDir, 'report.md'), [
 ].join('\n'));
 fs.rmSync(accountsFile, { force: true });
 log(`Report: ${path.join(outDir, 'report.md')}`);
-app.close(); app.closeAllConnections?.(); sb.close();
+stopApp(); sb.close();
 fs.rmSync(dataDir, { recursive: true, force: true });
 process.exit(0);
