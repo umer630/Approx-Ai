@@ -1,4 +1,4 @@
-// Admin → System Health & Alerts: overall status (Online / Degraded / Down), component health, e-mail delivery; production readiness report, recovery monitoring (the monitor's real checks), incident
+// Admin → Emergency Alerts & Monitoring: error registry with per-code e-mail / SMS switches, test alert, delivery status; overall status (Online / Degraded / Down), component health, e-mail delivery; production readiness report, recovery monitoring (the monitor's real checks), incident
 // history with root-cause notes, and the emergency alert contacts (superadmin). Plus the page an alert's emergency link
 // opens: it shows the incident and asks for an explicit confirmation before Maintenance Mode is switched ON.
 import { h, icon, toast, confirmDialog } from '/js/ui.js';
@@ -12,7 +12,7 @@ const card = (title, ...kids) => h('section', { class: 'adm-card' }, h('h2', {},
 export async function incidentsPage(main, { api, me }) {
   const isSuper = me?.role === 'superadmin';
   const health = h('div', { id: 'ic-health' }); const readiness = h('div', { id: 'ic-readiness' }); const monitor = h('div', { id: 'ic-monitor' });
-  const list = h('div', { id: 'ic-list' }); const contacts = h('div', { id: 'ic-contacts' }); const detail = h('div', { id: 'ic-detail' });
+  const list = h('div', { id: 'ic-list' }); const registry = h('div', { id: 'ic-registry' }); const delivery = h('div', { id: 'ic-delivery' }); const contacts = h('div', { id: 'ic-contacts' }); const detail = h('div', { id: 'ic-detail' });
   const checkBtn = h('button', { class: 'btn', id: 'ic-check', onclick: async () => {
     checkBtn.disabled = true;
     try { const r = await api('/api/admin/incidents/check', { method: 'POST', body: {} }); toast(r.ok ? 'Check passed — no problems found' : `Problems: ${r.problems.join(', ')}`); await load(); } catch (e) { toast(e.message); }
@@ -20,11 +20,13 @@ export async function incidentsPage(main, { api, me }) {
   } }, icon('refresh'), 'Run check now');
   main.replaceChildren(h('div', { class: 'lt' },
     h('p', { class: 'small muted' }, 'The incident monitor runs every 5 minutes (GitHub Actions): database round-trip, sign-in service health and server errors. It never stops or resets the database, and never switches anything off by itself.'),
-    h('div', { class: 'row ic-actions' }, checkBtn), health, readiness, monitor, list, detail, contacts));
+    h('div', { class: 'row ic-actions' }, checkBtn), health, delivery, readiness, monitor, list, detail, contacts, registry));
 
   const load = async () => {
     const [sh, r, o, c] = await Promise.all([api('/api/admin/system-health'), api('/api/admin/readiness'), api('/api/admin/incidents'), api('/api/admin/emergency-contacts')]);
     health.replaceChildren(healthCard(sh));
+    delivery.replaceChildren(deliveryCard(sh, isSuper, api, load));
+    registry.replaceChildren(registryCard(sh.registry, isSuper, api, load));
     readiness.replaceChildren(readinessCard(r));
     monitor.replaceChildren(monitorCard(o));
     list.replaceChildren(incidentList(o, (id) => showIncident(id)));
@@ -181,4 +183,57 @@ function healthCard(s) {
     h('p', { class: 'small' }, `Active incidents: ${s.active_incidents.length} · Incidents recorded: ${s.alert_history.length}`),
     h('p', { class: 'small', id: 'ic-email' }, `Alert e-mails: ${e.accepted} accepted by the mail provider, ${e.failed} failed (of ${e.total}) · ${e.active_contacts} verified contact(s) · last accepted ${when(e.last_accepted_at)}. ${e.note}`),
     h('p', { class: 'small muted' }, s.external_monitor));
+}
+
+const SEVCLS = { Critical: 'bad', High: 'warn', Medium: 'warn', Low: 'neutral', Info: 'ok' };
+/** Delivery status: failed attempts (with retry state), recovery notifications, SMS state and the "Send test alert" button. */
+function deliveryCard(s, isSuper, api, reload) {
+  const codes = s.registry.errors.map((e) => h('option', { value: e.code }, `${e.code} · ${e.name}`));
+  const sel = h('select', { class: 'input', id: 'ic-test-code', 'aria-label': 'Alert to test' }, codes);
+  const smsBox = h('input', { type: 'checkbox', id: 'ic-test-sms', disabled: !s.sms.configured });
+  const btn = h('button', { class: 'btn primary', id: 'ic-test-send', disabled: !isSuper || !s.email.active_contacts, onclick: async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/alerts/test', { method: 'POST', body: { code: sel.value, sms: smsBox.checked } });
+      toast(`${r.results.filter((x) => x.accepted).length} of ${r.results.length} accepted by the provider`); await reload();
+    } catch (e) { toast(e.message); }
+    btn.disabled = false;
+  } }, icon('send'), 'Send test alert');
+  const failed = s.failed_attempts.length
+    ? h('ul', { class: 'feed', id: 'ic-failed' }, s.failed_attempts.map((f) => h('li', {}, h('time', {}, when(f.created_at)), h('div', {}, `${f.kind} → ${f.email}: `, pill('bad', f.status), ` attempt ${f.attempts}${f.retrying ? ' · will retry' : ' · no more retries'}`, f.provider_response ? h('div', { class: 'small muted' }, f.provider_response) : null))))
+    : h('p', { class: 'small muted', id: 'ic-failed' }, 'No failed alert e-mails.');
+  const rec = s.recovery_notifications.length
+    ? h('ul', { class: 'feed', id: 'ic-recoveries' }, s.recovery_notifications.map((r) => h('li', {}, h('time', {}, when(r.created_at)), h('div', {}, `${r.title} → ${r.email}: `, pill(r.accepted ? 'ok' : 'bad', r.accepted ? 'accepted' : r.status)))))
+    : h('p', { class: 'small muted', id: 'ic-recoveries' }, 'No recovery notifications yet.');
+  return card('Alert delivery',
+    h('h3', {}, 'Send test alert'),
+    h('p', { class: 'small muted' }, 'Sends the selected template to every verified emergency contact (never to customers) and shows the provider\'s answer. Superadmins only; 5 per hour.'),
+    h('div', { class: 'row ic-actions' }, sel, h('label', { class: 'small' }, smsBox, ' also SMS'), btn),
+    s.last_test ? h('div', { class: 'small', id: 'ic-last-test' }, `Last test ${when(s.last_test.at)} (${s.last_test.code}): `, testResult(s.last_test)) : null,
+    h('h3', {}, 'Failed attempts'), failed,
+    h('h3', {}, 'Recovery notifications'), rec,
+    h('h3', {}, 'SMS (one-way)'),
+    h('p', { class: 'small', id: 'ic-sms' }, s.sms.configured ? `Configured (${s.sms.provider}) · recipients ${s.sms.recipients.join(', ')}` : 'Not configured. SMS alerts stay off until SMS_PROVIDER, the provider credentials and ALERT_SMS_TO are set in the server environment. No SMS is sent and nothing is charged until then.'),
+    s.sms.recent.length ? h('ul', { class: 'feed' }, s.sms.recent.map((x) => h('li', {}, h('time', {}, when(x.created_at)), h('div', {}, `${x.event} → ${x.recipient}: `, pill(x.status === 'sent' ? 'ok' : 'bad', x.status === 'sent' ? 'accepted' : x.status))))) : null);
+}
+function testResult(r) {
+  return h('ul', { class: 'feed' }, r.results.map((x) => h('li', {}, h('div', {}, `${x.channel} → ${x.to || '—'}: `, pill(x.accepted ? 'ok' : 'bad', x.accepted ? 'accepted by provider' : x.status),
+    x.provider_message_id ? h('span', { class: 'small muted' }, ` id ${x.provider_message_id}`) : null, x.provider_response ? h('div', { class: 'small muted' }, x.provider_response) : null))));
+}
+/** The permanent error registry with per-code e-mail / SMS switches (superadmin). */
+function registryCard(reg, isSuper, api, reload) {
+  const q = h('input', { class: 'input', id: 'ic-reg-search', type: 'search', placeholder: 'Search codes, names, services', 'aria-label': 'Search the error registry' });
+  const toggle = (e, ch) => h('input', { type: 'checkbox', 'data-code': e.code, 'data-ch': ch, checked: reg.prefs[e.code]?.[ch], disabled: !isSuper, 'aria-label': `${ch} for ${e.name}`,
+    onchange: async (ev) => { try { await api('/api/admin/alerts/prefs', { method: 'PATCH', body: { prefs: { [e.code]: { [ch]: ev.target.checked } } } }); toast(`${e.code} ${ch} ${ev.target.checked ? 'on' : 'off'}`); } catch (err) { ev.target.checked = !ev.target.checked; toast(err.message); } } });
+  const rows = reg.errors.map((e) => h('tr', { 'data-row': `${e.code} ${e.name} ${e.service} ${e.category}`.toLowerCase().replace(/_/g, ' ') },
+    h('td', {}, h('strong', {}, e.code), h('div', { class: 'small' }, e.name)),
+    h('td', {}, pill(SEVCLS[e.severity] || 'neutral', e.severity), h('div', { class: 'small muted' }, e.service)),
+    h('td', { class: 'small' }, e.description, h('div', { class: 'muted' }, `Detected: ${e.detection}`), h('div', {}, `Action: ${e.action}`)),
+    h('td', {}, toggle(e, 'email')), h('td', {}, toggle(e, 'sms'))));
+  const tbl = h('table', { class: 'adm-table', id: 'ic-registry-table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Severity'), h('th', {}, 'Description and action'), h('th', {}, 'E-mail'), h('th', {}, 'SMS'))), h('tbody', {}, rows));
+  labelCells(tbl);
+  q.oninput = () => { const v = q.value.trim().toLowerCase(); rows.forEach((r) => { r.hidden = v && !r.dataset.row.includes(v); }); };
+  return card(['Error registry ', h('span', { class: 'small muted' }, `v${reg.version} · ${reg.errors.length} codes`)],
+    h('p', { class: 'small muted' }, 'Every alert uses one of these predefined codes and its own e-mail template. The same registry is used by the in-app monitor and the independent GitHub Actions monitor. ' + (isSuper ? 'Switch e-mail or SMS off for codes you do not want to be notified about.' : 'Only superadmins can change the switches.')),
+    q, h('div', { class: 'adm-table-wrap' }, tbl));
 }

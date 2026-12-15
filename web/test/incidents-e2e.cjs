@@ -37,7 +37,7 @@ const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); conso
   await a.click('a[href="/admin/incidents"]'); await a.waitForSelector('#ic-readiness .adm-table');
   ok('readiness report shown, production capacity "unknown" (no capacity claimed)', /Capacity is unknown/.test(await a.locator('tr[data-id="capacity_production"]').innerText()));
   { const hc = await a.locator('#ic-health').innerText(); const nav = await a.locator('a[href="/admin/incidents"]').innerText();
-    ok('System Health & Alerts: nav label, overall status and the four components shown', /System Health & Alerts/.test(nav) && /System health/.test(hc) && /(Online|Degraded|Down)/.test(hc)
+    ok('Emergency Alerts & Monitoring: nav label, overall status and the four components shown', /Emergency Alerts & Monitoring/.test(nav) && /System health/.test(hc) && /(Online|Degraded|Down)/.test(hc)
       && ['Backend', 'Database', 'Authentication', 'AI service'].every((x) => hc.includes(x)) && /Alert e-mails:/.test(hc), hc.slice(0, 300)); }
   ok('no contacts and no incidents yet', await a.locator('#ic-no-contacts').count() === 1 && await a.locator('#ic-none').count() === 1);
 
@@ -54,10 +54,25 @@ const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); conso
   ok('clicking confirms the address', /Address confirmed/.test(await p2.locator('h1').innerText()) && (await db.one("SELECT status FROM emergency_contacts")).status === 'active');
   await p2.close();
 
+  // Registry with per-code switches, and the superadmin "Send test alert" (to verified contacts only).
+  await a.reload(); await a.waitForSelector('#ic-registry-table');
+  ok('error registry: 27+ predefined codes with e-mail and SMS switches', await a.locator('#ic-registry-table tbody tr').count() >= 27
+    && await a.locator('#ic-registry-table input[data-ch="email"]').count() >= 27);
+  await a.fill('#ic-reg-search', 'database connection');
+  ok('registry search filters rows', await a.locator('#ic-registry-table tbody tr:not([hidden])').count() === 1);
+  await a.fill('#ic-reg-search', '');
+  await a.locator('input[data-code="APPROX-ERR-017"][data-ch="email"]').check(); await new Promise((r) => setTimeout(r, 400));
+  ok('switching a code on is saved server-side', JSON.parse((await db.one("SELECT value FROM platform_settings WHERE key = 'alert_prefs'")).value)['APPROX-ERR-017'].email === true);
+  const mt = mails.length;
+  await a.selectOption('#ic-test-code', 'APPROX-ERR-002'); await a.click('#ic-test-send'); await a.waitForSelector('#ic-last-test li');
+  const tr = await a.locator('#ic-last-test').innerText();
+  ok('Send test alert: provider-accepted, to the confirmed contact only, address hidden', mails.length === mt + 1 && mails.at(-1).to === 'oncall@ops.dev'
+    && /TEST — APPROX-ERR-002/.test(mails.at(-1).subject) && /accepted by provider/.test(tr) && !tr.includes('oncall@ops.dev'), tr);
+  ok('SMS shown as not configured (nothing sent, nothing charged)', /Not configured/.test(await a.locator('#ic-sms').innerText()));
   for (let i = 0; i < 4; i++) await recordServerError('/api/chat/chat_abcdef123456', 500, 'TypeError');
   await a.reload(); await a.waitForSelector('#ic-check');
   await a.click('#ic-check'); await a.waitForSelector('tr[data-incident]');
-  const alerts = mails.filter((m) => /\[Approx AI (MAJOR|CRITICAL)\]/.test(m.subject));
+  const alerts = mails.filter((m) => /\[Approx AI (HIGH|CRITICAL)\] APPROX-ERR-003/.test(m.subject));
   ok('5xx spike detected → one incident, one alert to the confirmed contact', await a.locator('tr[data-incident]').count() === 1 && alerts.length === 1 && alerts[0].to === 'oncall@ops.dev', JSON.stringify(mails.map((m) => m.subject)));
   await a.click('tr[data-incident]'); await a.waitForSelector('#ic-root-cause');
   const det = await a.locator('#ic-detail').innerText();
@@ -67,7 +82,7 @@ const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); conso
   await new Promise((r) => setTimeout(r, 400));
   ok('root cause saved', (await db.one('SELECT root_cause FROM incidents')).root_cause === 'Null session in chat route');
   await a.click('#ic-check'); await new Promise((r) => setTimeout(r, 500));
-  ok('no duplicate alert on the next check while the incident is open', mails.filter((m) => /\[Approx AI (MAJOR|CRITICAL)\]/.test(m.subject)).length === 1);
+  ok('no duplicate alert on the next check while the incident is open', mails.filter((m) => /\[Approx AI (HIGH|CRITICAL)\] APPROX-ERR-003/.test(m.subject)).length === 1);
 
   // Emergency link while signed out → sign in → back to the confirmation page.
   const elink = /(http\S+\/admin\/emergency\?token=\S+)/.exec(alerts[0].text)[1];
