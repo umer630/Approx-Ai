@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const K6 = process.env.K6_BIN || 'k6';
-const LEVELS = (process.env.LEVELS || '10,25,50,100,250,500').split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0 && x <= 500);
+const LEVELS = (process.env.LEVELS || '10,25,50,100,250,500').split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0 && x <= 1000);
 const HOLD_S = parseInt(process.env.HOLD_S || '60', 10);
 const EXTRA = (process.env.EXTRA || 'spike,stress,recovery').split(',').filter((x) => x && x !== 'none');
 const SOAK_S = parseInt(process.env.SOAK_S || '0', 10);
