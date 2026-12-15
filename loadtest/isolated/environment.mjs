@@ -52,11 +52,27 @@ const sb = await startFakeSupabase();
 Object.assign(process.env, { SUPABASE_URL: sb.url, SUPABASE_PUBLISHABLE_KEY: sb.publishableKey, SUPABASE_SECRET_KEY: sb.secretKey });
 const { createServer } = await import(path.join(root, 'backend/src/server.js'));
 const db = await import(path.join(root, 'backend/src/db.js'));
-const app = createServer();
-await new Promise((r) => app.listen(0, '127.0.0.1', r));
-const BASE = `http://127.0.0.1:${app.address().port}`;
+// SERVER_PROCS > 1 runs several copies of the app behind one port (node:cluster), like serverless instances
+// sharing one database. The default (1) is a single process, as before.
+const PROCS = Math.max(1, Math.min(os.cpus().length, parseInt(process.env.SERVER_PROCS || '1', 10) || 1));
+let BASE;
+if (PROCS === 1) {
+  const app = createServer();
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  BASE = `http://127.0.0.1:${app.address().port}`;
+} else {
+  await db.getDb();                                       // schema + migrations once, before the copies start
+  const probe = (await import('node:net')).createServer();
+  const port = await new Promise((r) => probe.listen(0, '127.0.0.1', () => r(probe.address().port)));
+  await new Promise((r) => probe.close(r));
+  const cluster = (await import('node:cluster')).default;
+  cluster.setupPrimary({ exec: path.join(here, 'worker.mjs'), args: [String(port)], silent: false });
+  await Promise.all(Array.from({ length: PROCS }, () => new Promise((r, j) => { const w = cluster.fork(process.env); w.once('message', (m) => m === 'listening' && r()); w.once('exit', (c) => j(new Error(`app process exited ${c}`))); })));
+  process.on('exit', () => { for (const w of Object.values(cluster.workers)) w.kill(); });
+  BASE = `http://127.0.0.1:${port}`;
+}
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
-log(`Isolated environment on ${BASE}; scratch database in ${dataDir}`);
+log(`Isolated environment on ${BASE} (${PROCS} app process${PROCS > 1 ? 'es' : ''}); scratch database in ${dataDir}`);
 
 // ---------- synthetic data ----------
 const post = (p, body, ip) => fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
@@ -88,13 +104,19 @@ fs.writeFileSync(accountsFile, JSON.stringify({ users, admin }));
 const baseline = await counts();
 log(`Seeded ${users.length} synthetic people + 1 admin`);
 
-// ---------- resource sampling (this process: the server) ----------
+// ---------- resource sampling (single process: the server itself; SERVER_PROCS > 1: the whole machine) ----------
 const samples = [];
 let lastCpu = process.cpuUsage(); let lastT = process.hrtime.bigint();
+const machineTimes = () => os.cpus().reduce((a, c) => { const t = c.times; const tot = t.user + t.nice + t.sys + t.idle + t.irq; return { busy: a.busy + tot - t.idle, total: a.total + tot }; }, { busy: 0, total: 0 });
+let lastMachine = machineTimes();
 const sampler = setInterval(async () => {
   const c = process.cpuUsage(); const t = process.hrtime.bigint();
-  const cpuPct = ((c.user - lastCpu.user + c.system - lastCpu.system) / 1000) / (Number(t - lastT) / 1e6) * 100;
+  let cpuPct = ((c.user - lastCpu.user + c.system - lastCpu.system) / 1000) / (Number(t - lastT) / 1e6) * 100;
   lastCpu = c; lastT = t;
+  if (PROCS > 1) {                                        // several app processes: report the whole machine (all cores, k6 included), 100 % = every core busy
+    const m = machineTimes(); const busy = m.busy - lastMachine.busy, total = m.total - lastMachine.total;
+    lastMachine = m; cpuPct = total > 0 ? (busy / total) * 100 : 0;
+  }
   const t0 = performance.now(); await db.one('SELECT 1 AS ok'); const dbMs = performance.now() - t0;
   samples.push({ t: Date.now(), cpu_pct: +cpuPct.toFixed(1), rss_mb: +(process.memoryUsage().rss / 1048576).toFixed(1), heap_mb: +(process.memoryUsage().heapUsed / 1048576).toFixed(1), db_ms: +dbMs.toFixed(2) });
 }, 1000);
@@ -156,7 +178,7 @@ let maxPassed = 0;
 for (const vus of LEVELS) {
   log(`Stage ${vus} virtual users (step, hold ${HOLD_S}s) …`);
   const r = await runK6('step', vus, HOLD_S); results.push(r);
-  log(`  ${r.passed ? 'PASS' : 'FAIL'}  ${r.rps} req/s, p95 ${r.api_ms.p95} ms, p99 ${r.api_ms.p99} ms, errors ${((r.error_rate || 0) * 100).toFixed(2)} %, server CPU max ${r.server_cpu_pct?.max} %`);
+  log(`  ${r.passed ? 'PASS' : 'FAIL'}  ${r.rps} req/s, p95 ${r.api_ms.p95} ms, p99 ${r.api_ms.p99} ms, errors ${((r.error_rate || 0) * 100).toFixed(2)} %, ${PROCS > 1 ? "machine" : "server"} CPU max ${r.server_cpu_pct?.max} %`);
   if (!r.passed) { log(`  Stopping the ladder: ${vus} users did not pass.`); break; }
   maxPassed = vus;
 }

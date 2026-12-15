@@ -1158,6 +1158,7 @@ export function getDb() {
       if (_local) {
         // Local-file settings. A remote libSQL server (Turso) manages its own journal and rejects journal_mode.
         await c.execute('PRAGMA journal_mode = WAL');
+        await c.execute('PRAGMA busy_timeout = 5000');   // several local processes (load-test cluster) wait for a lock instead of failing
         await c.execute('PRAGMA foreign_keys = ON');
       }
       _initStage = 'schema'; await c.executeMultiple(SCHEMA);
