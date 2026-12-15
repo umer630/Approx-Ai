@@ -167,9 +167,13 @@ export function createHandler() {
       for (const h of m.route.handlers) await h(req, res, ctx, m.params, url);
     } catch (err) {
       sendError(res, err, requestId);
-      // Crash detection for the incident monitor: count 5xx answers (maintenance 503s excluded). Never throws.
+      // Crash and error-spike detection for the incident monitor: count 5xx answers (maintenance 503s excluded) and, on the
+      // API only, the 4xx answers the alert registry watches (400/401/403/404/429). Never throws.
       const status = err instanceof HttpError ? err.status : 500;
-      if (status >= 500) (await import('./incidents.js')).recordServerError(new URL(req.url, 'http://local').pathname, status, err?.code || err?.name).catch(() => {});
+      const path = new URL(req.url, 'http://local').pathname;
+      if (status >= 400) {
+        (await import('./incidents.js')).recordServerError(path, status, err?.code || err?.name).catch(() => {});
+      }
     }
   };
 }

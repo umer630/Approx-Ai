@@ -1098,6 +1098,13 @@ async function migrate(c) {
   await c.execute(`CREATE TABLE IF NOT EXISTS incident_followups (incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
     contact_id TEXT NOT NULL, stage TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL, provider_message_id TEXT, provider_response TEXT,
     created_at INTEGER NOT NULL, sent_at INTEGER, PRIMARY KEY (incident_id, contact_id, stage))`);
+  // Emergency Alerts & Monitoring (alerttemplates.js): the registry code of each incident, send attempts for retries, and
+  // one-way SMS alerts (one row per incident × event × recipient). Additive only.
+  if (!(await hasColumn(c, 'incidents', 'code'))) await c.execute('ALTER TABLE incidents ADD COLUMN code TEXT');
+  if (!(await hasColumn(c, 'incident_alerts', 'attempts'))) await c.execute('ALTER TABLE incident_alerts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1');
+  if (!(await hasColumn(c, 'incident_followups', 'attempts'))) await c.execute('ALTER TABLE incident_followups ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1');
+  await c.execute(`CREATE TABLE IF NOT EXISTS incident_sms (incident_id TEXT NOT NULL, event TEXT NOT NULL, recipient TEXT NOT NULL, status TEXT NOT NULL,
+    provider_message_id TEXT, provider_response TEXT, created_at INTEGER NOT NULL, sent_at INTEGER, PRIMARY KEY (incident_id, event, recipient))`);
   // Admin Feature Catalogue (see featurecatalog.js).
   await c.execute(`CREATE TABLE IF NOT EXISTS feature_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'medium', release_id TEXT, dependencies TEXT NOT NULL DEFAULT '[]',

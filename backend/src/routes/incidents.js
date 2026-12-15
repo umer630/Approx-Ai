@@ -72,6 +72,22 @@ export function registerIncidentRoutes(r) {
     page(res, v.reason === 'expired' ? 410 : 400, 'Link not valid', `<p>${v.reason === 'expired' ? 'This confirmation link has expired.' : 'This confirmation link is not valid or was already used.'} Ask an Approx AI administrator to send a new one.</p>`);
   });
 
+  // ------------------------------------------------ Emergency Alerts & Monitoring: registry, per-code toggles, test alert
+  r.get('/api/admin/alerts/registry', async (req, res, ctx) => {
+    requireRole(ctx, ...ADMIN); res.setHeader('Cache-Control', 'no-store');
+    const { REGISTRY_VERSION, ERRORS } = await import('../alerttemplates.js');
+    sendJson(res, 200, { version: REGISTRY_VERSION, errors: ERRORS, prefs: await inc.alertPrefs() });
+  });
+  r.patch('/api/admin/alerts/prefs', async (req, res, ctx) => {
+    const a = requireRole(ctx, 'superadmin'); const b = await readJson(req);
+    sendJson(res, 200, { prefs: await inc.setAlertPrefs(b.prefs, a) });
+  });
+  r.post('/api/admin/alerts/test', async (req, res, ctx) => {
+    const a = requireRole(ctx, 'superadmin'); await rateLimit(`alert-test:${a.id}`, 5, 3600_000);
+    const b = await readJson(req);
+    sendJson(res, 200, await inc.sendTestAlert(a, { code: b.code ? String(b.code) : undefined, sms: b.sms === true }));
+  });
+
   // ------------------------------------------------ incidents (admin)
   r.get('/api/admin/incidents', async (req, res, ctx) => {
     requireRole(ctx, ...ADMIN); res.setHeader('Cache-Control', 'no-store');

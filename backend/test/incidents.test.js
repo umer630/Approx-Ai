@@ -114,7 +114,7 @@ test('crash detection: 5xx spike → ONE incident, ONE alert per ACTIVE contact 
   assert.deepEqual([r.data.opened[0].alerts.contacts, r.data.opened[0].alerts.accepted], [1, 1]);   // only the confirmed contact
   const alertMail = mails.slice(before);
   assert.equal(alertMail.length, 1); assert.equal(alertMail[0].to, 'oncall1@ops.dev');
-  assert.match(alertMail[0].subject, /Approx AI (MAJOR|CRITICAL)/);
+  assert.match(alertMail[0].subject, /Approx AI (HIGH|CRITICAL)\] APPROX-ERR-003 — API SERVER ERROR/);
   assert.match(alertMail[0].text, /\/api\/chat\/:id\/messages \(TypeError ×6\)/);
   assert.match(alertMail[0].text, /admin\/emergency\?token=/);
   assert.match(alertMail[0].text, /Nothing has been switched off automatically/);
@@ -204,7 +204,7 @@ test('follow-ups: a long incident gets ONE reminder per stage (1 h, 6 h, daily),
   await db.run('UPDATE incidents SET opened_at = ? WHERE id = ?', Date.now() - 2 * 3600_000, id);
   r = await monitor(); await monitor();
   assert.equal(mails.length, before + 1, 'one 1 h follow-up, not one per check');
-  assert.match(mails.at(-1).subject, /still ongoing/); assert.match(mails.at(-1).text, /STILL ONGOING — open for 2 h/);
+  assert.match(mails.at(-1).subject, /still ongoing/); assert.match(mails.at(-1).text, /still ongoing after 2 h/);
   await db.run('UPDATE incidents SET opened_at = ? WHERE id = ?', Date.now() - 7 * 3600_000, id);
   await monitor(); await monitor();
   assert.equal(mails.length, before + 2, 'one 6 h follow-up');
@@ -214,7 +214,7 @@ test('follow-ups: a long incident gets ONE reminder per stage (1 h, 6 h, daily),
   await db.run('DELETE FROM server_error_minutes'); await monitor(); await monitor();
   const rec = mails.at(-1);
   assert.match(rec.subject, /recovered/);
-  for (const re of [/Service: Approx AI API/, /Incident started: \d{4}-/, /Recovered: \d{4}-/, /Outage duration: 7 h/, /Current status: Online/]) assert.match(rec.text, re);
+  for (const re of [/Affected service: Approx AI API/, /Code: APPROX-ERR-003/, /Detected: \d{4}-/, /Recovered: \d{4}-/, /Outage duration: 7 h/, /Status: Online/]) assert.match(rec.text, re);
   delete process.env.INCIDENT_5XX_THRESHOLD;
 });
 
@@ -231,12 +231,13 @@ test('AI service: two consecutive failing probes open an incident; recovery e-ma
   assert.ok(r.data.problems.includes('ai_unavailable'));
   assert.equal(mails.length, before + 1);
   assert.match(mails.at(-1).text, /AI service: failing \(provider_timeout\)/);
-  assert.ok(!/key|token=|password/i.test(mails.at(-1).text.replace(/emergency\?token=\S+/, '')), 'no secrets in the alert');
+  assert.ok(!/sk-|apx_|token=|password=|libsql:/i.test(mails.at(-1).text.replace(/emergency\?token=\S+/, '')), 'no secrets in the alert');
+  assert.match(mails.at(-1).subject, /APPROX-ERR-004 — AI PROVIDER FAILURE/);
   const sh = await req('GET', '/api/admin/system-health', { token: ADMIN.token });
   assert.deepEqual([sh.data.status, sh.data.components.ai], ['degraded', 'failing']);
   await set({ ok: true, at: Date.now() });
   await monitor(); await monitor();
-  assert.match(mails.at(-1).subject, /recovered/); assert.match(mails.at(-1).text, /Service: AI service/);
+  assert.match(mails.at(-1).subject, /recovered/); assert.match(mails.at(-1).text, /Affected service: AI models and fallback/); assert.match(mails.at(-1).text, /Outage duration: /);
 });
 
 test('System Health & Alerts: admin only, overall status, components, email counts, no addresses', async () => {
