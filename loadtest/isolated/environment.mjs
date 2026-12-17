@@ -28,7 +28,11 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const K6 = process.env.K6_BIN || 'k6';
-const LEVELS = (process.env.LEVELS || '10,25,50,100,250,500').split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0 && x <= 1000);
+// MAX_USERS raises the 1,000-user ceiling for a breaking-point run on a machine you have sized for it.
+const MAX_USERS = Math.max(1000, parseInt(process.env.MAX_USERS || '1000', 10) || 1000);
+// BULK_ROWS fills the scratch database with synthetic filler rows first (bulk-seed.mjs).
+const BULK_ROWS = Math.max(0, parseInt(process.env.BULK_ROWS || '0', 10) || 0);
+const LEVELS = (process.env.LEVELS || '10,25,50,100,250,500').split(',').map((x) => parseInt(x, 10)).filter((x) => x > 0 && x <= MAX_USERS);
 const HOLD_S = parseInt(process.env.HOLD_S || '60', 10);
 const EXTRA = (process.env.EXTRA || 'spike,stress,recovery').split(',').filter((x) => x && x !== 'none');
 const SOAK_S = parseInt(process.env.SOAK_S || '0', 10);
@@ -54,6 +58,17 @@ const { createServer } = await import(path.join(root, 'backend/src/server.js'));
 const db = await import(path.join(root, 'backend/src/db.js'));
 // SERVER_PROCS > 1 runs several copies of the app behind one port (node:cluster), like serverless instances
 // sharing one database. The default (1) is a single process, as before.
+let bulk = null;
+if (BULK_ROWS) {
+  await db.getDb();                                       // schema + migrations first, then the filler rows
+  db.close();                                             // one connection at a time: the seed runs in its own process
+  const file = process.env.APPROX_DB_FILE || path.join(dataDir, 'approx.db');
+  console.log(`Filling the scratch database with ${BULK_ROWS.toLocaleString('en-US')} synthetic rows`);
+  const code = await new Promise((r) => spawn(process.execPath, ['--no-warnings', path.join(here, 'bulk-seed.mjs'), file, String(BULK_ROWS)], { stdio: 'inherit' }).on('exit', r));
+  if (code !== 0) throw new Error(`bulk seed failed (${code})`);
+  bulk = JSON.parse(fs.readFileSync(`${file}.bulk.json`, 'utf8'));
+  await db.getDb();
+}
 const PROCS = Math.max(1, Math.min(os.cpus().length, parseInt(process.env.SERVER_PROCS || '1', 10) || 1));
 let BASE; let stopApp = () => {};
 if (PROCS === 1) {
@@ -137,7 +152,7 @@ async function counts() {
 function runK6(profile, vus, holdS) {
   const summary = path.join(outDir, `${profile}-${vus}vu.summary.json`);
   const args = ['run', '--quiet', '--no-usage-report', '-e', `BASE_URL=${BASE}`, '-e', `ACCOUNTS_FILE=${accountsFile}`, '-e', `VUS=${vus}`, '-e', `PROFILE=${profile}`,
-    '-e', `HOLD_S=${holdS}`, '-e', `SUMMARY_FILE=${summary}`, path.join(here, 'scenarios.k6.js')];
+    '-e', `HOLD_S=${holdS}`, '-e', `SUMMARY_FILE=${summary}`, '-e', `MAX_USERS=${MAX_USERS}`, path.join(here, 'scenarios.k6.js')];
   const from = samples.length;
   return new Promise((resolve) => {
     const p = spawn(K6, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -211,7 +226,7 @@ const report = {
   generated: new Date().toISOString(), environment: { kind: 'isolated-local', base: BASE, node: process.version, cpus: os.cpus().length, mem_gb: +(os.totalmem() / 2 ** 30).toFixed(1), synthetic_users: users.length,
     note: 'Real Approx backend code; scratch libSQL file database; Supabase test double; simulated model; load generator on the same machine. Not a measurement of Vercel, Turso or the AI provider.' },
   thresholds: { error_rate: '< 1 %', api_p95_ms: '< 1000', api_p99_ms: '< 2500', chat_ttfb_p95_ms: '< 3000', timeouts: 0, rate_limit_burst: '429, never 5xx' },
-  max_passed_vus: maxPassed, results, recovery, integrity,
+  bulk_data: bulk, max_passed_vus: maxPassed, results, recovery, integrity,
 };
 fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
 const row = (r) => `| ${r.profile} | ${r.target_vus} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.rps ?? '—'} | ${r.api_ms.med ?? '—'} | ${r.api_ms.p95 ?? '—'} | ${r.api_ms.p99 ?? '—'} | ${((r.error_rate || 0) * 100).toFixed(2)} % | ${r.http_5xx} | ${r.timeouts} | ${r.chat_ttfb_ms.p95 === null ? '—' : Math.round(r.chat_ttfb_ms.p95)} | ${r.server_cpu_pct?.max ?? '—'} % | ${r.server_rss_mb_max ?? '—'} | ${r.db_probe_ms?.max ?? '—'} |`;

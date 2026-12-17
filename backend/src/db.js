@@ -1111,6 +1111,11 @@ async function migrate(c) {
     approval TEXT NOT NULL DEFAULT 'proposed', impl_status TEXT NOT NULL DEFAULT 'not_started', test_status TEXT NOT NULL DEFAULT 'not_tested',
     test_results TEXT NOT NULL DEFAULT '', promotion TEXT NOT NULL DEFAULT 'pending', test_requirements TEXT NOT NULL DEFAULT '',
     release_notes TEXT NOT NULL DEFAULT '', history TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
+  // Large-data load test (Dec 17, 10 million rows): deleting a project made SQLite scan every chat, file and artifact to
+  // apply ON DELETE SET NULL / CASCADE, because their project_id columns had no index. Indexes only; no data changes.
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_chats_project ON chats(project_id)');
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_files_project ON files(project_id)');
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id)');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

@@ -21,7 +21,8 @@ import exec from 'k6/execution';
 
 const BASE = (__ENV.BASE_URL || '').replace(/\/$/, '');
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE)) throw new Error('This script only targets the isolated environment on 127.0.0.1 (run it via environment.mjs).');
-const VUS = Math.min(1000, Math.max(1, parseInt(__ENV.VUS || '10', 10)));
+const CAP = Math.max(1000, parseInt(__ENV.MAX_USERS || '1000', 10) || 1000);
+const VUS = Math.min(CAP, Math.max(1, parseInt(__ENV.VUS || '10', 10)));
 const PROFILE = (__ENV.PROFILE || 'step').toLowerCase();
 const HOLD = Math.max(10, parseInt(__ENV.HOLD_S || '60', 10));
 const ACC = JSON.parse(open(__ENV.ACCOUNTS_FILE));
@@ -40,7 +41,7 @@ export const THRESHOLDS = {
 const STAGES = {
   step:     [{ duration: '20s', target: VUS }, { duration: `${HOLD}s`, target: VUS }, { duration: '10s', target: 0 }],
   spike:    [{ duration: '20s', target: 10 }, { duration: '10s', target: VUS }, { duration: '30s', target: VUS }, { duration: '10s', target: 10 }, { duration: '30s', target: 10 }, { duration: '5s', target: 0 }],
-  stress:   [0.25, 0.5, 0.75, 1, 1.2].map((f) => [{ duration: '15s', target: Math.min(1000, Math.ceil(VUS * f)) }, { duration: '30s', target: Math.min(1000, Math.ceil(VUS * f)) }]).flat().concat([{ duration: '10s', target: 0 }]),
+  stress:   [0.25, 0.5, 0.75, 1, 1.2].map((f) => [{ duration: '15s', target: Math.min(CAP, Math.ceil(VUS * f)) }, { duration: '30s', target: Math.min(CAP, Math.ceil(VUS * f)) }]).flat().concat([{ duration: '10s', target: 0 }]),
   soak:     [{ duration: '30s', target: VUS }, { duration: `${HOLD}s`, target: VUS }, { duration: '10s', target: 0 }],
   recovery: [{ duration: '15s', target: 10 }, { duration: '45s', target: 10 }, { duration: '5s', target: 0 }],
 }[PROFILE];
