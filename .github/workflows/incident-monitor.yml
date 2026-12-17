@@ -19,6 +19,11 @@ on:
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: 'Send ONE test alert e-mail through the EMERGENCY_* secrets and check the reply inbox login (no health check)'
+        type: boolean
+        default: false
 
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
@@ -49,8 +54,18 @@ jobs:
           path: monitor-state.json
           key: monitor-state-${{ github.run_id }}
           restore-keys: monitor-state-
+      - name: Test alert e-mail (manual run with test_alert)
+        if: inputs.test_alert
+        env:
+          EMERGENCY_SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
+          EMERGENCY_SMTP_PASS: ${{ secrets.EMERGENCY_SMTP_PASS }}
+          EMERGENCY_ALERT_TO: ${{ secrets.EMERGENCY_ALERT_TO }}
+        run: |
+          cd scripts/monitor && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
+          node test-alert.mjs
       - name: External health check and alert e-mails
         id: ext
+        if: ${{ !inputs.test_alert }}
         continue-on-error: true
         env:
           EMERGENCY_SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
@@ -71,7 +86,7 @@ jobs:
           cd scripts/monitor && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
           node external.mjs "$GITHUB_WORKSPACE/monitor-state.json"
       - name: Save outage state
-        if: always()
+        if: ${{ always() && !inputs.test_alert }}
         uses: actions/cache/save@v4
         with:
           path: monitor-state.json
@@ -108,7 +123,7 @@ jobs:
           else echo "::warning title=Problems detected::$(jq -c '{problems, opened: [.opened[].id], updated}' body.json)"; fi
 
       - name: Fail the run when production is down
-        if: steps.ext.outputs.up != '1'
+        if: ${{ !inputs.test_alert && steps.ext.outputs.up != '1' }}
         run: |
           echo "::error title=Approx AI down::see the external health check step (alert e-mails are handled there)"
           exit 1
