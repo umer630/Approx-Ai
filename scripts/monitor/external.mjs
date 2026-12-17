@@ -102,4 +102,19 @@ for (const m of sig.emails) {
 }
 fs.writeFileSync(statePath, JSON.stringify(saved));
 console.log(`state: ${JSON.stringify(saved)}`);
-if (!obs.up) { console.log(`::error title=Approx AI down::${obs.service}: ${obs.reason}`); process.exitCode = 1; }
+// Alert-channel status on EVERY run, so a green run can never be mistaken for "alerts would arrive": without the three
+// EMERGENCY_* secrets an outage is detected but no e-mail can be sent (GitHub's failed-run notice is then the only alert).
+const emailReady = !!(user && pass && to);
+out('email_configured', emailReady ? '1' : '0');
+if (!emailReady) console.log('::warning title=Alert e-mail NOT configured::Outages are detected but no alert e-mail can be sent until EMERGENCY_SMTP_USER, EMERGENCY_SMTP_PASS and EMERGENCY_ALERT_TO are set as repository secrets.');
+if (process.env.GITHUB_STEP_SUMMARY) {
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+    '### External monitor',
+    `- Site: ${obs.up ? 'UP' : `DOWN (${obs.service}: ${obs.reason})`}`,
+    `- Alert e-mail: ${emailReady ? 'configured (EMERGENCY_* secrets present)' : '**NOT CONFIGURED**: no alert e-mail can be sent'}`,
+    `- One-way SMS: ${smsConfigured() ? 'configured' : 'off'}`,
+    `- E-mail due this run: ${email ? `${email.kind} ${email.code} (${commit ? 'accepted by SMTP' : 'NOT sent'})` : 'none'}`,
+    '',
+  ].join('\n'));
+}
+if (!obs.up) { console.log(`::error title=Approx AI down::${obs.service}: ${obs.reason}${emailReady ? '' : ' (no alert e-mail: EMERGENCY_* secrets missing)'}`); process.exitCode = 1; }

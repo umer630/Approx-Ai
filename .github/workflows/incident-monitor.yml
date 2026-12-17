@@ -75,9 +75,14 @@ jobs:
         with:
           path: monitor-state.json
           key: monitor-state-${{ github.run_id }}
+      # The production server accepts the monitor identity only from the production branch (MAINTENANCE_PUMP_REF), so a
+      # manual run from any other branch skips the in-app layer instead of failing with HTTP 401 "wrong_ref".
+      - name: In-app checks skipped (not the production branch)
+        if: steps.ext.outputs.up == '1' && github.ref != 'refs/heads/ccr-b9e70091-57vl48'
+        run: echo "::notice title=In-app checks skipped::run from ${GITHUB_REF}; production trusts only refs/heads/ccr-b9e70091-57vl48. The external check above still ran."
       - name: Run production checks (in-app incidents)
         id: run
-        if: steps.ext.outputs.up == '1'
+        if: steps.ext.outputs.up == '1' && github.ref == 'refs/heads/ccr-b9e70091-57vl48'
         shell: bash
         run: |
           set -uo pipefail
