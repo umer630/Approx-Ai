@@ -35,6 +35,38 @@ locks, memory, disk), and whether any data was lost or mixed between users.
 - Won't show: real Vercel serverless or Turso limits (those are separate paid services with their own quotas),
   or real AI provider capacity (the simulated model is used).
 
+## Measured on the free machine (Dec 17)
+
+| Data | Users | Result | req/s | p95 | p99 | errors |
+|---|---|---|---|---|---|---|
+| almost empty | 1,000 | PASS | 2,179 | 299 ms | 2,287 ms | 0 % |
+| 10 million rows, before fix | 250 | FAIL | 216 | 2,411 ms | 6,782 ms | 0 % |
+| 10 million rows, with indexes | 500 | PASS | 1,729 | 107 ms | 733 ms | 0 % |
+| 10 million rows, with indexes | 1,000 | FAIL (CPU 96 %) | 1,812 | 399 ms | 3,369 ms | 0 % |
+| 100 million rows (27 GB), with indexes | 500 | PASS | 1,901 | 88 ms | 541 ms | 0 % |
+| 100 million rows (27 GB), with indexes | 1,000 | FAIL (p99 over 2.5 s) | 1,939 | 380 ms | 2,952 ms | 0 % |
+
+The 10-million run found a real defect: `chats`, `files` and `artifacts` had no index on `project_id`, so deleting a
+project scanned every chat. Fixed with three additive indexes (commit a880843 on the work branch, not deployed).
+
+## Cost for phases 4 and 5 (estimate; exact quote before anything is rented)
+
+Prices: Hetzner Cloud dedicated-vCPU servers, Germany/Finland, list prices from 15 June 2026, excluding VAT, billed by
+the hour (https://docs.hetzner.com/general/infrastructure-and-availability/price-adjustment/). Not AWS.
+
+| Phase | Machines | Hours | Estimate |
+|---|---|---|---|
+| 4: 1 billion rows (~270 GB) | 1 × CCX63 (48 vCPU, 192 GB RAM, 960 GB disk) at €1.37/h | ~8 (fill ~4 h + ladder + timings) | **≈ €11–15** |
+| 4: 2 billion rows (~540 GB) | same CCX63 | ~14 | **≈ €20–25** |
+| 5: traffic 5k → 20k → 50k req/s | 4–8 × CCX63 app servers + 2 × CCX63 load generators + 1 database server | ~4 | **≈ €40–60** |
+| 5: 175k req/s peak | ~20 × CCX63 (app + generators + database) | ~4 | **≈ €110–130** |
+
+Notes:
+- A new Hetzner account is limited in how many servers it may run; phase 5 needs a limit increase request first.
+- Phase 5 needs a networked database (libSQL server / sqld or a Turso test database), because one SQLite file
+  cannot be shared by many machines. That is extra setup work, not extra rent.
+- Machines are deleted at the end of each phase so the hourly bill stops.
+
 ## Not started
 
 No machines rented, nothing run. Phases 1–3 need only the owner's start signal. Phases 4–5 need a price quote and the
