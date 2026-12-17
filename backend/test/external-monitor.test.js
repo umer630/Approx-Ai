@@ -100,3 +100,92 @@ test('registry: unique codes, every entry complete, SMS texts fit one message', 
   assert.equal(p['APPROX-ERR-002'].sms, true, 'critical: SMS on by default');
   assert.equal(p['APPROX-ERR-014'].email, false, 'low: off by default');
 });
+
+// ---------------------------------------------------------------- repeat alerts until acknowledged, then escalation
+import { repeatStage, ESCALATION_PREFIX, ACK_HINT } from '../../scripts/monitor/outage-state.mjs';
+import { findReply } from '../../scripts/monitor/imap-ack.mjs';
+import tls from 'node:tls';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+const ESC = { everyMin: 5, max: 5 };
+
+test('no reply: alert, 4 repeats 5 minutes apart, ONE escalation, then only 1 h / 6 h / daily', () => {
+  let s = { outage: null }; const sent = [];
+  for (let t = T0; t <= T0 + 26 * 60 * min; t += 5 * min) {
+    const r = decide(s, DOWN, t, { escalate: ESC }); s = r.state;
+    if (r.email) sent.push([r.email.stage, (t - T0) / min, r.email.kind]);
+  }
+  assert.deepEqual(sent.map(([st, m]) => [st, m]), [['alert', 0], ['r1', 5], ['r2', 10], ['r3', 15], ['r4', 20], ['escalation', 25], ['1h', 60], ['6h', 360], ['d1', 1440]]);
+  assert.equal(sent.find((x) => x[0] === 'escalation')[2], 'escalation');
+});
+
+test('escalation e-mail has the fixed subject prefix; every urgent e-mail says how to acknowledge', () => {
+  let s = { outage: null }; const mails = [];
+  for (let t = T0; t <= T0 + 25 * min; t += 5 * min) { const r = decide(s, DOWN, t, { escalate: ESC }); s = r.state; if (r.email) mails.push(r.email); }
+  assert.ok(mails.at(-1).subject.startsWith(`${ESCALATION_PREFIX} ${s.outage.id}`));
+  assert.match(mails[1].subject, /^\[Alert 2 of 5\]/);
+  for (const m of mails) assert.ok(m.text.includes(ACK_HINT));
+});
+
+test('a reply stops the repeats; recovery e-mail still comes', () => {
+  let s = decide({ outage: null }, DOWN, T0, { escalate: ESC }).state;
+  s = decide(s, DOWN, T0 + 5 * min, { escalate: ESC }).state;
+  s = { outage: { ...s.outage, acked_at: T0 + 7 * min } };
+  for (let t = T0 + 10 * min; t <= T0 + 55 * min; t += 5 * min) assert.equal(decide(s, DOWN, t, { escalate: ESC }).email, null);
+  assert.equal(repeatStage(s.outage, T0 + 30 * min, ESC), null);
+  s = decide(s, UP, T0 + 60 * min, { escalate: ESC }).state;
+  assert.equal(decide(s, UP, T0 + 65 * min, { escalate: ESC }).email.kind, 'recovered');
+});
+
+test('a failed repeat send is retried on the next run (stage not lost)', () => {
+  let s = decide({ outage: null }, DOWN, T0, { escalate: ESC }).state;
+  const r = decide(s, DOWN, T0 + 5 * min, { escalate: ESC });
+  assert.equal(r.email.stage, 'r1');
+  const kept = { outage: { ...r.state.outage, sent: r.state.outage.sent.filter((x) => x !== 'r1') } };   // what external.mjs saves after a failed send
+  assert.equal(decide(kept, DOWN, T0 + 6 * min, { escalate: ESC }).email.stage, 'r1');
+});
+
+// A throw-away self-signed certificate for the mock IMAP server, made at test time (no key is kept in the repository).
+function testCert() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imap-cert-'));
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem'),
+      '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
+    return dir;
+  } catch { return null; }
+}
+
+test('acknowledgement check: read-only IMAP search for a reply carrying the incident ID', async (t) => {
+  const dir = testCert();
+  if (!dir) return t.skip('openssl not available');
+  const key = fs.readFileSync(path.join(dir, 'key.pem')), cert = fs.readFileSync(path.join(dir, 'cert.pem'));
+  const seen = [];
+  const server = tls.createServer({ key, cert }, (sock) => {
+    sock.setEncoding('utf8'); sock.write('* OK mock IMAP ready\r\n');
+    let buf = '';
+    sock.on('data', (d) => {
+      buf += d; let i;
+      while ((i = buf.indexOf('\r\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2); seen.push(line);
+        const [tag, cmd] = line.split(' ');
+        if (cmd === 'LOGIN') sock.write(line.includes('"good"') ? `${tag} OK logged in\r\n` : `${tag} NO bad credentials\r\n`);
+        else if (cmd === 'EXAMINE') sock.write(`* 3 EXISTS\r\n${tag} OK [READ-ONLY] done\r\n`);
+        else if (cmd === 'SEARCH') sock.write(`* SEARCH${line.includes('INC-202612131200-GH') ? ' 2 3' : ''}\r\n${tag} OK done\r\n`);
+        else if (cmd === 'LOGOUT') { sock.write(`* BYE\r\n${tag} OK bye\r\n`); sock.end(); }
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = { user: 'monitor@example.test', since: T0, host: 'localhost', port: server.address().port, connectOpts: { ca: cert, host: '127.0.0.1' } };
+  try {
+    assert.equal(await findReply({ ...base, pass: 'good', incidentId: 'INC-202612131200-GH' }), true);
+    assert.equal(await findReply({ ...base, pass: 'good', incidentId: 'INC-202612131300-GH' }), false);
+    await assert.rejects(findReply({ ...base, pass: 'wrong', incidentId: 'INC-202612131200-GH' }), /login refused/);
+    await assert.rejects(findReply({ ...base, pass: 'good', incidentId: 'x" OR ALL' }), /bad incident id/);
+    assert.ok(seen.some((l) => /^a1 EXAMINE INBOX$/.test(l)), 'opens the inbox read-only');
+    assert.ok(!seen.some((l) => /STORE|EXPUNGE|DELETE|COPY|MOVE/.test(l)), 'never changes the mailbox');
+    assert.ok(seen.some((l) => /HEADER In-Reply-To ""/.test(l)), 'only replies count');
+  } finally { server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

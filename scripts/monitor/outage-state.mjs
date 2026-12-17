@@ -60,19 +60,44 @@ function message(code, kind, ctx, { site, runUrl }) {
  * Returns { state, email: null | { kind, stage, code, subject, text, sms } }. The caller commits `state` only after the
  * e-mail was accepted (or when there is no e-mail), so a failed send is retried on the next run instead of being lost.
  */
-export function decide(state, obs, at, { site = 'https://approx-ai.vercel.app', runUrl = '' } = {}) {
+/**
+ * Urgent repeat stage while nobody has acknowledged the outage: r1..r(max-1) every `everyMin` minutes after the first
+ * alert, then ONE 'escalation' message, then only the normal 1 h / 6 h / daily follow-ups. Acknowledged → no repeats.
+ */
+export function repeatStage(o, at, esc) {
+  if (!esc || o.acked_at) return null;
+  const k = Math.floor((at - o.since) / (esc.everyMin * 60_000));
+  if (k < 1) return null;
+  if (k < esc.max) return o.sent.includes(`r${k}`) ? null : `r${k}`;
+  return o.sent.includes('escalation') ? null : 'escalation';
+}
+export const ESCALATION_PREFIX = '[APPROX-ESCALATION]';
+export const ACK_HINT = 'To stop the repeat alerts, reply to this e-mail (any text). Opening it is not enough: e-mail opens cannot be detected reliably.';
+
+export function decide(state, obs, at, { site = 'https://approx-ai.vercel.app', runUrl = '', escalate = null } = {}) {
   const o = state?.outage || null;
   const opt = { site, runUrl };
+  const hint = (m) => (escalate ? { ...m, text: `${m.text}\n\n${ACK_HINT}` } : m);
   if (!obs.up) {
     if (!o) {
       const id = incidentId(at);
       const next = { outage: { since: at, id, code: obs.code, service: obs.service, reason: obs.reason, sent: ['alert'], up_streak: 0 } };
       return { state: next, email: { kind: 'alert', stage: 'alert', code: obs.code,
-        ...message(obs.code, 'alert', { incidentId: id, startedAt: at, at, evidence: `${obs.reason}. Checked from outside the application, 3 attempts.` }, opt) } };
+        ...hint(message(obs.code, 'alert', { incidentId: id, startedAt: at, at, evidence: `${obs.reason}. Checked from outside the application, 3 attempts.` }, opt)) } };
     }
     if (!o.sent.includes('alert')) {                       // the first alert was not accepted last time: retry it
       return { state: { outage: { ...o, sent: [...o.sent, 'alert'], up_streak: 0 } }, email: { kind: 'alert', stage: 'alert', code: o.code,
-        ...message(o.code, 'alert', { incidentId: o.id, startedAt: o.since, at, evidence: `${obs.reason}. Still down at ${iso(at)}.` }, opt) } };
+        ...hint(message(o.code, 'alert', { incidentId: o.id, startedAt: o.since, at, evidence: `${obs.reason}. Still down at ${iso(at)}.` }, opt)) } };
+    }
+    const rep = repeatStage(o, at, escalate);
+    if (rep) {
+      const code = obs.code || o.code, n = rep === 'escalation' ? escalate.max : Number(rep.slice(1)) + 1;
+      const m = message(code, 'reminder', { incidentId: o.id, startedAt: o.since, at, evidence: obs.reason }, opt);
+      const email = rep === 'escalation'
+        ? { kind: 'escalation', stage: rep, code, sms: m.sms, subject: `${ESCALATION_PREFIX} ${o.id} not acknowledged after ${escalate.max} alerts — ${m.subject}`,
+          text: `NOBODY HAS ACKNOWLEDGED THIS OUTAGE after ${escalate.max} alerts. Repeat alerts stop now; only the 1 h / 6 h / daily follow-ups continue.\n\n${m.text}\n\n${ACK_HINT}` }
+        : { kind: 'followup', stage: rep, code, sms: m.sms, subject: `[Alert ${n} of ${escalate.max}] ${m.subject}`, text: `${m.text}\n\n${ACK_HINT}` };
+      return { state: { outage: { ...o, code, service: obs.service, reason: obs.reason, up_streak: 0, sent: [...o.sent, rep] } }, email };
     }
     const stage = followupStage(o.since, at);
     const cur = { outage: { ...o, code: obs.code || o.code, service: obs.service, reason: obs.reason, up_streak: 0 } };

@@ -56,6 +56,7 @@ jobs:
           EMERGENCY_SMTP_USER: ${{ secrets.EMERGENCY_SMTP_USER }}
           EMERGENCY_SMTP_PASS: ${{ secrets.EMERGENCY_SMTP_PASS }}
           EMERGENCY_ALERT_TO: ${{ secrets.EMERGENCY_ALERT_TO }}
+          EMERGENCY_ESCALATE_TO: ${{ secrets.EMERGENCY_ESCALATE_TO }}   # optional: extra address(es) that get only the escalation e-mail
           # Optional one-way SMS (off until all are set; see docs/monitoring/emergency-alerts.md).
           SMS_PROVIDER: ${{ secrets.SMS_PROVIDER }}
           TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { classify, decide, decideSignals } from './outage-state.mjs';
 import { BY_CODE } from '../../backend/src/alerttemplates.js';
 import { sendSms, smsConfigured, smsRecipients, maskPhone } from '../../backend/src/sms.js';
+import { findReply } from './imap-ack.mjs';
 
 const SITE = (process.env.MONITOR_SITE || 'https://approx-ai.vercel.app').replace(/\/$/, '');
 const statePath = process.argv[2] || 'monitor-state.json';
@@ -30,7 +31,20 @@ let state = { outage: null, signals: {} };
 try { state = { signals: {}, ...JSON.parse(fs.readFileSync(statePath, 'utf8')) }; } catch { /* first run */ }
 const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : '';
 const at = Date.now();
-const { state: next, email } = decide(state, obs, at, { site: SITE, runUrl });
+// Repeat alerts until someone replies (default: every 5 min, 5 alerts in all, then one [APPROX-ESCALATION] e-mail).
+const escalate = process.env.MONITOR_ESCALATE === '0' ? null : {
+  everyMin: Math.max(1, Number(process.env.MONITOR_REMIND_EVERY_MIN) || 5), max: Math.min(10, Math.max(2, Number(process.env.MONITOR_REMIND_MAX) || 5)) };
+const { EMERGENCY_SMTP_USER: user, EMERGENCY_SMTP_PASS: pass, EMERGENCY_ALERT_TO: to } = process.env;
+if (escalate && state.outage && !state.outage.acked_at && !obs.up && user && pass) {
+  try {
+    if (await findReply({ user, pass, incidentId: state.outage.id, since: state.outage.since, host: process.env.MONITOR_IMAP_HOST || 'imap.gmail.com',
+      port: Number(process.env.MONITOR_IMAP_PORT) || 993 })) {
+      state.outage = { ...state.outage, acked_at: at };
+      console.log(`::notice title=Outage acknowledged::a reply to ${state.outage.id} was found; repeat alerts stop (follow-ups and recovery e-mail continue)`);
+    } else console.log(`acknowledgement: no reply to ${state.outage.id} yet`);
+  } catch (e) { console.log(`::warning title=Acknowledgement check::${e.message} (repeat alerts continue)`); }
+}
+const { state: next, email } = decide(state, obs, at, { site: SITE, runUrl, escalate });
 out('up', obs.up ? '1' : '0');
 
 // Secondary signals through the GitHub API (read-only, GITHUB_TOKEN): failed production deployment, failing scheduled jobs.
@@ -60,15 +74,17 @@ if (process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
 const sig = decideSignals(state.signals || {}, found, at, { site: SITE, runUrl });
 
 // ---------------------------------------------------------------- delivery (SMTP e-mail; optional one-way SMS)
-const { EMERGENCY_SMTP_USER: user, EMERGENCY_SMTP_PASS: pass, EMERGENCY_ALERT_TO: to } = process.env;
 let transport = null;
 async function sendEmail(m) {
   if (!user || !pass || !to) {
     console.log(`::warning title=External monitor::${m.kind} e-mail (${m.code}) due but EMERGENCY_SMTP_USER / EMERGENCY_SMTP_PASS / EMERGENCY_ALERT_TO are not set`);
     return false;                                       // retried once the secrets exist
   }
-  transport ||= (await import('nodemailer')).default.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass: pass.replace(/\s+/g, '') } });
-  const list = to.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 12);
+  transport ||= (await import('nodemailer')).default.createTransport(process.env.MONITOR_SMTP_TEST_PORT
+    ? { host: '127.0.0.1', port: Number(process.env.MONITOR_SMTP_TEST_PORT), secure: false, ignoreTLS: true, auth: { user, pass } }   // local mock SMTP for tests only
+    : { host: 'smtp.gmail.com', port: 465, secure: true, auth: { user, pass: pass.replace(/\s+/g, '') } });
+  const list = [...to.split(','), ...(m.kind === 'escalation' ? String(process.env.EMERGENCY_ESCALATE_TO || '').split(',') : [])]
+    .map((s) => s.trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 12);
   for (let a = 1; a <= 3; a++) {
     try {
       const i = await transport.sendMail({ from: user, bcc: list, subject: m.subject, text: m.text });
