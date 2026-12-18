@@ -1,6 +1,7 @@
 // The new sidebar (Settings → App → Layout: New). Top: Approx, a Chat/Code switch and New. Then pinned chats, the
 // person's own sections (Work, Ideas…), a short Recents list, and at the bottom Projects, Library, Explore and Search.
 // Everything comes from /api/sidebar. Chats can be dragged into a section, or moved with "Move to section".
+import { botNavLink } from './approxbot.js';
 import { api, cached, invalidate } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime } from './ui.js';
 import { state, go, newChat, closeDrawer, avatarContent, setHeaderTitle, setHeaderActions, setMain } from './app.js';
@@ -132,7 +133,8 @@ export function newDrawer() {
     h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); if (route().startsWith('#/w/code') || route().startsWith('#/code')) go('#/code/new'); else newChat(); } }, icon('plus'), 'New'),
     body,
     h('nav', { class: 'sb-foot', 'aria-label': 'More' },
-      foot('#/projects', 'projects', 'Projects'), foot('#/library', 'layers', 'Library'), foot('#/explore', 'spark', 'Explore'), foot('#/history?search', 'search', 'Search')),
+      foot('#/projects', 'projects', 'Projects'), foot('#/library', 'layers', 'Library'), foot('#/explore', 'spark', 'Explore'), foot('#/history?search', 'search', 'Search'),
+      botNavLink('drawer-link sb-foot-link', closeDrawer)),
     h('a', { class: 'drawer-user', href: '#/settings', onclick: () => closeDrawer() }, h('span', { class: 'avatar' }, avatarContent()),
       h('span', { class: 'grow' }, h('b', {}, state.user?.display_name || state.user?.email || 'You'), h('span', { class: 'small muted' }, `${(state.user?.plan || 'free').replace(/^./, (x) => x.toUpperCase())} plan`)),
       icon('settings')));
@@ -156,7 +158,8 @@ const EXPLORE = [
   ['Connect your tools', [
     ['#/settings/connectors', 'blocks', 'Connectors', 'Gmail, Drive, GitHub and more. Shown as connected only after a real check.'],
     ['#/settings/plugins', 'layers', 'Plugins', 'Skills and add-ons for Approx.'],
-    ['#/settings/helpers', 'bot', 'Helpers', 'Let Approx Bot ask for tasks, each one approved by you.']]],
+    ['#/settings/helpers', 'bot', 'Helpers', 'Let Approx Bot ask for tasks, each one approved by you.'],
+    ['#/approx-bot', 'phone', 'Get Approx Bot', 'Approx Bot for Android and Windows.']]],
   ['Workspaces', [
     ['#/w/education', 'school', 'Education', 'Study help, question papers and lesson plans.'],
     ['#/research', 'research', 'Research', 'Answers with cited sources.'],

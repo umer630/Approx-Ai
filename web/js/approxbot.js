@@ -54,7 +54,7 @@ export async function maybeShowBotLaunch() {
   if (shownThisLoad || !state.user || !state.settings?.prefs) return;
   // Never on top of the welcome tour or while an answer is streaming; it will show on a later visit instead.
   if ((state.settings.prefs.ui_layout || 'new') !== 'classic' && !state.settings.prefs.layout_tour_seen) return;
-  if (state.streaming || document.querySelector('dialog[open], .sheet-backdrop')) return;
+  if (state.streaming || document.querySelector('dialog[open], .sheet')) return;
   let info; try { info = await botInfo(); } catch { return; }
   const id = info?.announcement?.id;
   if (!id || state.settings.prefs.approx_bot_seen === id) return;
@@ -71,7 +71,7 @@ function remember(id) {
 export function showBotLaunch(id) {
   let done = false;
   const finish = (event, after) => { if (done) return; done = true; track(event); remember(id); dlg.close(); dlg.remove(); after?.(); };
-  const explore = h('button', { class: 'btn primary botpop-cta', type: 'button', onclick: () => finish('popup_explore', () => openBotLanding()) }, 'Explore Approx Bot', icon('arrow'));
+  const explore = h('button', { class: 'btn primary botpop-cta', type: 'button', onclick: () => finish('popup_explore', () => openBotLanding()) }, 'Explore Approx Bot', icon('arrowright'));
   const later = h('button', { class: 'btn botpop-later', type: 'button', onclick: () => finish('popup_later') }, 'Maybe Later');
   const dlg = h('dialog', { class: 'botpop', 'aria-labelledby': 'botpop-title', 'aria-describedby': 'botpop-desc' },
     h('button', { class: 'icon-btn botpop-x', type: 'button', 'aria-label': 'Close', onclick: () => finish('popup_close') }, icon('close')),
@@ -97,7 +97,7 @@ export function botNavLink(cls, onAfter) {
 }
 /** A small, quiet chip on the chat home screen, under the greeting. */
 export function botHomeChip() {
-  return h('button', { class: 'bot-chip', type: 'button', onclick: () => openBotLanding('home_click') }, icon('bot'), h('span', {}, 'Approx Bot is live: get it on Android and Windows'), icon('arrow'));
+  return h('button', { class: 'bot-chip', type: 'button', onclick: () => openBotLanding('home_click') }, icon('bot'), h('span', {}, 'Approx Bot is live: get it on Android and Windows'), icon('arrowright'));
 }
 
 // ---------------- landing page ----------------

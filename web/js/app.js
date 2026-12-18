@@ -15,6 +15,7 @@ import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
 import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } from './sidebar.js';
+import { approxBotPage, maybeShowBotLaunch, botNavLink, botHomeChip } from './approxbot.js';
 import { socialPage } from './social.js';
 
 export const state = {
@@ -25,6 +26,7 @@ const app = document.getElementById('app');
 
 // ---------------- routing ----------------
 const routes = [
+  [/^#\/approx-bot$/, () => approxBotPage()],
   [/^#\/login(\?.*)?$/, () => authView('login')],
   [/^#\/signup(\?.*)?$/, () => authView('signup')],
   [/^#\/forgot$/, () => authView('forgot')],
@@ -663,6 +665,8 @@ function buildShell() {
   refreshUnread();
   // The new sidebar introduces itself once per account, with a way back to the classic one.
   if (useNewSidebar() && state.settings?.prefs && !state.settings.prefs.layout_tour_seen) setTimeout(() => layoutTour({ onClassic: rebuildDrawer }), 600);
+  // The Approx Bot launch note shows once per account, never on top of the welcome tour.
+  else setTimeout(() => maybeShowBotLaunch(), 1200);
 }
 
 const useNewSidebar = () => (state.settings?.prefs?.ui_layout || 'new') !== 'classic';
@@ -687,6 +691,7 @@ function fillDrawer() {
     h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]),
       x[0] === '#/messages' ? h('span', { class: 'dm-badge hidden', id: 'dm-unread-badge' }) : null)),
       // FAB 500X Code appears only for accounts holding the (server-checked) private grant.
+      botNavLink('drawer-link', closeDrawer),
       fabWorkspace() ? h('a', { href: '#/fab500x', 'data-route': '#/fab500x', class: 'drawer-fab' }, icon('shield'), h('span', {}, 'FAB 500X Code')) : null),
     h('hr', { class: 'drawer-sep' }),
     h('div', { class: 'drawer-label' }, h('span', {}, 'Recents'), h('a', { href: '#/history', class: 'drawer-all' }, 'All')), recentEl,
@@ -721,7 +726,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore', '#/social': 'Social posts' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore', '#/social': 'Social posts', '#/approx-bot': 'Approx Bot' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
@@ -1061,6 +1066,7 @@ function renderMessages() {
       // In an Approx Code thread the companion is the sleeping cat; everywhere else the Approx mark.
       list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
         h('h1', { class: 'greet' }, g.title),
+        isCodeChat() ? null : botHomeChip(),
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }
   }

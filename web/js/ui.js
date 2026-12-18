@@ -122,6 +122,8 @@ const P = {
   meet: 'M3 7h12v10H3zM15 11l6-4v10l-6-4',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   kanban: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
+  phone: 'M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2',
+  arrowright: 'M5 12h14M13 6l6 6-6 6',
   bot: 'M5 9h14v10H5zM12 5v4M9 13h.01M15 13h.01M9 16h6M3 13v2M21 13v2M12 3.5a1 1 0 1 0 0 .1',
   research: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
 };

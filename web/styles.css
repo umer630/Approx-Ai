@@ -1886,3 +1886,63 @@ a.cx-card.cx-plan { cursor: pointer; }
 .social-card.over { border-color: var(--danger); }
 .social-text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .danger-text { color: var(--danger); }
+
+/* ---------------- Approx Bot launch: popup, buttons and landing page ---------------- */
+.botpop { border: 0; padding: 28px 24px 22px; width: min(440px, calc(100vw - 32px)); border-radius: 22px; background: var(--surface);
+  color: var(--text); text-align: center; box-shadow: 0 24px 60px rgba(6, 40, 24, .28); position: relative; }
+.botpop::backdrop { background: rgba(6, 20, 14, .45); backdrop-filter: blur(2px); }
+.botpop[open] { animation: botpop-in .32s cubic-bezier(.2, .9, .3, 1.15) both; }
+.botpop[open]::backdrop { animation: botpop-fade .25s ease both; }
+@keyframes botpop-in { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes botpop-fade { from { opacity: 0; } to { opacity: 1; } }
+.botpop h2 { margin: 8px 0 8px; font-size: 24px; line-height: 1.2; }
+.botpop p { margin: 0 0 10px; color: var(--muted); line-height: 1.5; }
+.botpop .botpop-sub { color: var(--green-2); font-weight: 600; }
+.botpop-x { position: absolute; top: 10px; right: 10px; }
+.botpop-art { display: flex; justify-content: center; margin-bottom: 4px; }
+.botpop-tag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--green-2); background: var(--green-soft); border-radius: 999px; padding: 3px 10px; }
+.botpop-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.botpop-actions .btn { width: 100%; justify-content: center; min-height: 44px; }
+.botpop-cta svg { width: 18px; height: 18px; }
+.bot-art { width: 180px; height: auto; }
+.bot-art.big { width: 220px; flex: none; }
+.bot-art .ba-halo { fill: var(--green-soft); }
+.bot-art .ba-dev { fill: var(--surface-3); stroke: var(--line-strong, #c9d6cf); stroke-width: 1.5; }
+.bot-art .ba-screen { fill: var(--surface); }
+.bot-art .ba-bot { fill: var(--green); }
+.bot-art .ba-eye { fill: #fff; }
+.bot-art .ba-smile, .bot-art .ba-stem, .bot-art .ba-link { fill: none; stroke: var(--green-2); stroke-width: 2.5; stroke-linecap: round; }
+.bot-art .ba-smile { stroke: #fff; }
+.bot-art .ba-link { stroke-dasharray: 3 4; }
+.bot-new { margin-left: auto; font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--green-2);
+  background: var(--green-soft); border-radius: 999px; padding: 2px 7px; }
+.bot-chip { display: inline-flex; align-items: center; gap: 8px; margin: 14px auto 0; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--green-soft); background: var(--green-soft); color: var(--green-2); font: inherit; font-size: 14px;
+  font-weight: 600; cursor: pointer; max-width: 100%; }
+.bot-chip:hover { border-color: var(--green); }
+.bot-chip svg { width: 16px; height: 16px; flex: none; }
+.bot-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-landing { max-width: 880px; margin: 0 auto; }
+.bot-hero { display: flex; align-items: center; gap: 24px; padding: 8px 0 20px; }
+.bot-hero h1 { margin: 8px 0 6px; font-size: 32px; }
+.bot-hero .lead { font-size: 17px; margin: 0 0 6px; }
+.bot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.bot-card { border: 1px solid var(--line, #dfe8e3); border-radius: var(--radius); padding: 18px; background: var(--surface);
+  display: flex; flex-direction: column; gap: 10px; }
+.bot-card h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 19px; }
+.bot-card h2 svg { width: 22px; height: 22px; color: var(--green-2); }
+.bot-dl { justify-content: center; min-height: 44px; }
+.bot-dl[disabled] { opacity: .55; cursor: not-allowed; }
+.bot-steps { margin: 0; padding-left: 18px; color: var(--muted); }
+.bot-sha code { word-break: break-all; font-size: 12px; }
+.bot-note { margin-top: 18px; }
+@media (max-width: 640px) {
+  .bot-hero { flex-direction: column; text-align: center; }
+  .bot-art.big { width: 170px; }
+  .botpop { padding: 24px 18px 18px; }
+  .botpop h2 { font-size: 21px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .botpop[open], .botpop[open]::backdrop { animation: none; }
+}
