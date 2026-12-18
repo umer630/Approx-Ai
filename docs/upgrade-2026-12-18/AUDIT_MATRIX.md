@@ -2,7 +2,7 @@
 
 Production runs commit `1ac9b23`. This audit reads the code at that commit plus the branch
 `feature/master-upgrade-2026-12-18`, the database migrations in `backend/src/db.js`, the routes in
-`backend/src/routes`, the web modules in `web/js`, and the backend test suite (453 tests after this branch: 450 pass, 0 fail, 3 skipped).
+`backend/src/routes`, the web modules in `web/js`, and the backend test suite (463 tests after this branch: 460 pass, 0 fail, 3 skipped).
 
 **How to read the grades**
 
@@ -38,7 +38,7 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | Chat search | New | `?q=` plus filters by model, time window and titles only (1e8ae99, `search.test.js`) |
 | Export | A | `GET /api/chats/:id/export` |
 | Memory controls | A | `/api/memory` CRUD |
-| Context management | B | History trimmed to a per-mode character budget; no summarising of older turns |
+| Context management | New | Older turns that no longer fit are summarised by the same model after an answer and carried as notes in the next prompt; stale summaries ignored after an edit; switch in Settings, Memory (`contextsummary.js`, `contextsummary.test.js`) |
 | Research with citations | A | `/api/research`, cited sources, self-test |
 | Long-document reasoning | B | Office/PDF text extraction; no chunked map-reduce over very long files |
 | Voice input and output | B | Transcription endpoint and browser speech; reliability depends on the configured speech provider |
@@ -48,7 +48,7 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | Feature | Grade | Evidence / gap |
 |---|---|---|
 | PDF, Word, Excel text extraction | A | `officetext.js`, `/api/files` |
-| Word generation | B | Docs can export; no native .docx writer found |
+| Word generation | New | Native .docx writer: headings, lists, tables, safe links, right-to-left Urdu. Docs: Download Word; chats: Export as Word (`docxexport.js`, `docx.test.js`; opened in LibreOffice) |
 | PowerPoint creation | A | `slidesexport.js` |
 | File comparison, summarising, extraction, multi-file analysis | A | `docs.js` actions ask/summarize/compare/extract/report/analyze |
 | Document search | B | Docs listing; no full-text index across files |
@@ -100,10 +100,18 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | Video production | B | Video jobs and chunked uploads; no editing workflow |
 | Voice studio | B | Voice preview in character settings; no studio |
 | Presentation generation | A | Slides export |
-| Social content production | E | Not found |
+| Social content production | New | Social posts studio: drafts for X, LinkedIn, Instagram, Facebook, TikTok from a real model call, length checked per network, saved in Approx Doc, never posted (`routes/social.js`, `social.test.js`) |
 | Animated character support | New | Character Engine |
 | Audio transcription | A | `POST /api/voice/transcribe` |
 | Media project management | B | Files and projects; no media library view |
+
+## Layout (new look)
+
+| Feature | Grade | Evidence / gap |
+|---|---|---|
+| Sidebar: Chat/Code switch, New button, Pinned, own sections with drag and drop, short Recents (day or week) | New | `routes/sections.js`, `web/js/sidebar.js` (392d932, e3821f8, `sections.test.js`). Not checked in a browser: the browser download is blocked on the build machine |
+| Library (chats and artifacts) and Explore pages | New | `#/library`, `#/explore` (e3821f8) |
+| Welcome tour with a way back to the old look | New | Shown once; Settings, App, Layout switches back (e3821f8) |
 
 ## Helpers, connectors, usage
 
@@ -117,6 +125,7 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | Usage: weekly, per session, Approx Bot attribution | New | Today, 7 days, cycle, by app, by answering model, by session (e26ccbf, `usage.test.js`) |
 | Duplicate usage for retried requests | New | Idempotency-Key per send; retry after failure counted once, other repeats refused with 409 (e26ccbf) |
 | Spending controls | New | Daily, 7-day and Approx Bot daily caps (e26ccbf) |
+| Background requests shown in usage | New | Summaries of older turns and tool planning are counted and listed on the Usage page |
 | Actual vs estimated cost | F | No model prices and no provider billing data; the Usage page says so instead of guessing |
 | Subscriptions, credits, billing history | F | No payment provider is connected; needs a provider choice and account |
 
