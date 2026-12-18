@@ -401,6 +401,31 @@ test('edit a sent message: replies after it are replaced, someone else cannot ed
   assert.equal(after[0].id, ev.at(-1).data.user_message_id);
 });
 
+test('edit or regenerate that fails before an answer starts keeps the old conversation unchanged', async () => {
+  const u = await makeUser();
+  const c = await req('POST', '/api/chats', { token: u.token, body: {} }); const id = c.data.chat.id;
+  await req('POST', `/api/chats/${id}/messages`, { token: u.token, body: { content: 'keep me' } });
+  await req('POST', `/api/chats/${id}/messages`, { token: u.token, body: { content: 'and me' } });
+  const before = (await req('GET', `/api/chats/${id}`, { token: u.token })).data.messages;
+  assert.equal(before.length, 4);
+  // Turn Research off, then ask for a research edit / regenerate: refused before any answer starts.
+  await db.run("INSERT INTO settings (user_id, prefs) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET prefs = excluded.prefs", u.id, JSON.stringify({ cap_research: false }));
+  const first = before.find((m) => m.content === 'keep me');
+  const e = await req('POST', `/api/chats/${id}/messages/${first.id}/edit`, { token: u.token, body: { content: 'changed', tool: 'research' } });
+  assert.equal(e.status, 403); assert.equal(e.data.error.code, 'capability_off');
+  const g = await req('POST', `/api/chats/${id}/regenerate`, { token: u.token, body: { tool: 'research' } });
+  assert.equal(g.status, 403);
+  const after = (await req('GET', `/api/chats/${id}`, { token: u.token })).data.messages;
+  assert.deepEqual(after.map((m) => [m.id, m.role, m.content, m.status]), before.map((m) => [m.id, m.role, m.content, m.status]));
+  assert.equal((await db.one("SELECT COUNT(*) n FROM messages WHERE chat_id = ? AND status LIKE 'replaced:%'", id)).n, 0);
+  // The next normal edit still works and replaces the turn.
+  const ok = await req('POST', `/api/chats/${id}/messages/${first.id}/edit`, { token: u.token, body: { content: 'changed' } });
+  assert.equal(parseSse(ok.data).at(-1).event, 'done');
+  const now = (await req('GET', `/api/chats/${id}`, { token: u.token })).data.messages;
+  assert.deepEqual(now.map((m) => [m.role, m.content]).slice(0, 1), [['user', 'changed']]);
+  assert.equal(now.length, 2);
+});
+
 // ---------------- files ----------------
 test('uploads: type allow-list, magic-byte check, executable + EICAR blocking, text extraction', async () => {
   const u = await makeUser();

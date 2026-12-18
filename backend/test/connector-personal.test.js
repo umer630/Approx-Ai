@@ -51,6 +51,14 @@ test('a token in the wrong format or refused by the service is not saved; a good
   assert.ok(row && !String(row.token_enc).includes(GH), 'stored sealed, never in plain text');
   const chk = await req('POST', '/api/connectors/github/check', { token: u.token });
   assert.equal(chk.data.ok, true);
+  // Another person cannot see or remove it; disconnect forgets the sealed token and shows the connector as available again.
+  const other = await makeUser();
+  assert.equal((await req('DELETE', '/api/connectors/github', { token: other.token })).status, 404);
+  const off = await req('DELETE', '/api/connectors/github', { token: u.token });
+  assert.equal(off.status, 200); assert.equal(off.data.status, 'disconnected');
+  assert.equal(await db.one('SELECT 1 x FROM connector_accounts WHERE user_id = ? AND connector_id = ?', u.id, 'github'), undefined);
+  assert.equal((await entry(u.token, 'github')).status, 'available');
+  assert.equal((await req('DELETE', '/api/connectors/github', { token: u.token })).status, 404);
 });
 
 test('Linear personal keys are sent bare (no Bearer), as Linear requires', async () => {

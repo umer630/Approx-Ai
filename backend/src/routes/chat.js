@@ -151,7 +151,7 @@ export function registerChatRoutes(r) {
     const c = await ownChat(u.id, p.id);
     const msgs = await all(`SELECT m.*, f.rating fb_rating, f.reported fb_reported FROM messages m
       LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = m.user_id
-      WHERE m.chat_id = ? AND m.user_id = ? ORDER BY m.created_at`, c.id, u.id);
+      WHERE m.chat_id = ? AND m.user_id = ? AND m.status NOT LIKE 'replaced:%' ORDER BY m.created_at`, c.id, u.id);
     sendJson(res, 200, { chat: chatView(c), messages: msgs.map(msgView) });
   });
 
@@ -179,7 +179,7 @@ export function registerChatRoutes(r) {
   r.get('/api/chats/:id/export', async (req, res, ctx, p, url) => {
     const u = requireUser(ctx);
     const c = await ownChat(u.id, p.id);
-    const msgs = await all("SELECT role, content, model_id, mode, created_at FROM messages WHERE chat_id = ? AND user_id = ? AND role != 'system' ORDER BY created_at", c.id, u.id);
+    const msgs = await all("SELECT role, content, model_id, mode, created_at FROM messages WHERE chat_id = ? AND user_id = ? AND role != 'system' AND status NOT LIKE 'replaced:%' ORDER BY created_at", c.id, u.id);
     const fmt = ['json', 'docx'].includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'md';
     const safe = (c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'conversation';
     if (fmt === 'json') {
@@ -249,9 +249,11 @@ export function registerChatRoutes(r) {
     const b = await readJson(req);
     const lastUser = await one("SELECT * FROM messages WHERE chat_id = ? AND user_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1", c.id, u.id);
     if (!lastUser) throw bad('Nothing to regenerate');
-    await run("DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?", c.id, u.id, lastUser.created_at);
-    await streamTurn({ req, res, ctx, user: u, chat: c, text: lastUser.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
-      attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+    const replace = await replaceFrom(c.id, u.id, lastUser.created_at);
+    try {
+      await streamTurn({ req, res, ctx, user: u, chat: c, text: lastUser.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, replace,
+        attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+    } catch (e) { await replace.rollback(); throw e; }
   });
 
   // Edit one of your own messages and re-run the conversation from there (the replies after it are replaced).
@@ -265,13 +267,33 @@ export function registerChatRoutes(r) {
     if (text.length > 100_000) throw bad('The edited message is too long');
     const m = await one("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND user_id = ? AND role = 'user'", p.mid, c.id, u.id);
     if (!m) throw notFound('Message not found');
-    await run('DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?', c.id, u.id, m.created_at);
-    await streamTurn({ req, res, ctx, user: u, chat: c, text, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
-      attachments: JSON.parse(m.attachments || '[]').map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+    const replace = await replaceFrom(c.id, u.id, m.created_at);
+    try {
+      await streamTurn({ req, res, ctx, user: u, chat: c, text, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, replace,
+        attachments: JSON.parse(m.attachments || '[]').map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+    } catch (e) { await replace.rollback(); throw e; }
   });
 }
 
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null }) {
+// Edit / regenerate: the messages being replaced are hidden first (status 'replaced:<old status>', so they leave the
+// model's context and History), deleted only once the new answer has started, and restored unchanged if no answer
+// starts at all (rate limit, capability off, provider error…). Nothing is lost when a regeneration fails.
+async function replaceFrom(chatId, userId, fromCreatedAt) {
+  await run("UPDATE messages SET status = 'replaced:' || status WHERE chat_id = ? AND user_id = ? AND created_at >= ? AND status NOT LIKE 'replaced:%'", chatId, userId, fromCreatedAt);
+  let settled = false;
+  return {
+    async commit() {
+      if (settled) return; settled = true;
+      await run("DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND status LIKE 'replaced:%'", chatId, userId);
+    },
+    async rollback() {
+      if (settled) return; settled = true;
+      await run("UPDATE messages SET status = substr(status, 10) WHERE chat_id = ? AND user_id = ? AND status LIKE 'replaced:%'", chatId, userId);
+    },
+  };
+}
+
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
@@ -407,6 +429,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     if (agent) await logAction(agent.id, user.id, 'chat.task', { chat_id: chat.id, message_id: asstId, kind, tokens: tokenUsage?.total_tokens ?? null });
     const title = chat.title === 'New chat' ? text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat' : chat.title;
     await run('UPDATE chats SET updated_at = ?, title = ?, model_id = COALESCE(?, model_id), mode = COALESCE(?, mode) WHERE id = ?', t, title, r2?.model?.id || null, r2?.mode || null, chat.id);
+    if (replace) await replace.commit();
     emit('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user),
       kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [], task_id: asstId,
       token_usage: tokenUsage, token_usage_status: tokenUsage ? 'reported' : 'unavailable' });
@@ -417,6 +440,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     }
   } catch (e) {
     if (!streamed) await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});   // no answer started → roll the question back
+    if (replace) await (streamed ? replace.commit() : replace.rollback()).catch(() => {});   // edit/regenerate: keep the old turn unless a new answer started
     if (!sse) throw e;   // nothing sent yet → normal JSON error response
     if (streamed) {
       await run("UPDATE messages SET status = 'complete' WHERE id = ?", userMsgId).catch(() => {});
