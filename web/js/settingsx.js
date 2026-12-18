@@ -4,6 +4,7 @@
 import { api, cached, invalidate, upload } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText, BRAND_LOGOS, brandLogo } from './ui.js';
 import { characterSettings } from './charactersettings.js';
+import { helpersSettings } from './helperssettings.js';
 import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak } from './app.js';
 
 // ------------------------------------------------------------------ building blocks
@@ -102,7 +103,7 @@ export function settingsHome() {
       row({ ic: 'shield', title: 'Privacy', href: '#/settings/privacy' }), row({ ic: 'upload', title: 'Sharing', href: '#/settings/sharing' })),
     label('App'),
     group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
-      row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
+      row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'bot', title: 'Helpers', sub: 'Approx Bot tasks waiting for your approval', href: '#/settings/helpers' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
       tabRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
       row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
     label('Agents'),
@@ -974,7 +975,7 @@ async function personalization() {
 }
 
 export const SETTINGS_X = {
-  personalization, character: characterSettings,
+  personalization, character: characterSettings, helpers: helpersSettings,
   profile, billing, usage, notifications, reflect: () => reflect(), time: timeFocus, privacy, sharing, capabilities, code: codeSettings,
   connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), 'mcp-universe': mcpUniverse, connector: connectorDetail, voice, plugins, plugin: pluginDetail,
 };

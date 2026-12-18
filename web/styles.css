@@ -1808,3 +1808,8 @@ a.cx-card.cx-plan { cursor: pointer; }
 .search-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 .search-filters select.input { width: auto; min-width: 0; flex: 0 1 auto; }
 .search-titles { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Settings → Helpers */
+.helper-task .title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.helper-cap { gap: 10px; align-items: flex-start; cursor: pointer; }
+.helper-cap.muted { cursor: default; }

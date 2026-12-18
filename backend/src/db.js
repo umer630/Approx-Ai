@@ -1123,6 +1123,24 @@ async function migrate(c) {
     body TEXT NOT NULL DEFAULT 'proxi', palette TEXT NOT NULL DEFAULT 'approx_green', avatar_file_id TEXT, motion TEXT NOT NULL DEFAULT 'auto',
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`);
   await c.execute('CREATE INDEX IF NOT EXISTS idx_characters_user ON characters(user_id, deleted_at)');
+  // Approx Bot Helpers (helpertasks.js, Dec 18): a person connects Approx Bot with a revocable link key limited to the
+  // capabilities they pick; every task is approved by the person before it runs and touches only the files it names.
+  // New tables only; additive.
+  await c.execute(`CREATE TABLE IF NOT EXISTS helper_links (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, capabilities TEXT NOT NULL, created_at INTEGER NOT NULL,
+    last_used_at INTEGER, revoked_at INTEGER)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_helper_links_user ON helper_links(user_id)');
+  await c.execute(`CREATE TABLE IF NOT EXISTS helper_tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    link_id TEXT NOT NULL REFERENCES helper_links(id) ON DELETE CASCADE, client_task_id TEXT, parent_task_id TEXT,
+    helper_id TEXT NOT NULL, helper_name TEXT NOT NULL, capability TEXT NOT NULL, project_id TEXT, permissions TEXT NOT NULL DEFAULT '{}',
+    input_text TEXT NOT NULL DEFAULT '', input_refs TEXT NOT NULL DEFAULT '[]', output_refs TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL, approval_state TEXT NOT NULL DEFAULT 'pending', decided_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3, last_error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, finished_at INTEGER)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_helper_tasks_user ON helper_tasks(user_id, created_at)');
+  await c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_helper_tasks_client ON helper_tasks(link_id, client_task_id) WHERE client_task_id IS NOT NULL');
+  await c.execute(`CREATE TABLE IF NOT EXISTS helper_task_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES helper_tasks(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL, actor TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_helper_task_logs_task ON helper_task_logs(task_id, id)');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);
