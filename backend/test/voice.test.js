@@ -37,6 +37,24 @@ test('transcribes a recording: the audio and MIME type reach the speech model wi
   assert.ok(!JSON.stringify(r.data).includes('stt-test-key'), 'the key never reaches the client');
 });
 
+test('speed: thinking is turned off for transcription; a model that must think is asked again without it', async () => {
+  const u = await makeUser(); seen.length = 0;
+  let r = await send(u.token);
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen[0].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  process.env.STT_MODEL = 'think-model'; seen.length = 0;
+  const prev = answer;
+  answer = () => (seen[seen.length - 1].body.generationConfig.thinkingConfig
+    ? { status: 400, body: { error: { message: 'Budget 0 is invalid. This model only works in thinking mode.' } } }
+    : { status: 200, body: { candidates: [{ content: { parts: [{ text: 'Thought about it.' }] } }] } });
+  r = await send(u.token);
+  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.text, 'Thought about it.');
+  assert.equal(seen.length, 2, 'asked once with thinking off, once without');
+  seen.length = 0; r = await send(u.token);
+  assert.equal(seen.length, 1, 'remembered: no second wasted call'); assert.equal(seen[0].body.generationConfig.thinkingConfig, undefined);
+  answer = prev; process.env.STT_MODEL = 'audio-model-a';
+});
+
 test('no speech → 422 no_speech (no invented text); provider errors → clear message, no key leak', async () => {
   const u = await makeUser();
   answer = () => ({ status: 200, body: { candidates: [{ content: { parts: [{ text: '[[NO_SPEECH]]' }] } }] } });

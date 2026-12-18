@@ -46,7 +46,7 @@ export function registerVoiceRoutes(r) {
     const u = requireUser(ctx);
     const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!AUDIO_TYPES.has(mime)) throw new HttpError(415, 'unsupported_audio', 'Send the recording as WAV, WebM, OGG, MP4/M4A, MP3, AAC or FLAC audio.');
-    await rateLimit(`stt:${u.id}`, 120, 3_600_000);
+    await rateLimit(`stt:${u.id}`, 600, 3_600_000);   // a long recording arrives as several short pieces
     const audio = await readBody(req, STT_MAX_BYTES);
     if (audio.length < 1000) throw new HttpError(400, 'empty_audio', 'The recording is too short. Hold the microphone a little longer.');
     let language = 'auto';

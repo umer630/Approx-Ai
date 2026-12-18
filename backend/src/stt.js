@@ -40,7 +40,20 @@ export async function transcribe(audio, mime, { language = 'auto', signal, names
   throw errs.find((e) => e.extra?.upstream_status === 429) || errs[errs.length - 1];
 }
 
+// Models that reject a thinking budget of 0 (they must think) are remembered and asked without it from then on.
+const mustThink = new Set();
+
 async function once(be, model, audio, mime, language, signal, names = []) {
+  try { return await once1(be, model, audio, mime, language, signal, names, !mustThink.has(model)); } catch (e) {
+    if (!mustThink.has(model) && e instanceof HttpError && e.extra?.upstream_status === 400 && /thinking/i.test(String(e.extra?.upstream_detail || ''))) {
+      mustThink.add(model);
+      return once1(be, model, audio, mime, language, signal, names, false);
+    }
+    throw e;
+  }
+}
+
+async function once1(be, model, audio, mime, language, signal, names, noThinking) {
   const timeout = AbortSignal.timeout(45_000);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const lang = language === 'ur' ? ' The speech is most likely Urdu; write Urdu in Urdu script.' : language === 'en' ? ' The speech is most likely English.' : '';
@@ -51,7 +64,8 @@ async function once(be, model, audio, mime, language, signal, names = []) {
     r = await fetch(`${be.url}/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', signal: sig,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': be.key },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: instruction }, { inline_data: { mime_type: mime, data: Buffer.from(audio).toString('base64') } }] }],
-        generationConfig: { temperature: 0 } }) });
+        // Transcription needs no reasoning: with thinking off the answer starts at once (a large part of the wait).
+        generationConfig: { temperature: 0, maxOutputTokens: 8192, ...(noThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}) } }) });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new HttpError(504, 'transcription_timeout', timeout.aborted ? 'Transcription took too long. Please try a shorter recording.' : 'Could not reach the speech service.');

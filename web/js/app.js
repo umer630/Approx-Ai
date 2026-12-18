@@ -1443,7 +1443,10 @@ async function toWav(blob) {
   for (let i = 0; i < pcm.length; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
   return { blob: new Blob([dv], { type: 'audio/wav' }), silent: peak < 0.003, seconds: buf.duration };
 }
-const STT_MAX_MS = 100_000;   // ~3.2 MB of 16 kHz WAV: under the server's upload limit
+const STT_MAX_MS = 300_000;   // 5 minutes: the audio goes up in short pieces, each well under the upload limit
+// Long recordings are cut into pieces at a short pause (after ~7 s, at the latest after 20 s) and each piece is
+// transcribed while the person is still talking, so after Stop only the last few seconds are left to transcribe.
+const SEG_MIN_MS = 7000; const SEG_MAX_MS = 20000; const SEG_QUIET_MS = 450;
 
 function micButton(ta, sync) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1465,7 +1468,8 @@ function micButton(ta, sync) {
   let errored = false;
   // Server transcription (preferred): the real audio is recorded from the same stream as the waveform and sent to
   // /api/voice/transcribe. Browser speech recognition is used only when the server cannot transcribe.
-  let mode = 'browser'; let mr = null; let chunks = []; let lastAudio = null; let busy = false;
+  let mode = 'browser'; let mr = null; let busy = false;
+  let segs = []; let segGen = 0; let segStartMs = 0; let lastLoud = 0; let rotating = false;
   const wave = h('canvas', { class: 'rec-wave', 'aria-hidden': 'true' });
   const clock = h('span', { class: 'rec-clock', role: 'timer', 'aria-label': 'Recording time' }, '0:00');
   const state1 = h('span', { class: 'rec-state', 'aria-live': 'polite' }, 'Recording');
@@ -1481,7 +1485,12 @@ function micButton(ta, sync) {
   const elapsed = () => total + (phase === 'recording' ? Date.now() - startedAt : 0);
   const tick = () => {
     const sec = Math.floor(elapsed() / 1000); clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-    if (mode === 'server' && phase === 'recording' && elapsed() >= STT_MAX_MS) { toast('Recordings are limited to 100 seconds; transcribing what you said.'); finish('stop'); }
+    if (mode === 'server' && phase === 'recording' && elapsed() >= STT_MAX_MS) { toast('Recordings are limited to 5 minutes; transcribing what you said.'); finish('stop'); return; }
+    if (mode === 'server' && phase === 'recording' && mr && !rotating) {
+      const segMs = elapsed() - segStartMs;
+      const quiet = meterLive && performance.now() - lastLoud > SEG_QUIET_MS;
+      if ((segMs >= SEG_MIN_MS && quiet) || segMs >= SEG_MAX_MS) rotate();
+    }
   };
   const showUI = (on) => {
     const c = composer(); if (!c) return;
@@ -1508,6 +1517,7 @@ function micButton(ta, sync) {
       const rms = Math.sqrt(sum / buf.length);
       levels.push(Math.min(1, Math.pow(rms * 4, 0.7))); if (levels.length > 400) levels = levels.slice(-400);
       lastPush = performance.now(); wave.dataset.level = rms.toFixed(4); wave.dataset.samples = String(levels.length);
+      if (rms > 0.015) lastLoud = lastPush;
     }
     g.fillStyle = getComputedStyle(wave).color;
     const shown = levels.slice(-n);
@@ -1580,7 +1590,8 @@ function micButton(ta, sync) {
     if (phase !== 'idle') return;
     if (!server && !SR) { toast('Voice transcription isn’t available right now. Please type your message.', 4000); return; }
     mode = server ? 'server' : 'browser';
-    before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now(); lastAudio = null;
+    before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now();
+    segGen++; segs = []; segStartMs = 0; lastLoud = performance.now(); rotating = false;
     recRow.classList.remove('error', 'finishing');
     phase = 'recording'; setPaused(false); showUI(true); tick();   // the recorder is on screen at once
     characterEvent('voice:listen-start');
@@ -1594,41 +1605,73 @@ function micButton(ta, sync) {
     await startMeter();
     if (phase === 'idle' || errored) return;
     if (!stream) { fail('The microphone could not be opened. Check that no other app is using it.'); return; }
-    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
-    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); } catch { fail('Recording is not supported in this browser.'); return; }
-    chunks = [];
-    mr.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    try { mr = makeRecorder(); } catch { fail('Recording is not supported in this browser.'); return; }
     mr.start(1000);
     if (phase === 'paused') mr.pause();
   }
-  const stopRecorder = () => new Promise((res) => {
-    if (!mr || mr.state === 'inactive') { res(new Blob(chunks, { type: mr?.mimeType || 'audio/webm' })); return; }
-    mr.onstop = () => res(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }));
-    try { mr.stop(); } catch { res(new Blob(chunks, { type: mr.mimeType || 'audio/webm' })); }
+  function makeRecorder() {
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+    const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    r.parts = [];
+    r.ondataavailable = (e) => { if (e.data?.size) r.parts.push(e.data); };
+    return r;
+  }
+  const stopRecorder = (r) => new Promise((res) => {
+    const done = () => res(new Blob(r?.parts || [], { type: r?.mimeType || 'audio/webm' }));
+    if (!r || r.state === 'inactive') { done(); return; }
+    r.onstop = done;
+    try { r.stop(); } catch { done(); }
   });
-  /** Send the recording to the server; the text goes into the composer after the earlier text. Failure keeps the audio for Retry. */
+  /** Start the next piece on the same microphone, then close the current one and transcribe it in the background. */
+  function rotate() {
+    rotating = true;
+    const old = mr; let next;
+    try { next = makeRecorder(); next.start(1000); } catch { rotating = false; segStartMs = elapsed(); return; }   // keep recording in one piece
+    mr = next; segStartMs = elapsed();
+    queueSeg(stopRecorder(old));
+    rotating = false;
+  }
+  /** Transcribe one piece. A piece with no speech counts as empty, not as a failure; a failure keeps the audio for Retry. */
+  function queueSeg(blobP) {
+    const seg = { text: null, err: null, audio: null };
+    seg.run = async () => {
+      seg.err = null;
+      try {
+        if (!seg.audio) seg.audio = await toWav(await blobP);
+        const { blob, silent } = seg.audio;
+        if (silent || blob.size < 1000) { seg.text = ''; return; }
+        try {
+          const d = await api('/api/voice/transcribe', { method: 'POST', body: blob, raw: true, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
+          seg.text = String(d.text || '').trim();
+        } catch (e) { if (e.code === 'no_speech' || e.code === 'empty_audio') seg.text = ''; else throw e; }
+      } catch (e) { seg.err = e; }
+    };
+    seg.p = seg.run();
+    segs.push(seg);
+  }
+  /** Wait for every piece; the text goes into the composer after the earlier text. Failure keeps the audio for Retry. */
   async function transcribeNow(doSend) {
     busy = true; recRow.classList.remove('error'); recRow.classList.add('finishing'); state1.textContent = 'Transcribing…';
     retryBtn.hidden = true; againBtn.hidden = true;
-    try {
-      const { blob, silent } = lastAudio;
-      if (silent) throw new Error('No sound was recorded. Check the microphone and try again.');
-      if (blob.size < 1000) throw new Error('The recording is too short. Hold the microphone a little longer.');
-      const d = await api('/api/voice/transcribe', { method: 'POST', body: blob, raw: true, headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' } });
-      const text = String(d.text || '').trim();
-      if (!text) throw new Error('No speech was detected in the recording.');
-      busy = false; lastAudio = null;
+    const gen = segGen;
+    await Promise.all(segs.map((x) => x.p));
+    if (gen !== segGen) return;   // cancelled meanwhile
+    const failed = segs.filter((x) => x.err);
+    const text = segs.map((x) => x.text).filter(Boolean).join(' ').trim();
+    if (!failed.length && text) {
+      busy = false; segs = [];
       ta.value = (before ? before.replace(/\s*$/, ' ') : '') + text;
       close();
       if (doSend) { if (state.voiceTurn) state.speakNext = true; state.voiceTurn = false; document.querySelector('.composer .send')?.click(); }
       else { state.voiceTurn = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
-    } catch (e) {
-      busy = false; state.voiceTurn = false;
-      recRow.classList.remove('finishing'); recRow.classList.add('error');
-      state1.textContent = e.message || 'Transcription failed.';
-      retryBtn.hidden = false; againBtn.hidden = false;
-      retryBtn.onclick = () => transcribeNow(doSend);
+      return;
     }
+    busy = false; state.voiceTurn = false;
+    recRow.classList.remove('finishing'); recRow.classList.add('error');
+    const allSilent = !failed.length && segs.every((x) => x.audio?.silent);
+    state1.textContent = failed.length ? (failed[0].err.message || 'Transcription failed.') : allSilent ? 'No sound was recorded. Check the microphone and try again.' : 'No speech was detected in the recording.';
+    againBtn.hidden = false; retryBtn.hidden = !failed.length;
+    retryBtn.onclick = () => { for (const x of failed) x.p = x.run(); transcribeNow(doSend); };
   }
   function pause() {
     if (phase !== 'recording') return;
@@ -1656,13 +1699,15 @@ function micButton(ta, sync) {
     if (phase === 'idle' && !(recRow.classList.contains('error') && how === 'cancel')) return;
     const doSend = how === 'send';
     if (how === 'cancel') {
-      busy = false; lastAudio = null; chunks = [];
+      busy = false; segGen++; segs = [];
       if (mode === 'server') { ta.value = before; state.voiceTurn = false; state.speakNext = false; close(); ta.focus(); return; }
     }
     if (mode === 'server') {
       // Stop recording, release the microphone at once, then transcribe on the server.
       clearInterval(timer); timer = null; total = elapsed(); phase = 'paused'; tick(); characterEvent('voice:listen-end');
-      stopRecorder().then(async (raw) => { mr = null; stopMeter(); lastAudio = await toWav(raw); transcribeNow(doSend); });
+      const last = mr; mr = null;
+      queueSeg(stopRecorder(last).then((b) => { stopMeter(); return b; }));
+      transcribeNow(doSend);
       recRow.classList.add('finishing'); state1.textContent = 'Transcribing…';
       return;
     }
