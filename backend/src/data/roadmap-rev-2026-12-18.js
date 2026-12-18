@@ -17,6 +17,7 @@ export const done = {
   D92: 'Your own sidebar sections; drag chats into them (web/js/sidebar.js).',
 };
 export const started = {
+  D1: 'Edit a sent message in place and re-run from it is built (web/js/app.js, POST /api/chats/:id/messages/:mid/edit); keeping the earlier branch and an edited marker are still to do.\n'.trim(),
   D74: 'Word (.docx) export of documents and chats is built; PowerPoint export is still to do.',
   D161: 'Live model status is checked on the server (backend/src/routes/platform.js); the selector does not show it yet.',
 };

@@ -380,6 +380,27 @@ test('regenerate replaces the last assistant turn', async () => {
   assert.equal((await req('GET', `/api/chats/${c.data.chat.id}`, { token: u.token })).data.messages.length, 2);
 });
 
+test('edit a sent message: replies after it are replaced, someone else cannot edit it', async () => {
+  const u = await makeUser();
+  const c = await req('POST', '/api/chats', { token: u.token, body: {} }); const id = c.data.chat.id;
+  await req('POST', `/api/chats/${id}/messages`, { token: u.token, body: { content: 'first question' } });
+  await req('POST', `/api/chats/${id}/messages`, { token: u.token, body: { content: 'second question' } });
+  const before = (await req('GET', `/api/chats/${id}`, { token: u.token })).data.messages;
+  assert.equal(before.length, 4);
+  const first = before.find((m) => m.role === 'user' && m.content === 'first question');
+  const other = await makeUser();
+  assert.equal((await req('POST', `/api/chats/${id}/messages/${first.id}/edit`, { token: other.token, body: { content: 'x' } })).status, 404);
+  assert.equal((await req('POST', `/api/chats/${id}/messages/${first.id}/edit`, { token: u.token, body: { content: '   ' } })).status, 400);
+  const asst = before.find((m) => m.role === 'assistant');
+  assert.equal((await req('POST', `/api/chats/${id}/messages/${asst.id}/edit`, { token: u.token, body: { content: 'x' } })).status, 404);
+  const r = await req('POST', `/api/chats/${id}/messages/${first.id}/edit`, { token: u.token, body: { content: 'first question, edited' } });
+  const ev = parseSse(r.data); assert.equal(ev.at(-1).event, 'done'); assert.ok(ev.at(-1).data.user_message_id);
+  const after = (await req('GET', `/api/chats/${id}`, { token: u.token })).data.messages;
+  assert.deepEqual(after.map((m) => m.role), ['user', 'assistant']);
+  assert.equal(after[0].content, 'first question, edited');
+  assert.equal(after[0].id, ev.at(-1).data.user_message_id);
+});
+
 // ---------------- files ----------------
 test('uploads: type allow-list, magic-byte check, executable + EICAR blocking, text extraction', async () => {
   const u = await makeUser();

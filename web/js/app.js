@@ -1272,7 +1272,9 @@ function messageEl(m) {
     !isUser && m.id && state.chat?.id ? h('button', { 'aria-label': 'Save to Approx Doc', title: 'Save to Approx Doc', onclick: () => docs.saveMessageToDoc(m.id).catch((e) => toast(e.message)) }, icon('doc')) : null,
     !isUser ? h('button', { 'aria-label': 'Save to Workspace', title: 'Save to Approx Workspace', onclick: () => saveToWorkspace(m) }, icon('save')) : null,
     ...(!isUser && m.id && state.chat?.id ? feedbackButtons(m) : []),
-    isUser ? h('button', { 'aria-label': 'Edit', title: 'Edit and resend', onclick: () => {
+    isUser ? h('button', { 'aria-label': 'Edit', title: 'Edit and resend', onclick: (e) => {
+      const bubble = e.currentTarget.closest('article')?.querySelector('.bubble');
+      if (m.id && bubble && state.chat?.id && !state.streaming) { editInPlace(m, bubble); return; }
       const ta = document.getElementById('prompt'); if (!ta) return;
       ta.value = m.content; ta.dispatchEvent(new Event('input')); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
     } }, icon('edit')) : null);
@@ -1841,6 +1843,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
       delta: (d) => { touch(); acc += d.text; if (!pending) { pending = true; requestAnimationFrame(paint); } },
       done: (d) => {
         finished = true;
+        if (d.user_message_id) userMsg.id = d.user_message_id;   // lets the message be edited in place later
         state.usage = d.usage;
         if (d.memory_saved) toast(`Saved to memory: “${d.memory_saved.content.slice(0, 40)}”`);
         state.chat.title = d.title; setHeaderTitle(d.title); refreshRecent(true);
@@ -1897,12 +1900,25 @@ function renderQueue() {
     h('button', { 'aria-label': 'Remove queued message', onclick: () => { state.queue.splice(i, 1); renderQueue(); } }, '×'))));
 }
 
-async function regenerate(tool = null) {
+// Edit one of your own messages in place, then re-run the conversation from it (the replies after it are replaced).
+function editInPlace(m, bubble) {
+  const ta = h('textarea', { class: 'edit-box', 'aria-label': 'Edit message', rows: Math.min(12, m.content.split('\n').length + 1) });
+  ta.value = m.content;
+  const save = () => { const t = ta.value.trim(); if (!t || t === m.content) { renderMessages(); return; } regenerate(null, { id: m.id, content: t }); };
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') renderMessages(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+  bubble.replaceChildren(ta, h('div', { class: 'edit-row' },
+    h('button', { class: 'btn small', onclick: () => renderMessages() }, 'Cancel'),
+    h('button', { class: 'btn primary small', onclick: save }, 'Save and send')));
+  ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+
+async function regenerate(tool = null, edit = null) {
   if (!state.chat || state.streaming) return;
-  const lastUserIdx = state.messages.map((m) => m.role).lastIndexOf('user');
+  const lastUserIdx = edit ? state.messages.findIndex((m) => m.id === edit.id) : state.messages.map((m) => m.role).lastIndexOf('user');
   if (lastUserIdx < 0) return;
+  if (edit) state.messages[lastUserIdx] = { ...state.messages[lastUserIdx], content: edit.content };
   const text = state.messages[lastUserIdx].content;
-  // Server deletes the last turn and re-runs it.
+  // Server deletes the last turn (or everything from the edited message) and re-runs it.
   state.messages = state.messages.slice(0, lastUserIdx + 1);
   renderMessages();
   const list = document.getElementById('messages');
@@ -1910,11 +1926,12 @@ async function regenerate(tool = null) {
   list.append(live);
   let acc = ''; let routeInfo = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/regenerate`, { model: state.model, mode: state.mode, ...(tool ? { tool } : {}) }, {
+    await stream(edit ? `/api/chats/${state.chat.id}/messages/${edit.id}/edit` : `/api/chats/${state.chat.id}/regenerate`,
+      { model: state.model, mode: state.mode, ...(tool ? { tool } : {}), ...(edit ? { content: edit.content } : {}) }, {
       route: (r) => { routeInfo = r; },
       status: (d) => { live.querySelector('.bubble').replaceChildren(h('p', { class: 'muted' }, `${d.label}…`)); },
       delta: (d) => { acc += d.text; live.querySelector('.bubble').innerHTML = markdown(acc); },
-      done: (d) => { state.usage = d.usage; const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, created_at: Date.now() }; state.messages.push(msg); live.replaceWith(messageEl(msg)); },
+      done: (d) => { if (d.user_message_id && state.messages[lastUserIdx]) state.messages[lastUserIdx].id = d.user_message_id; state.usage = d.usage; const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, created_at: Date.now() }; state.messages.push(msg); live.replaceWith(messageEl(msg)); },
       error: (e) => { throw new ApiError(500, { error: e }); },
     });
   } catch (e) { live.replaceWith(h('article', { class: 'msg assistant error' }, h('div', { class: 'bubble' }, e.message))); }

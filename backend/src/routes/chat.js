@@ -253,6 +253,22 @@ export function registerChatRoutes(r) {
     await streamTurn({ req, res, ctx, user: u, chat: c, text: lastUser.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
       attachments: JSON.parse(lastUser.attachments).map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
+
+  // Edit one of your own messages and re-run the conversation from there (the replies after it are replaced).
+  r.post('/api/chats/:id/messages/:mid/edit', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    const c = await ownChat(u.id, p.id);
+    const b = await readJson(req);
+    const text = String(b.content ?? '').trim();
+    if (!text) throw bad('The edited message is empty');
+    if (text.length > 100_000) throw bad('The edited message is too long');
+    const m = await one("SELECT * FROM messages WHERE id = ? AND chat_id = ? AND user_id = ? AND role = 'user'", p.mid, c.id, u.id);
+    if (!m) throw notFound('Message not found');
+    await run('DELETE FROM messages WHERE chat_id = ? AND user_id = ? AND created_at >= ?', c.id, u.id, m.created_at);
+    await streamTurn({ req, res, ctx, user: u, chat: c, text, model: b.model ?? c.model_id, mode: b.mode ?? c.mode,
+      attachments: JSON.parse(m.attachments || '[]').map((a) => a.id), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+  });
 }
 
 async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null }) {
