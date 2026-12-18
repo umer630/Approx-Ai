@@ -24,6 +24,11 @@ on:
         description: 'Send ONE test alert e-mail through the EMERGENCY_* secrets and check the reply inbox login (no health check)'
         type: boolean
         default: false
+      drill:
+        description: 'Alert drill: "down" checks a fake address so real alert e-mails (marked DRILL) are sent; "recover" checks the real site to send the recovery e-mail. Separate state; production is never touched.'
+        type: choice
+        options: ['off', 'down', 'recover']
+        default: 'off'
 
 permissions:
   id-token: write   # GitHub OIDC token for the production endpoint
@@ -52,8 +57,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: monitor-state.json
-          key: monitor-state-${{ github.run_id }}
-          restore-keys: monitor-state-
+          key: ${{ (inputs.drill == 'down' || inputs.drill == 'recover') && 'monitor-drill-' || 'monitor-state-' }}${{ github.run_id }}
+          restore-keys: ${{ (inputs.drill == 'down' || inputs.drill == 'recover') && 'monitor-drill-' || 'monitor-state-' }}
       - name: Test alert e-mail (manual run with test_alert)
         if: inputs.test_alert
         env:
@@ -82,6 +87,10 @@ jobs:
           # Read-only GitHub API checks: failed production deployment (APPROX-ERR-007), failing scheduled jobs (APPROX-ERR-013).
           GITHUB_TOKEN: ${{ github.token }}
           MONITOR_JOB_WORKFLOWS: maintenance-mail-pump.yml,nick48-kaggle-continue.yml
+          # Drill only (empty otherwise, so the defaults apply).
+          MONITOR_DRILL: ${{ (inputs.drill == 'down' || inputs.drill == 'recover') && '1' || '' }}
+          MONITOR_SITE: ${{ inputs.drill == 'down' && 'https://approx-drill-down.invalid' || '' }}
+          MONITOR_REMIND_EVERY_MIN: ${{ inputs.drill == 'down' && '1' || '' }}
         run: |
           cd scripts/monitor && npm init -y >/dev/null && npm i --no-audit --no-fund nodemailer@6.9.16 >/dev/null
           node external.mjs "$GITHUB_WORKSPACE/monitor-state.json"
@@ -90,7 +99,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: monitor-state.json
-          key: monitor-state-${{ github.run_id }}
+          key: ${{ (inputs.drill == 'down' || inputs.drill == 'recover') && 'monitor-drill-' || 'monitor-state-' }}${{ github.run_id }}
       # The production server accepts the monitor identity only from the production branch (MAINTENANCE_PUMP_REF), so a
       # manual run from any other branch skips the in-app layer instead of failing with HTTP 401 "wrong_ref".
       - name: In-app checks skipped (not the production branch)
@@ -123,7 +132,7 @@ jobs:
           else echo "::warning title=Problems detected::$(jq -c '{problems, opened: [.opened[].id], updated}' body.json)"; fi
 
       - name: Fail the run when production is down
-        if: ${{ !inputs.test_alert && steps.ext.outputs.up != '1' }}
+        if: ${{ !inputs.test_alert && inputs.drill != 'down' && inputs.drill != 'recover' && steps.ext.outputs.up != '1' }}
         run: |
           echo "::error title=Approx AI down::see the external health check step (alert e-mails are handled there)"
           exit 1

@@ -9,6 +9,10 @@ import { findReply } from './imap-ack.mjs';
 
 const SITE = (process.env.MONITOR_SITE || 'https://approx-ai.vercel.app').replace(/\/$/, '');
 const statePath = process.argv[2] || 'monitor-state.json';
+// Owner-started drill (workflow_dispatch input "drill"): the real alert path against a fake site, with its own state.
+// Every e-mail says plainly that it is a drill; SMS and the GitHub signal checks are skipped.
+const DRILL = process.env.MONITOR_DRILL === '1';
+const DRILL_NOTE = 'THIS IS A TEST DRILL started by the owner. Approx AI itself is NOT down; the monitor was pointed at a fake address on purpose to prove that alert e-mails arrive.';
 const out = (k, v) => process.env.GITHUB_OUTPUT && fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
 
 async function probe() {
@@ -55,7 +59,7 @@ async function gh(path) {
   return r.json();
 }
 const found = {};
-if (process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
+if (!DRILL && process.env.GITHUB_TOKEN && process.env.GITHUB_REPOSITORY) {
   try {
     // Vercel reports each deployment as a commit status ("Vercel – approx-ai") on the production branch head.
     const branch = process.env.MONITOR_PROD_BRANCH || 'ccr-b9e70091-57vl48', ctxName = process.env.MONITOR_VERCEL_CONTEXT || 'Vercel – approx-ai';
@@ -87,7 +91,7 @@ async function sendEmail(m) {
     .map((s) => s.trim()).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).slice(0, 12);
   for (let a = 1; a <= 3; a++) {
     try {
-      const i = await transport.sendMail({ from: user, bcc: list, subject: m.subject, text: m.text });
+      const i = await transport.sendMail({ from: user, bcc: list, subject: DRILL ? `[DRILL - not a real outage] ${m.subject}` : m.subject, text: DRILL ? `${DRILL_NOTE}\n\n${m.text}` : m.text });
       console.log(`::notice title=${m.kind} e-mail ${m.code}::accepted by SMTP for ${list.length} recipient(s) (${i.messageId}; ${String(i.response || '').slice(0, 80)}); inbox delivery not confirmed`);
       return true;
     } catch (e) {
@@ -98,7 +102,7 @@ async function sendEmail(m) {
   return false;
 }
 async function maybeSms(m) {
-  if (m.kind === 'followup' || !BY_CODE[m.code]?.sms_default || !smsConfigured()) return;
+  if (DRILL || m.kind === 'followup' || !BY_CODE[m.code]?.sms_default || !smsConfigured()) return;
   for (const n of smsRecipients()) {
     const r = await sendSms(n, m.sms);
     console.log(`SMS ${m.kind} ${m.code} → ${maskPhone(n)}: ${r.status}${r.messageId ? ` (${r.messageId})` : ''}${r.response ? ` ${r.response}` : ''}`);
