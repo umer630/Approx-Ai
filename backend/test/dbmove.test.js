@@ -23,6 +23,10 @@ test('the move route is invisible without the right token', async () => {
   await makeUser();
   assert.equal((await move({ action: 'status' }, null)).status, 404);
   assert.equal((await move({ action: 'status' }, 'x'.repeat(40))).status, 404);
+  assert.equal((await req('GET', '/api/ops/db-move?action=status&t=wrong')).status, 404);
+  const g = await req('GET', `/api/ops/db-move?action=status&t=${TOKEN}`);
+  assert.equal(g.status, 200);
+  assert.ok(Array.isArray(g.data.tables));
 });
 
 test('create tables, copy every row, add indexes; counts match and a second pass changes nothing', async () => {
