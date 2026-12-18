@@ -1153,6 +1153,12 @@ async function migrate(c) {
   // Spending controls the person sets for themselves (requests per day / week, and a separate daily cap for Approx Bot).
   await c.execute(`CREATE TABLE IF NOT EXISTS usage_controls (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     daily_limit INTEGER, weekly_limit INTEGER, bot_daily_limit INTEGER, updated_at INTEGER NOT NULL)`);
+  // Sidebar sections: the person's own groups of chats (Work, Ideas…). A chat sits in at most one section.
+  await c.execute(`CREATE TABLE IF NOT EXISTS chat_sections (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_chat_sections_user ON chat_sections(user_id, position)');
+  if (!(await hasColumn(c, 'chats', 'section_id'))) await c.execute('ALTER TABLE chats ADD COLUMN section_id TEXT');
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_chats_section ON chats(user_id, section_id) WHERE section_id IS NOT NULL');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

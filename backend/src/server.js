@@ -50,6 +50,7 @@ import { registerMediaWorkerRoutes } from './routes/mediaworker.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerCharacterRoutes } from './routes/characters.js';
 import { registerHelperRoutes } from './routes/helpers.js';
+import { registerSectionRoutes } from './routes/sections.js';
 import { bindIdempotency, releaseIdempotency } from './quota.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
@@ -98,6 +99,7 @@ export function buildRouter() {
   registerTaskRoutes(r);
   registerCharacterRoutes(r);
   registerHelperRoutes(r);
+  registerSectionRoutes(r);
   registerAccountRoutes(r);
   registerWorkspaceRoutes(r);
   registerDeveloperRoutes(r);

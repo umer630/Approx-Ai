@@ -23,6 +23,9 @@ export const PREFS = {
   projects_intro_seen: B(false),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)
   pinned_chats: L(20),
+  // Sidebar layout: 'new' (Chat/Code switch, pinned, sections, short Recents, Library, Explore) or 'classic'. The
+  // welcome tour is shown once per account; how far Recents reaches in the new sidebar.
+  ui_layout: E('new', 'classic'), layout_tour_seen: B(false), recents_span: E('day', 'week'),
   // Assistant character (Character Engine, characters.js): a built-in id or one of the person's own characters. Kept on
   // the server so every device shows the same character; an id that no longer resolves falls back to the main character.
   character_id: I('approx-proxi'),
