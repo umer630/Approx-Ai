@@ -80,6 +80,57 @@ export async function safeFetchText(rawUrl, { maxBytes = 1_000_000, timeoutMs = 
   });
 }
 
+/**
+ * A small fetch() stand-in for calls to servers a person names (custom MCP servers and their OAuth endpoints).
+ * Like safeFetchText, the address is checked inside the socket lookup, so the address validated is the one connected to
+ * (a DNS answer that changes between a check and the request — "DNS rebinding" — cannot reach a private address).
+ * No redirects are followed. Returns { status, ok, headers.get(), text(), json(), body.cancel() }.
+ * APPROX_ALLOW_PRIVATE_CONNECTORS=1 (tests and local development only, never production) allows private addresses.
+ */
+export function guardedFetch(rawUrl, { method = 'GET', headers = {}, body, timeoutMs = 15_000, maxBytes = 5_000_000 } = {}) {
+  let url;
+  try { url = new URL(rawUrl); } catch { return Promise.reject(new Error('Invalid URL')); }
+  const priv = process.env.APPROX_ALLOW_PRIVATE_CONNECTORS === '1' && process.env.NODE_ENV !== 'production';
+  if (!['http:', 'https:'].includes(url.protocol) || (url.protocol === 'http:' && !priv)) return Promise.reject(new Error('Only https URLs are allowed'));
+  if (url.username || url.password) return Promise.reject(new Error('Credentials in URLs are not allowed'));
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (!priv && net.isIP(host) && !isPublicIp(host)) return Promise.reject(new Error('Blocked non-public address'));
+  const lookup = priv ? undefined : (hostname, opts, cb) => {
+    dns.lookup(hostname, { all: true }, (err, addrs) => {
+      if (err) return cb(err);
+      if (!addrs.length || addrs.some((a) => !isPublicIp(a.address))) return cb(Object.assign(new Error(`Blocked non-public address for ${hostname}`), { code: 'EBLOCKED' }));
+      if (opts && opts.all) return cb(null, addrs);
+      cb(null, addrs[0].address, addrs[0].family);
+    });
+  };
+  const payload = body == null ? null : Buffer.from(typeof body === 'string' ? body : String(body));
+  const mod = url.protocol === 'https:' ? https : http;
+  return new Promise((resolve, reject) => {
+    const req = mod.request(url, { method, lookup, timeout: timeoutMs, headers: { ...headers, ...(payload ? { 'content-length': payload.length } : {}) } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400) { res.resume(); return reject(new Error('Redirects are not followed')); }
+      const chunks = []; let size = 0; let settled = null;
+      const all = new Promise((ok, bad) => {
+        res.on('data', (c) => { size += c.length; if (size > maxBytes) { req.destroy(); bad(new Error('Response too large')); } else chunks.push(c); });
+        res.on('end', () => ok(Buffer.concat(chunks).toString('utf8')));
+        res.on('error', bad);
+      });
+      all.catch(() => {});
+      const h = res.headers;
+      resolve({
+        status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300,
+        headers: { get: (k) => { const v = h[String(k).toLowerCase()]; return v == null ? null : Array.isArray(v) ? v.join(', ') : String(v); } },
+        text: () => (settled ||= all),
+        json: async () => JSON.parse(await (settled ||= all)),
+        body: { cancel: async () => { res.resume(); req.destroy(); } },
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Timed out')));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 export function htmlToText(html) {
   const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || '').trim();
   const text = html

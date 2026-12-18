@@ -12,6 +12,7 @@ import { HttpError } from './http.js';
 import { one, run, now } from './db.js';
 import { platformSetting } from './admin.js';
 import { seal, unseal } from './connectors.js';
+import { guardedFetch } from './netguard.js';
 
 const REGISTRY = () => (process.env.MCP_REGISTRY_URL || 'https://registry.modelcontextprotocol.io').replace(/\/$/, '');
 const TEMPLATE = /\{[^}]*\}/;
@@ -110,7 +111,7 @@ export async function mcpAllowedState(url, registryName) {
 // ---------------------------------------------------------------- MCP authorization (OAuth 2.1)
 async function getJson(url, safe) {
   await safe(url);
-  let r; try { r = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'Approx-AI' }, redirect: 'error', signal: AbortSignal.timeout(10_000) }); } catch { return null; }
+  let r; try { r = await guardedFetch(url, { headers: { accept: 'application/json', 'user-agent': 'Approx-AI' }, timeoutMs: 10_000 }); } catch { return null; }
   if (!r.ok) return null;
   return r.json().catch(() => null);
 }
@@ -122,7 +123,7 @@ export async function discoverAuth(serverUrl, safe) {
   await safe(serverUrl);
   let r;
   try {
-    r = await fetch(serverUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000),
+    r = await guardedFetch(serverUrl, { method: 'POST', timeoutMs: 12_000,
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'user-agent': 'Approx-AI' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Approx AI', version: '1' } } }) });
   } catch { throw new HttpError(400, 'mcp_unreachable', 'The MCP server could not be reached.'); }
@@ -155,7 +156,7 @@ export async function oauthClient(as, redirectUri) {
   const method = Array.isArray(as.methods) && !as.methods.includes('none') ? (as.methods.includes('client_secret_post') ? 'client_secret_post' : 'client_secret_basic') : 'none';
   let r;
   try {
-    r = await fetch(as.registration_endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'Approx-AI' },
+    r = await guardedFetch(as.registration_endpoint, { method: 'POST', timeoutMs: 12_000, headers: { 'content-type': 'application/json', accept: 'application/json', 'user-agent': 'Approx-AI' },
       body: JSON.stringify({ client_name: 'Approx AI', redirect_uris: [redirectUri], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: method }) });
   } catch { throw new HttpError(502, 'mcp_registration_failed', 'Could not register Approx with this MCP server’s sign-in.'); }
   const j = await r.json().catch(() => ({}));
@@ -172,7 +173,7 @@ export async function mcpTokenRequest(o, params) {
   if (o.client.client_secret && o.client.method === 'client_secret_basic') headers.authorization = `Basic ${Buffer.from(`${encodeURIComponent(o.client.client_id)}:${encodeURIComponent(o.client.client_secret)}`).toString('base64')}`;
   else { p.set('client_id', o.client.client_id); if (o.client.client_secret) p.set('client_secret', o.client.client_secret); }
   if (o.resource) p.set('resource', o.resource);
-  let r; try { r = await fetch(o.token_endpoint, { method: 'POST', headers, body: p, redirect: 'error', signal: AbortSignal.timeout(15_000) }); }
+  let r; try { r = await guardedFetch(o.token_endpoint, { method: 'POST', headers, body: String(p), timeoutMs: 15_000 }); }
   catch { throw new HttpError(502, 'mcp_token_failed', 'Could not reach the MCP server’s sign-in.'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.access_token) throw new HttpError(r.status === 400 || r.status === 401 ? 401 : 502, 'mcp_token_failed', `The MCP server’s sign-in refused the request${typeof j.error === 'string' && /^[a-z_]{1,40}$/.test(j.error) ? ` (${j.error})` : ''}.`);

@@ -3,7 +3,7 @@
 // encryption key are server environment variables; tokens are stored encrypted (AES-256-GCM) and never returned.
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
-import { isPublicIp } from './netguard.js';
+import { isPublicIp, guardedFetch } from './netguard.js';
 import { HttpError } from './http.js';
 import { CONNECTORS2, SETUP2, TOOLS2, GPROBE } from './connectors2.js';
 import { tokenRequest, tokenFields, serviceDisabled } from './connectorkit.js';
@@ -117,7 +117,7 @@ export async function assertSafeUrl(raw) {
 
 // ---------------------------------------------------------------- MCP client (Streamable HTTP, JSON-RPC 2.0)
 async function rpc(url, headers, session, body) {
-  const r = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+  const r = await guardedFetch(url, { method: 'POST', timeoutMs: 15_000,   // address pinned at connect time (no DNS rebinding)
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session } : {}), ...headers },
     body: JSON.stringify(body) });
   if (r.status === 401 || r.status === 403) throw new HttpError(400, 'mcp_unauthorized', `The MCP server refused the credentials (HTTP ${r.status})`);
