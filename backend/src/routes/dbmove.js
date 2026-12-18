@@ -14,10 +14,10 @@ import { config } from '../config.js';
 const fileOk = () => process.env.APPROX_DB_MOVE_ALLOW_FILE === '1' && config.env !== 'production';
 
 const MIN_TOKEN = 32;
-function checkToken(req) {
+function checkToken(req, url) {
   const want = process.env.APPROX_DB_MOVE_TOKEN || '';
   if (want.length < MIN_TOKEN) throw new HttpError(404, 'not_found', 'Not found');
-  const got = String(req.headers['x-approx-db-move-token'] || '');
+  const got = String(req.headers['x-approx-db-move-token'] || url?.searchParams.get('t') || '');
   const a = crypto.createHash('sha256').update(got).digest();
   const b = crypto.createHash('sha256').update(want).digest();
   if (!crypto.timingSafeEqual(a, b)) throw new HttpError(404, 'not_found', 'Not found');
@@ -131,18 +131,27 @@ async function copy(body) {
   return { copied, done, next: done ? null : { table: sTables[ti].name, after } };
 }
 
+async function handle(res, body) {
+  res.setHeader('Cache-Control', 'no-store');
+  const action = body?.action;
+  let out;
+  if (action === 'status') out = await status();
+  else if (action === 'create_tables') out = await createTables();
+  else if (action === 'copy') out = await copy(body);
+  else if (action === 'finish') out = await finish();
+  else throw new HttpError(400, 'bad_action', 'action must be status, create_tables, copy or finish');
+  sendJson(res, 200, out);
+}
+
 export function registerDbMoveRoutes(r) {
-  r.post('/api/ops/db-move', async (req, res) => {
-    checkToken(req);
-    res.setHeader('Cache-Control', 'no-store');
-    const body = await readJson(req, 4096).catch(() => ({}));
-    const action = body?.action;
-    let out;
-    if (action === 'status') out = await status();
-    else if (action === 'create_tables') out = await createTables();
-    else if (action === 'copy') out = await copy(body);
-    else if (action === 'finish') out = await finish();
-    else throw new HttpError(400, 'bad_action', 'action must be status, create_tables, copy or finish');
-    sendJson(res, 200, out);
+  r.post('/api/ops/db-move', async (req, res, ctx, params, url) => {
+    checkToken(req, url);
+    await handle(res, await readJson(req, 4096).catch(() => ({})));
+  });
+  // GET form, for running the move from Vercel's own tooling (which can only GET): same token, as ?t=.
+  r.get('/api/ops/db-move', async (req, res, ctx, params, url) => {
+    checkToken(req, url);
+    const p = url.searchParams;
+    await handle(res, { action: p.get('action'), table: p.get('table') || undefined, after: p.get('after'), batch: p.get('batch'), budget_ms: p.get('budget_ms') });
   });
 }
