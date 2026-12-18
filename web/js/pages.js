@@ -22,6 +22,14 @@ const dayGroup = (ts) => {
 export async function historyPage({ focusSearch = false } = {}) {
   let view = 'active'; let before = null; let loading = false; let more = true; let token = 0; let lastGroup = null;
   const q = h('input', { class: 'input search', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search conversations' });
+  // Advanced search: when, which model, titles only. Every filter is applied by the server.
+  const fDays = h('select', { class: 'input', 'aria-label': 'Updated within' },
+    [['', 'Any time'], ['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['365', 'Last year']].map(([v, l]) => h('option', { value: v }, l)));
+  const fModel = h('select', { class: 'input', 'aria-label': 'Model' }, h('option', { value: '' }, 'Any model'),
+    (state.models || []).map((m) => h('option', { value: m.id }, m.name)));
+  const fTitles = h('input', { type: 'checkbox', 'aria-label': 'Titles only' });
+  const filters = h('div', { class: 'search-filters' }, fDays, fModel, h('label', { class: 'small muted search-titles' }, fTitles, ' Titles only'));
+  const filterQuery = () => `${fDays.value ? `&days=${fDays.value}` : ''}${fModel.value ? `&model=${encodeURIComponent(fModel.value)}` : ''}${fTitles.checked ? '&in=titles' : ''}`;
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
   const list = h('div', { class: 'list' });
   const sentinel = h('div', { class: 'sentinel' });
@@ -39,10 +47,10 @@ export async function historyPage({ focusSearch = false } = {}) {
     if (view === 'tasks') { more = false; loading = false; return renderTasks(list); }
     if (!before) list.replaceChildren(skel());
     try {
-      const r = await api(`/api/chats?view=${view}&limit=30&q=${encodeURIComponent(q.value)}${before ? `&before=${before}` : ''}`);
+      const r = await api(`/api/chats?view=${view}&limit=30&q=${encodeURIComponent(q.value)}${filterQuery()}${before ? `&before=${before}` : ''}`);
       if (my !== token) return;
       if (!before) list.replaceChildren();
-      if (!before && !r.chats.length) list.append(h('p', { class: 'muted empty' }, q.value ? 'No sessions match your search.' : view === 'trash' ? 'Trash is empty.' : view === 'archived' ? 'No archived sessions.' : 'No sessions yet — start one from Chat.'));
+      if (!before && !r.chats.length) list.append(h('p', { class: 'muted empty' }, (q.value || filterQuery()) ? 'No sessions match your search.' : view === 'trash' ? 'Trash is empty.' : view === 'archived' ? 'No archived sessions.' : 'No sessions yet — start one from Chat.'));
       for (const c of r.chats) {
         const g = view === 'trash' ? null : dayGroup(c.updated_at);
         if (g && g !== lastGroup) { list.append(h('div', { class: 'date-group' }, g)); lastGroup = g; }
@@ -53,10 +61,11 @@ export async function historyPage({ focusSearch = false } = {}) {
   };
   const reload = () => { token++; before = null; more = true; loading = false; lastGroup = null; loadMore(); };
   for (const [k, label] of [['active', 'Recent'], ['tasks', 'Background tasks'], ['archived', 'Archived'], ['trash', 'Trash']]) {
-    tabs.append(h('button', { role: 'tab', 'aria-selected': String(k === view), onclick: (e) => { view = k; for (const b of tabs.children) b.setAttribute('aria-selected', String(b === e.currentTarget)); q.classList.toggle('hidden', k === 'tasks'); reload(); } }, label));
+    tabs.append(h('button', { role: 'tab', 'aria-selected': String(k === view), onclick: (e) => { view = k; for (const b of tabs.children) b.setAttribute('aria-selected', String(b === e.currentTarget)); q.classList.toggle('hidden', k === 'tasks'); filters.classList.toggle('hidden', k === 'tasks'); reload(); } }, label));
   }
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(reload, 250); });
-  setMain(h('div', { class: 'page' }, pageHead('History', 'Your sessions, background tasks and archive.'), q, tabs, list, sentinel));
+  for (const f of [fDays, fModel, fTitles]) f.addEventListener('change', reload);
+  setMain(h('div', { class: 'page' }, pageHead('History', 'Your sessions, background tasks and archive.'), q, filters, tabs, list, sentinel));
   new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) loadMore(); }, { root: document.getElementById('main'), rootMargin: '300px' }).observe(sentinel);
   loadMore();
   if (focusSearch) setTimeout(() => q.focus(), 50);

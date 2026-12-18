@@ -102,7 +102,15 @@ export function registerChatRoutes(r) {
       if (!await one('SELECT id FROM work_sessions WHERE id = ? AND user_id = ?', sessionId, u.id)) throw notFound('Session not found');
       where.push('c.session_id = ?'); args.push(sessionId);
     } else where.push('c.session_id IS NULL');
-    if (q) {
+    // Advanced search filters: ?model=<id>, ?days=<1..3650> (updated within), ?in=titles (titles only, fast).
+    const modelF = url.searchParams.get('model');
+    if (modelF) { where.push('c.model_id = ?'); args.push(modelF.slice(0, 80)); }
+    const days = parseInt(url.searchParams.get('days') || '', 10);
+    if (days > 0) { where.push('c.updated_at >= ?'); args.push(now() - Math.min(days, 3650) * 86_400_000); }
+    if (q && url.searchParams.get('in') === 'titles') {
+      where.push('c.title LIKE ? ESCAPE \'\\\'');
+      args.push('%' + q.replace(/[\\%_]/g, (x) => '\\' + x) + '%');
+    } else if (q) {
       where.push('(c.title LIKE ? ESCAPE \'\\\' OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id AND m.content LIKE ? ESCAPE \'\\\'))');
       const like = '%' + q.replace(/[\\%_]/g, (x) => '\\' + x) + '%';
       args.push(like, like);
