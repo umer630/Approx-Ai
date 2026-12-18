@@ -1165,6 +1165,9 @@ async function migrate(c) {
   await c.execute(`CREATE TABLE IF NOT EXISTS chat_summaries (chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, summary TEXT NOT NULL DEFAULT '', upto_created_at INTEGER,
     upto_count INTEGER NOT NULL DEFAULT 0, model_id TEXT, lease_until INTEGER, updated_at INTEGER NOT NULL)`);
+  // Approx Bot launch analytics: daily counts per event and platform only. No user id, IP or device detail is kept.
+  await c.execute(`CREATE TABLE IF NOT EXISTS approx_bot_events (day TEXT NOT NULL, event TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '',
+    count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, event, platform))`);
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

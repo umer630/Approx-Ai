@@ -52,6 +52,7 @@ import { registerCharacterRoutes } from './routes/characters.js';
 import { registerHelperRoutes } from './routes/helpers.js';
 import { registerSectionRoutes } from './routes/sections.js';
 import { registerSocialRoutes } from './routes/social.js';
+import { registerApproxBotRoutes } from './routes/approxbot.js';
 import { bindIdempotency, releaseIdempotency } from './quota.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
@@ -102,6 +103,7 @@ export function buildRouter() {
   registerHelperRoutes(r);
   registerSectionRoutes(r);
   registerSocialRoutes(r);
+  registerApproxBotRoutes(r);
   registerAccountRoutes(r);
   registerWorkspaceRoutes(r);
   registerDeveloperRoutes(r);
