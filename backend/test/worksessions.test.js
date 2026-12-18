@@ -229,3 +229,21 @@ test('Education: flashcards and a study plan that creates one dated assignment p
   assert.deepEqual(d.artifacts.map((x) => x.language).sort(), ['flashcards', 'study-plan']);
   assert.equal((await req('POST', `/api/work-sessions/${s.id}/flashcards`, { token: other.token, body: {} })).status, 404);
 });
+
+test('Education teacher tools: question paper with marking scheme and lesson plan, saved as session documents', async () => {
+  const s = (await req('POST', '/api/work-sessions', { token: u.token, body: { workspace: 'education', title: 'Chapter 6' } })).data.session;
+  const qp = await req('POST', `/api/work-sessions/${s.id}/question-paper`, { token: u.token, body: { total_marks: 20, minutes: 60, level: 'Grade 9' } });
+  assert.equal(qp.status, 201, JSON.stringify(qp.data));
+  assert.deepEqual([qp.data.paper.questions, qp.data.paper.total_marks, qp.data.paper.minutes], [3, 20, 60]);
+  const doc = (await req('GET', `/api/workspace/artifacts/${qp.data.paper.artifact_id}`, { token: u.token })).data.artifact;
+  assert.match(doc.content, /Total marks: 20/);
+  assert.match(doc.content, /# Marking scheme/);
+  const lp = await req('POST', `/api/work-sessions/${s.id}/lesson-plan`, { token: u.token, body: { minutes: 40 } });
+  assert.equal(lp.status, 201, JSON.stringify(lp.data));
+  assert.equal(lp.data.lesson.steps.length, 3);
+  const d = (await req('GET', `/api/work-sessions/${s.id}`, { token: u.token })).data.session;
+  assert.deepEqual(d.artifacts.map((x) => x.language).sort(), ['lesson-plan', 'question-paper']);
+  assert.equal((await req('POST', `/api/work-sessions/${s.id}/question-paper`, { token: other.token, body: {} })).status, 404, 'owner only');
+  const work = (await req('POST', '/api/work-sessions', { token: u.token, body: { workspace: 'work', title: 'Not school' } })).data.session;
+  assert.equal((await req('POST', `/api/work-sessions/${work.id}/lesson-plan`, { token: u.token, body: {} })).status, 400, 'education sessions only');
+});

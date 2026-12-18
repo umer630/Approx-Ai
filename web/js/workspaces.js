@@ -121,7 +121,7 @@ export async function sessionPage(id, tab) {
   setHeaderTitle(s.title);
   const pid = s.project?.id;
   const tabs = s.kind === 'code' ? ['Threads', 'Agent', 'Files', 'Changes', 'Branches', 'Run', 'Tasks', 'Logs']
-    : s.kind === 'education' ? ['Threads', 'Documents', 'Quiz', 'Flashcards', 'Plan', 'Assignments', 'Notes', 'Logs'] : ['Threads', 'Tasks', 'Files', 'Outputs', 'Logs'];
+    : s.kind === 'education' ? ['Threads', 'Documents', 'Quiz', 'Flashcards', 'Plan', 'Teacher', 'Assignments', 'Notes', 'Logs'] : ['Threads', 'Tasks', 'Files', 'Outputs', 'Logs'];
   const active = tabs.includes(tab) ? tab : 'Threads';
   const panel = h('div', { class: 'ws-panel' });
   const reload = (t = active) => go(`#/s/${id}/${t}`);
@@ -152,7 +152,7 @@ export async function sessionPage(id, tab) {
     Logs: () => [h('div', { class: 'list' }, s.logs.length ? s.logs.map((l) => h('div', { class: 'list-item' }, icon(l.status === 'ok' ? 'check' : 'flag'),
       h('div', { class: 'grow' }, h('div', { class: 'title' }, `${l.tool} · ${l.status}`), h('div', { class: 'sub' }, `${l.input} → ${l.output} · ${fmtTime(l.created_at)}`)))) : [empty('No tool runs yet.')])],
     Changes: () => changesPanel(pid, id, reload), Branches: () => branchPanel(pid, reload), Run: () => runPanel(pid, id, reload), Quiz: () => quizPanel(s),
-    Agent: () => agentPanel(s, pid, reload), Flashcards: () => flashcardsPanel(s), Plan: () => planPanel(s, reload),
+    Agent: () => agentPanel(s, pid, reload), Flashcards: () => flashcardsPanel(s), Plan: () => planPanel(s, reload), Teacher: () => teacherPanel(s, reload),
   };
   panel.append(...(await P[active]()).filter(Boolean));
 }
@@ -342,6 +342,37 @@ function planPanel(s, reload) {
       try { const r = await api(`/api/work-sessions/${s.id}/study-plan`, { method: 'POST', body: { days: Number(days.value) || 7 } }); toast(`${r.plan.assignments} daily assignments added`); reload('Assignments'); }
       catch (err) { msg.replaceChildren(errBox(err)); e.currentTarget.disabled = false; }
     } }, 'Create study plan')), msg];
+}
+
+// Teacher tools: a question paper with its marking scheme, and a lesson plan. Both come from the session's own
+// documents and are saved as editable documents in this session.
+function teacherPanel(s, reload) {
+  const level = h('input', { class: 'input', placeholder: 'Class or level (optional), e.g. Grade 9', maxlength: '80' });
+  const topic = h('input', { class: 'input', placeholder: 'Topic (optional)', maxlength: '300' });
+  const marks = h('input', { class: 'input', type: 'number', min: '5', max: '200', value: '50', 'aria-label': 'Total marks' });
+  const paperMin = h('input', { class: 'input', type: 'number', min: '10', max: '300', value: '90', 'aria-label': 'Paper minutes' });
+  const lessonMin = h('input', { class: 'input', type: 'number', min: '10', max: '240', value: '40', 'aria-label': 'Lesson minutes' });
+  const msg = h('div', {});
+  const runIt = async (e, path, body, done) => {
+    const btn = e.currentTarget; btn.disabled = true; msg.replaceChildren();
+    try { const r = await api(`/api/work-sessions/${s.id}/${path}`, { method: 'POST', body }); toast(done(r)); reload('Teacher'); }
+    catch (err) { msg.replaceChildren(errBox(err)); } finally { btn.disabled = false; }
+  };
+  const saved = s.artifacts.filter((a) => a.language === 'question-paper' || a.language === 'lesson-plan');
+  return [h('p', { class: 'muted small' }, 'Made only from the documents in this session. Each one is saved here as a document you can edit and export.'),
+    h('div', { class: 'row' }, level, topic),
+    section('Question paper'),
+    h('div', { class: 'row' }, h('label', { class: 'small muted' }, 'Marks ', marks), h('label', { class: 'small muted' }, 'Minutes ', paperMin),
+      h('button', { class: 'btn primary', onclick: (e) => runIt(e, 'question-paper', { total_marks: Number(marks.value) || 50, minutes: Number(paperMin.value) || 90, level: level.value.trim(), topic: topic.value.trim() },
+        (r) => `Question paper ready: ${r.paper.questions} questions, ${r.paper.total_marks} marks`) }, 'Create question paper')),
+    section('Lesson plan'),
+    h('div', { class: 'row' }, h('label', { class: 'small muted' }, 'Minutes ', lessonMin),
+      h('button', { class: 'btn primary', onclick: (e) => runIt(e, 'lesson-plan', { minutes: Number(lessonMin.value) || 40, level: level.value.trim(), topic: topic.value.trim() },
+        (r) => `Lesson plan ready: ${r.lesson.steps.length} steps`) }, 'Create lesson plan')),
+    msg,
+    saved.length ? section('Saved') : null,
+    saved.length ? h('div', { class: 'list' }, saved.map((a) => h('button', { class: 'list-item', onclick: () => go(`#/s/${s.id}/Documents`) },
+      icon('file'), h('span', { class: 'grow' }, a.title), h('span', { class: 'badge' }, a.language === 'lesson-plan' ? 'Lesson' : 'Paper')))) : null];
 }
 
 // ================================================================= navigation hub (API 1.10)

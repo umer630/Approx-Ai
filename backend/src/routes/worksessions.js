@@ -494,6 +494,7 @@ export function registerWorkSessionRoutes(r) {
   });
 
   // ---------------------------------------------------------------- education: flashcards + study plan
+  const KIND_LABEL = { flashcards: 'set of flashcards', study_plan: 'study plan', question_paper: 'question paper', lesson_plan: 'lesson plan' };
   async function generate(u, s, kind, protocol, text, b, ctx) {
     const topic = str(b.topic, 'topic', { max: 300, required: false }) || 'the whole material';
     const ctxText = await sessionContext(u.id, s.id, topic, selectPassages);
@@ -507,10 +508,86 @@ export function registerWorkSessionRoutes(r) {
     } catch {
       await run("UPDATE agent_runs SET status = 'failed', output = ?, finished_at = ? WHERE id = ?", String(out?.text || '').slice(0, 8000), ts(), runId);
       await logTool(u, s, `${kind}_generator`, topic, out?.text || 'no output', 'error', { agent_run_id: runId });
-      throw new HttpError(502, 'agent_bad_output', `The model did not return valid ${kind === 'flashcards' ? 'flashcards' : 'study plan'}. Try again.`);
+      throw new HttpError(502, 'agent_bad_output', `The model did not return a valid ${KIND_LABEL[kind] || kind}. Try again.`);
     }
     return { parsed, runId, out, topic };
   }
+
+  // Teacher tools: a question paper with a marking scheme, and a lesson plan, both from the session material only.
+  // Each is saved as a versioned markdown artifact in the session (edit/export like any other document).
+  async function saveTeacherDoc(u, s, kindLang, title, md, runId, out, tool, topic, summary) {
+    const aid = newId('art_');
+    await tx(async () => {
+      await run("INSERT INTO artifacts (id,user_id,project_id,chat_id,session_id,title,kind,language,created_at,updated_at) VALUES (?,?,?,?,?,?,'markdown',?,?,?)", aid, u.id, s.project_id, null, s.id, title, kindLang, ts(), ts());
+      await run('INSERT INTO artifact_versions (artifact_id,version,content,note,created_at) VALUES (?,?,?,?,?)', aid, 1, md, 'generated', ts());
+    });
+    await run("UPDATE agent_runs SET status = 'completed', output = ?, model_id = ?, finished_at = ? WHERE id = ?", `artifact ${aid}`, out.route?.model?.id || null, ts(), runId);
+    await logTool(u, s, tool, topic, `${summary} → artifact ${aid}`, 'ok', { agent_run_id: runId });
+    return aid;
+  }
+  const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, max);
+
+  r.post('/api/work-sessions/:id/question-paper', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    const s = await ownSession(u.id, p.id);
+    if (s.kind !== 'education') throw bad('Question papers are made in Education sessions');
+    await rateLimit(`quiz:${u.id}`, 30, 3600_000);
+    const b = await readJson(req);
+    const total = Math.max(5, Math.min(200, Number(b.total_marks) || 50));
+    const minutes = Math.max(10, Math.min(300, Number(b.minutes) || 90));
+    const level = clean(b.level, 80) || 'the level of the material';
+    const { parsed, runId, out, topic } = await generate(u, s, 'question_paper',
+      `QUESTIONPAPER_JSON_PROTOCOL. Write an exam paper worth ${total} marks for ${minutes} minutes at ${level}, from ONLY the session material below. ` +
+      'Mix sections (for example short answer, long answer, multiple choice). Respond with ONLY a JSON object: {"title": string, "instructions": [string], ' +
+      '"sections": [{"name": string, "questions": [{"question": string, "marks": number, "answer": string}]}]}.',
+      `Make a ${total}-mark question paper.`, b, ctx);
+    const sections = (Array.isArray(parsed.sections) ? parsed.sections : []).map((sec) => ({ name: clean(sec?.name, 120) || 'Section',
+      questions: (Array.isArray(sec?.questions) ? sec.questions : []).filter((q) => q && typeof q.question === 'string' && q.question.trim())
+        .slice(0, 40).map((q) => ({ question: clean(q.question, 2000), marks: Math.max(1, Math.min(100, Math.round(Number(q.marks) || 1))), answer: clean(q.answer, 3000) })) }))
+      .filter((sec) => sec.questions.length).slice(0, 8);
+    if (!sections.length) throw new HttpError(502, 'agent_bad_output', 'The model did not return a question paper. Try again.');
+    const marks = sections.reduce((n, sec) => n + sec.questions.reduce((m, q) => m + q.marks, 0), 0);
+    const title = clean(parsed.title, 150) || `Question paper: ${topic}`;
+    const instructions = (Array.isArray(parsed.instructions) ? parsed.instructions : []).map((x) => clean(x, 300)).filter(Boolean).slice(0, 10);
+    let n = 0;
+    const paper = sections.map((sec) => `## ${sec.name}\n\n` + sec.questions.map((q) => `${++n}. ${q.question} **(${q.marks} marks)**`).join('\n\n')).join('\n\n');
+    n = 0;
+    const key = sections.map((sec) => `### ${sec.name}\n\n` + sec.questions.map((q) => `${++n}. ${q.answer || 'No answer given.'}`).join('\n\n')).join('\n\n');
+    const md = `# ${title}\n\nTime: ${minutes} minutes · Total marks: ${marks}\n\n` + (instructions.length ? `${instructions.map((x) => `- ${x}`).join('\n')}\n\n` : '') +
+      `${paper}\n\n---\n\n# Marking scheme\n\n${key}\n`;
+    const aid = await saveTeacherDoc(u, s, 'question-paper', title, md, runId, out, 'question_paper_generator', topic, `${n} questions, ${marks} marks`);
+    await notify(u.id, { kind: 'task', title: 'Question paper ready', body: `${s.title}: ${n} questions, ${marks} marks`, link: `#/s/${s.id}/Teacher` });
+    sendJson(res, 201, { paper: { artifact_id: aid, title, minutes, total_marks: marks, requested_marks: total, questions: n, sections: sections.map((x) => ({ name: x.name, questions: x.questions.length })) } });
+  });
+
+  r.post('/api/work-sessions/:id/lesson-plan', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    const s = await ownSession(u.id, p.id);
+    if (s.kind !== 'education') throw bad('Lesson plans are made in Education sessions');
+    await rateLimit(`quiz:${u.id}`, 30, 3600_000);
+    const b = await readJson(req);
+    const minutes = Math.max(10, Math.min(240, Number(b.minutes) || 40));
+    const level = clean(b.level, 80) || 'the level of the material';
+    const { parsed, runId, out, topic } = await generate(u, s, 'lesson_plan',
+      `LESSONPLAN_JSON_PROTOCOL. Plan one ${minutes}-minute lesson at ${level} from ONLY the session material below. Respond with ONLY a JSON object: ` +
+      '{"title": string, "objectives": [string], "materials": [string], "steps": [{"minutes": number, "activity": string}], "check": [string], "homework": string}.',
+      `Make a ${minutes}-minute lesson plan.`, b, ctx);
+    const list = (v, k, max) => (Array.isArray(v) ? v : []).map((x) => clean(x, max)).filter(Boolean).slice(0, k);
+    const steps = (Array.isArray(parsed.steps) ? parsed.steps : []).filter((x) => x && typeof x.activity === 'string' && x.activity.trim())
+      .slice(0, 15).map((x) => ({ minutes: Math.max(1, Math.min(240, Math.round(Number(x.minutes) || 5))), activity: clean(x.activity, 1000) }));
+    const objectives = list(parsed.objectives, 8, 300);
+    if (!steps.length || !objectives.length) throw new HttpError(502, 'agent_bad_output', 'The model did not return a lesson plan. Try again.');
+    const title = clean(parsed.title, 150) || `Lesson: ${topic}`;
+    const materials = list(parsed.materials, 10, 200); const check = list(parsed.check, 8, 300); const homework = clean(parsed.homework, 1000);
+    const md = `# ${title}\n\nLength: ${minutes} minutes\n\n## Objectives\n${objectives.map((x) => `- ${x}`).join('\n')}\n\n` +
+      (materials.length ? `## Materials\n${materials.map((x) => `- ${x}`).join('\n')}\n\n` : '') +
+      `## Lesson steps\n${steps.map((x, i) => `${i + 1}. (${x.minutes} min) ${x.activity}`).join('\n')}\n\n` +
+      (check.length ? `## Check for understanding\n${check.map((x) => `- ${x}`).join('\n')}\n\n` : '') + (homework ? `## Homework\n${homework}\n` : '');
+    const aid = await saveTeacherDoc(u, s, 'lesson-plan', title, md, runId, out, 'lesson_plan_generator', topic, `${steps.length} steps`);
+    sendJson(res, 201, { lesson: { artifact_id: aid, title, minutes, objectives, steps } });
+  });
 
   r.post('/api/work-sessions/:id/flashcards', async (req, res, ctx, p) => {
     const u = requireUser(ctx);
