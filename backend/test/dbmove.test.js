@@ -45,6 +45,32 @@ test('create tables, copy every row, add indexes; counts match and a second pass
   let r; next = {};
   do { r = (await move({ action: 'copy', ...next })).data; next = r.next || {}; } while (!r.done);
   assert.equal((await move({ action: 'status' })).data.matched, true);
+  // Row-by-row check passes on an exact copy, then catches a changed row and a missing row by key.
+  const runVerify = async () => { let v, n = {}, problems = 0, checked = 0; const miss = [], diff = [];
+    do { v = (await move({ action: 'verify', batch: 9, ...n })).data; n = v.next || {}; problems += v.problems; checked += v.checked; miss.push(...v.missing); diff.push(...v.mismatched); } while (!v.done);
+    return { problems, checked, miss, diff }; };
+  const ok = await runVerify();
+  assert.equal(ok.problems, 0, JSON.stringify(ok)); assert.ok(ok.checked >= after.source_rows - 50);
+  const dst0 = createClient({ url: process.env.TURSO_DATABASE_URL, intMode: 'number' });
+  const two = (await dst0.execute('SELECT id FROM users ORDER BY id LIMIT 2')).rows;
+  await dst0.execute({ sql: "UPDATE users SET email = 'changed@example.com' WHERE id = ?", args: [two[0].id] });
+  await dst0.execute({ sql: 'DELETE FROM users WHERE id = ?', args: [two[1].id] });
+  const bad = await runVerify();
+  // The deleted user takes its own rows with it (foreign keys), and each one is reported as missing.
+  assert.deepEqual(bad.diff.map((x) => [x.table, x.key[0]]), [['users', two[0].id]]);
+  assert.deepEqual(bad.miss.filter((x) => x.table === 'users').map((x) => x.key[0]), [two[1].id]);
+  assert.ok(bad.miss.some((x) => x.table === 'settings'));
+  assert.equal(bad.problems, bad.diff.length + bad.miss.length);
+  assert.equal(JSON.stringify(bad).includes('changed@example.com'), false, 'no values in the report');
+  // After the switch, an "insert" pass adds only missing rows and never overwrites what the new database changed.
+  next = {}; do { r = (await move({ action: 'copy', mode: 'insert', ...next })).data; next = r.next || {}; } while (!r.done);
+  assert.equal((await dst0.execute({ sql: 'SELECT email FROM users WHERE id = ?', args: [two[0].id] })).rows[0].email, 'changed@example.com');
+  assert.equal((await dst0.execute({ sql: 'SELECT COUNT(*) n FROM users WHERE id = ?', args: [two[1].id] })).rows[0].n, 1);
+  // Before the switch, the default "update" pass puts changed rows back to the live values.
+  dst0.close();
+  next = {}; do { r = (await move({ action: 'copy', ...next })).data; next = r.next || {}; } while (!r.done);
+  assert.equal(r.skipped, 0);
+  { const f = await runVerify(); assert.equal(f.problems, 0, JSON.stringify(f)); }
   // Same user rows, byte for byte, in the new database.
   const dst = createClient({ url: process.env.TURSO_DATABASE_URL, intMode: 'number' });
   const a = await db.all('SELECT id, email FROM users ORDER BY id');

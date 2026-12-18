@@ -11,7 +11,7 @@ android/keystore/
 # build outputs
 android/build/
 dist/
-node_modules/
+node_modules
 training/outputs/
 training/data/processed/
 __pycache__/
