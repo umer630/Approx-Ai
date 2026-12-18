@@ -29,6 +29,8 @@ export const PREFS = {
   // Approx Bot launch popup: the id of the last announcement the person dismissed ('none' until then). A future major
   // release uses a new id (APPROX_BOT_ANNOUNCEMENT_ID), so it is shown once more and never again after that.
   approx_bot_seen: I('none'),
+  // The Approx Bot promotion card on the chat home screen; true once the person hides it.
+  approx_bot_promo_hidden: B(false),
   // Assistant character (Character Engine, characters.js): a built-in id or one of the person's own characters. Kept on
   // the server so every device shows the same character; an id that no longer resolves falls back to the main character.
   character_id: I('approx-proxi'),

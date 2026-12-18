@@ -422,7 +422,9 @@ function sessionRow(s, onPin) {
 /** Approx Code landing (reference screen 4): Devices (+ Add device), Sessions with filter, search and New session. */
 export async function codePage(filter = 'all') {
   setHeaderTitle('Code');
-  setHeaderActions(h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('clock')));
+  // IDE: the in-browser code editor for your Approx Code projects (files, edit, run, changes).
+  setHeaderActions(h('a', { class: 'btn sm ide-btn', href: '#/code', 'aria-label': 'Open the IDE', title: 'Open the code editor' }, icon('code'), 'IDE'),
+    h('a', { class: 'icon-btn', href: '#/sessions/code', 'aria-label': 'Session history', title: 'Session history' }, icon('clock')));
   const devices = h('div', { class: 'device-list' });
   const list = h('div', { class: 'session-list' }, skel(3));
   const pinned = h('div', { class: 'session-list pinned-list' });

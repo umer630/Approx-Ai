@@ -130,7 +130,10 @@ export function newDrawer() {
       h('a', { class: 'drawer-brand', href: '#/', onclick: () => { closeDrawer(); newChat(); } }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
       h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
     h('div', { class: 'sb-modes', role: 'group', 'aria-label': 'Workspace' }, modeBtn('#/', 'chat', 'Chat'), modeBtn('#/w/code', 'code', 'Code')),
-    h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); if (route().startsWith('#/w/code') || route().startsWith('#/code')) go('#/code/new'); else newChat(); } }, icon('plus'), 'New'),
+    h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); if (route().startsWith('#/w/code') || route().startsWith('#/code')) go('#/code/new'); else newChat(); } }, icon('plus'), 'New chat'),
+    // Main destinations: each keeps its own history (Chat history, Education, Approx Code sessions, Approx Work tasks).
+    h('nav', { class: 'sb-main', 'aria-label': 'Main' },
+      foot('#/history', 'clock', 'History'), foot('#/w/education', 'doc', 'Education'), foot('#/w/code', 'code', 'Approx Code'), foot('#/w/work', 'spark', 'Approx Work')),
     body,
     h('nav', { class: 'sb-foot', 'aria-label': 'More' },
       foot('#/projects', 'projects', 'Projects'), foot('#/library', 'layers', 'Library'), foot('#/explore', 'spark', 'Explore'), foot('#/history?search', 'search', 'Search'),

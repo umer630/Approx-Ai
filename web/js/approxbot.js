@@ -71,21 +71,23 @@ function remember(id) {
 export function showBotLaunch(id) {
   let done = false;
   const finish = (event, after) => { if (done) return; done = true; track(event); remember(id); dlg.close(); dlg.remove(); after?.(); };
-  const explore = h('button', { class: 'btn primary botpop-cta', type: 'button', onclick: () => finish('popup_explore', () => openBotLanding()) }, 'Explore Approx Bot', icon('arrowright'));
-  const later = h('button', { class: 'btn botpop-later', type: 'button', onclick: () => finish('popup_later') }, 'Maybe Later');
+  // Get: straight to the downloads (the in-app page). Explore: the owner's landing page when configured, else the same page.
+  const get = h('button', { class: 'btn primary botpop-cta', type: 'button', onclick: () => finish('popup_get', () => { location.hash = '#/approx-bot'; }) }, icon('download'), 'Get Approx Bot');
+  const explore = h('button', { class: 'btn botpop-explore', type: 'button', onclick: () => finish('popup_explore', () => openBotLanding()) }, 'Explore Approx Bot', icon('arrowright'));
+  const later = h('button', { class: 'btn ghost botpop-later', type: 'button', onclick: () => finish('popup_later') }, 'Maybe Later');
   const dlg = h('dialog', { class: 'botpop', 'aria-labelledby': 'botpop-title', 'aria-describedby': 'botpop-desc' },
     h('button', { class: 'icon-btn botpop-x', type: 'button', 'aria-label': 'Close', onclick: () => finish('popup_close') }, icon('close')),
     h('div', { class: 'botpop-art' }, botArt()),
     h('span', { class: 'botpop-tag' }, 'New'),
     h('h2', { id: 'botpop-title' }, '🚀 Approx Bot is LIVE!'),
-    h('p', { id: 'botpop-desc' }, 'Your AI assistant is now ready. Bring Approx Bot to your mobile and Windows device and experience a smarter way to work.'),
-    h('p', { class: 'botpop-sub' }, 'One assistant. Multiple devices. More possibilities.'),
-    h('div', { class: 'botpop-actions' }, explore, later));
+    h('p', { id: 'botpop-desc' }, 'Your AI assistant is ready. Take Approx Bot with you on your mobile and Windows device.'),
+    h('p', { class: 'botpop-sub' }, 'One Assistant. Multiple Devices. More Possibilities.'),
+    h('div', { class: 'botpop-actions' }, get, explore, later));
   // Esc closes it like "Maybe Later"; a click on the dimmed backdrop does nothing, so it is never closed by accident.
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); finish('popup_close'); });
   document.body.append(dlg);
   dlg.showModal();
-  explore.focus();
+  get.focus();
   track('popup_impression');
 }
 
@@ -95,9 +97,25 @@ export function botNavLink(cls, onAfter) {
   return h('a', { class: `${cls} bot-nav`, href: '#/approx-bot', 'data-route': '#/approx-bot', onclick: (e) => { e.preventDefault(); onAfter?.(); openBotLanding('nav_click'); } },
     icon('bot'), h('span', {}, 'Approx Bot'), h('span', { class: 'bot-new' }, 'New'));
 }
-/** A small, quiet chip on the chat home screen, under the greeting. */
+/** The Approx Bot promotion card on the chat home screen, under the greeting. It sits above the composer and never covers it;
+ *  "Hide" keeps it hidden for this account (Settings can show it again). */
 export function botHomeChip() {
-  return h('button', { class: 'bot-chip', type: 'button', onclick: () => openBotLanding('home_click') }, icon('bot'), h('span', {}, 'Approx Bot is live: get it on Android and Windows'), icon('arrowright'));
+  if (state.settings?.prefs?.approx_bot_promo_hidden) return null;
+  const card = h('section', { class: 'bot-promo', 'aria-label': 'Approx Bot' },
+    botArt('bot-promo-art'),
+    h('div', { class: 'bot-promo-body' },
+      h('div', { class: 'bot-promo-head' }, h('b', {}, 'Approx Bot'), h('span', { class: 'bot-new' }, 'New')),
+      h('p', { class: 'small' }, 'Your AI assistant on the go: chat, voice and quick tasks with your own Approx Bot account.'),
+      h('p', { class: 'small muted' }, 'Android · Windows')),
+    h('div', { class: 'bot-promo-actions' },
+      h('button', { class: 'btn primary sm', type: 'button', onclick: () => { track('promo_get'); location.hash = '#/approx-bot'; } }, icon('download'), 'Get Approx Bot'),
+      h('button', { class: 'btn ghost sm', type: 'button', onclick: () => openBotLanding('home_click') }, 'Learn more')),
+    h('button', { class: 'icon-btn sm bot-promo-x', type: 'button', 'aria-label': 'Hide Approx Bot card', onclick: () => {
+      track('promo_hide'); card.remove();
+      if (state.settings?.prefs) state.settings.prefs.approx_bot_promo_hidden = true;
+      api('/api/settings', { method: 'PATCH', body: { prefs: { approx_bot_promo_hidden: true } } }).catch(() => {});
+    } }, icon('close')));
+  return card;
 }
 
 // ---------------- landing page ----------------
@@ -124,6 +142,7 @@ function downloadCard(d) {
       h('ol', { class: 'bot-steps small' }, p.steps.map((x) => h('li', {}, x))),
       d.sha256 ? h('div', { class: 'small bot-sha' }, h('span', { class: 'muted' }, 'SHA-256: '), h('code', {}, d.sha256)) : null]
     : [h('button', { class: 'btn bot-dl', type: 'button', disabled: true, 'aria-disabled': 'true' }, icon('download'), p.button),
+      h('span', { class: 'bot-soon-badge' }, 'Coming Soon · Jald Aa Raha Hai'),
       h('p', { class: 'small muted bot-soon' }, `The ${p.name} ${p.file} is not available yet. It will appear here as soon as it is published.`)];
   if (!d.available) track('download_missing', d.platform);
   return h('section', { class: `bot-card bot-${d.platform}`, 'aria-labelledby': `bot-${d.platform}-h` },
@@ -139,7 +158,7 @@ export async function approxBotPage() {
     h('header', { class: 'bot-hero' }, botArt('bot-art big'),
       h('div', {}, h('span', { class: 'botpop-tag' }, 'New from Approx Technology'), h('h1', {}, 'Approx Bot'),
         h('p', { class: 'lead' }, 'Your AI assistant, now on your phone and your Windows computer.'),
-        h('p', { class: 'muted' }, 'One assistant. Multiple devices. More possibilities.'))),
+        h('p', { class: 'muted' }, 'One Assistant. Multiple Devices. More Possibilities.'))),
     h('div', { class: 'bot-grid' }, downloadCard(info.downloads.android), downloadCard(info.downloads.windows)),
     h('p', { class: 'small muted bot-note' }, 'Approx Bot is a separate app with its own account. Your Approx AI chats, files and settings stay in Approx AI and are not shared with it. Download only from the buttons on this page.'),
     info.landing_url ? h('p', { class: 'small' }, h('a', { href: info.landing_url, target: '_blank', rel: 'noopener noreferrer' }, 'More about Approx Bot')) : null));

@@ -602,6 +602,7 @@ const DRAWER_LINKS = [
 
 const TABS = [['#/', 'chat', 'Chat'], ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts']];
 let tabbarEl = null;
+const BOTTOM_TABS = false;
 /** Which bottom tab a route belongs to (null: the tab bar is hidden there). */
 function tabFor(route) {
   if (route === '#/' || route === '') return '#/';
@@ -623,7 +624,8 @@ function syncTabbar() {
   // In an open conversation the composer needs the room; the tabs return on the new-chat screen.
   // Settings → App → "Always full screen in chats": the tab bar also steps aside on the new-chat screen.
   const full = state.settings?.prefs?.full_screen_chats && (raw === '#/' || raw === '' || raw.startsWith('#/c'));
-  const t = full ? null : tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
+  // The bottom tab bar is switched off for good (the owner rejected bottom navigation); the sidebar carries every link.
+  const t = full || !BOTTOM_TABS ? null : tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
   tabbarEl.classList.toggle('hidden', !t);
   shellEl?.classList.toggle('has-tabbar', !!t);
   for (const a of tabbarEl.querySelectorAll('[data-tab]')) {
@@ -1964,8 +1966,7 @@ async function openPlusMenu(renderChips, ta, setTool) {
   if (state.chat?.session_id) await loadChatSessionKind(state.chat);
   // Approx Code threads get the compact "Add context" sheet; every other chat keeps "Add to session".
   if (isCodeChat()) openCodeContext({ renderChips, pickFiles, ACCEPT });
-  else openAddToSession({ renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary: () => addFromLibrary(renderChips) });
-  void ta;
+  else openAddToSession({ renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary: () => addFromLibrary(renderChips), ta });
 }
 /** True when the open chat is a thread of an Approx Code session (the session kind is looked up when the chat opens). */
 function isCodeChat() { return !!state.chat?.session_id && state.chatSessionKind?.id === state.chat.session_id && state.chatSessionKind.kind === 'code'; }

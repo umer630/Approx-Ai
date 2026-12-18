@@ -11,7 +11,7 @@ import { all, run } from '../db.js';
 import { readJson, sendJson, HttpError } from '../http.js';
 import { requireUser, requireRole, rateLimit } from '../security.js';
 
-export const BOT_EVENTS = ['popup_impression', 'popup_explore', 'popup_later', 'popup_close', 'nav_click', 'home_click', 'landing_view', 'download_click', 'download_missing'];
+export const BOT_EVENTS = ['popup_impression', 'popup_get', 'popup_explore', 'popup_later', 'popup_close', 'nav_click', 'home_click', 'promo_get', 'promo_hide', 'landing_view', 'download_click', 'download_missing'];
 const PLATFORMS = ['', 'android', 'windows'];
 
 /** A configured link, only when it is an absolute https URL without credentials. */

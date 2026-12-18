@@ -8,6 +8,7 @@ import { api, upload, invalidate, cached } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, brandLogo, brandMark } from './ui.js';
 import { state, go } from './app.js';
 import { addDevice } from './workspaces.js';
+import { sourceUrl } from './links.js';
 
 const coarse = () => window.matchMedia('(pointer: coarse)').matches;
 const PERM = { manual: 'Ask first', automatic: 'Auto' };
@@ -39,7 +40,7 @@ function row({ ic, title, sub, right, onclick, id, aria, cls = '' }) {
 const group = (...rows) => h('div', { class: 'as-group' }, rows.filter(Boolean));
 
 export function openAddToSession(ctx) {
-  const { renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary } = ctx;
+  const { renderChips, setTool, pickFiles, ACCEPT, openModelPicker, modelLabel, modeLabel, addToProject, addFromLibrary, ta } = ctx;
   sheet('Add to session', (s, close) => {
     s.classList.add('as-sheet');
     const caps = state.settings?.prefs || {};
@@ -48,6 +49,8 @@ export function openAddToSession(ctx) {
       tile('camera', 'Camera', () => { close(); takePhoto(renderChips, pickFiles); }),
       tile('image', 'Photos', () => { close(); pickFiles('image/*', renderChips); }),
       tile('upload', 'Files', () => { close(); pickFiles(ACCEPT.file, renderChips); }),
+      // A web page as a source: added to the message and read with Research (the server fetches and reads it).
+      tile('globe', 'Link', () => { close(); addLinkSource(ta, setTool); }),
       // Voice input: the same recorder as the composer microphone (real recording → server transcription → text to edit).
       tile('mic', 'Voice', () => { close(); document.querySelector('.composer .mic')?.startDictation?.(); }));
 
@@ -115,6 +118,26 @@ export function openCodeContext(ctx) {
 }
 
 // ---------------- Memory: the real account setting and its real restrictions ----------------
+/** Ask for a web page, add it to the message as a source and switch Research on so the answer reads it. */
+function addLinkSource(ta, setTool) {
+  sheet('Add a link', (s, close) => {
+    const inp = h('input', { class: 'input', type: 'url', inputmode: 'url', placeholder: 'https://example.com/page', 'aria-label': 'Web page address', maxlength: '2000' });
+    const err = h('div', { class: 'small danger-text', role: 'alert' });
+    const ok = () => {
+      const url = sourceUrl(inp.value);
+      if (!url) { err.textContent = 'Enter a web address that starts with https:// or http://'; return; }
+      if (ta) { ta.value = `${ta.value.trim() ? `${ta.value.trim()}\n` : ''}Source: ${url}\n`; ta.dispatchEvent(new Event('input')); ta.focus(); }
+      if (state.settings?.prefs?.cap_research !== false) setTool?.('research');
+      close(); toast('Link added. Research is on, so the answer reads this page.');
+    };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+    s.append(h('div', { class: 'field' }, h('label', {}, 'Web page address'), inp), err,
+      h('p', { class: 'small muted' }, 'The page is opened and read when you send the message, with Research.'),
+      h('button', { class: 'btn primary block', type: 'button', onclick: ok }, 'Add link'));
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+
 function memoryRow() {
   const st = state.settings || {};
   const model = state.models?.find((m) => m.id === state.model);
