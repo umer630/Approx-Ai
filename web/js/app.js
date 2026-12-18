@@ -14,6 +14,7 @@ import { characterAvatar, characterEvent, startCharacterEngine, currentCharacter
 import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
+import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } from './sidebar.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -41,6 +42,8 @@ const routes = [
   [/^#\/research$/, () => shell(() => views.researchView(), { composer: false })],
   [/^#\/fab500x$/, () => shell(() => fab.projectsPage(), { composer: false })],
   [/^#\/fab500x\/(prj_\w+)$/, (m) => { shellEl = null; return fab.ideView(app, m[1]); }],
+  [/^#\/library(?:\/(artifacts))?$/, (m) => shell(() => libraryPage(m[1] || 'chats', pages, wsp), { composer: false })],
+  [/^#\/explore$/, () => shell(() => explorePage(), { composer: false })],
   [/^#\/history(\?search)?$/, (m) => shell(() => pages.historyPage({ focusSearch: !!m[1] }), { composer: false })],
   [/^#\/work$/, () => shell(() => wsp.workspaceHome('work', { extra: pages.workExtras() }), { composer: false })],
   [/^#\/files$/, () => shell(() => wsp.filesPage(), { composer: false })],
@@ -639,18 +642,8 @@ function buildShell() {
       h('a', { class: 'head-character', href: '#/settings/character', 'aria-label': 'Assistant character' }, characterAvatar({ size: 30 }))));
   recentEl = h('div', { class: 'drawer-recent', id: 'drawer-recent' });
   avatarEl = h('a', { class: 'drawer-avatar', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' }, avatarContent());
-  drawerEl = h('aside', { class: 'drawer', id: 'drawer', 'aria-label': 'Approx navigation' },
-    h('div', { class: 'drawer-head' }, h('a', { class: 'drawer-brand', href: '#/', onclick: () => newChat() }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
-      h('a', { class: 'icon-btn', href: '#/history?search', 'aria-label': 'Search', title: 'Search conversations' }, icon('search')),
-      h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
-    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]),
-      x[0] === '#/messages' ? h('span', { class: 'dm-badge hidden', id: 'dm-unread-badge' }) : null)),
-      // FAB 500X Code appears only for accounts holding the (server-checked) private grant.
-      fabWorkspace() ? h('a', { href: '#/fab500x', 'data-route': '#/fab500x', class: 'drawer-fab' }, icon('shield'), h('span', {}, 'FAB 500X Code')) : null),
-    h('hr', { class: 'drawer-sep' }),
-    h('div', { class: 'drawer-label' }, h('span', {}, 'Recents'), h('a', { href: '#/history', class: 'drawer-all' }, 'All')), recentEl,
-    h('div', { class: 'drawer-foot' }, avatarEl,
-      h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); newChat(); } }, icon('plus'), 'New session')));
+  drawerEl = h('aside', { class: 'drawer', id: 'drawer', 'aria-label': 'Approx navigation' });
+  fillDrawer();
   // Full-width sidebar on phones (reference screen 3): swipe left to close.
   let sx = null; let sy = null;
   drawerEl.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
@@ -666,16 +659,54 @@ function buildShell() {
   app.replaceChildren(shellEl);
   refreshRecent();
   refreshUnread();
+  // The new sidebar introduces itself once per account, with a way back to the classic one.
+  if (useNewSidebar() && state.settings?.prefs && !state.settings.prefs.layout_tour_seen) setTimeout(() => layoutTour({ onClassic: rebuildDrawer }), 600);
+}
+
+const useNewSidebar = () => (state.settings?.prefs?.ui_layout || 'new') !== 'classic';
+let sidebarRefresh = null;
+/** Sidebar content: the new layout (sidebar.js) or the classic one, chosen in Settings → App → Layout. */
+function fillDrawer() {
+  sidebarRefresh = null;
+  drawerEl.classList.toggle('drawer-new-layout', useNewSidebar());
+  if (useNewSidebar()) {
+    const sb = newDrawer();
+    sidebarRefresh = sb.refresh;
+    recentEl = null; avatarEl = sb.el.querySelector('.drawer-user .avatar');
+    drawerEl.replaceChildren(sb.el);
+    return;
+  }
+  recentEl = h('div', { class: 'drawer-recent', id: 'drawer-recent' });
+  avatarEl = h('a', { class: 'drawer-avatar', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' }, avatarContent());
+  drawerEl.replaceChildren(
+    h('div', { class: 'drawer-head' }, h('a', { class: 'drawer-brand', href: '#/', onclick: () => newChat() }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
+      h('a', { class: 'icon-btn', href: '#/history?search', 'aria-label': 'Search', title: 'Search conversations' }, icon('search')),
+      h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
+    h('nav', { class: 'drawer-nav' }, DRAWER_LINKS.map((x) => h('a', { href: x[0], 'data-route': x[0], class: 'drawer-link' }, icon(x[1]), h('span', {}, x[2]),
+      x[0] === '#/messages' ? h('span', { class: 'dm-badge hidden', id: 'dm-unread-badge' }) : null)),
+      // FAB 500X Code appears only for accounts holding the (server-checked) private grant.
+      fabWorkspace() ? h('a', { href: '#/fab500x', 'data-route': '#/fab500x', class: 'drawer-fab' }, icon('shield'), h('span', {}, 'FAB 500X Code')) : null),
+    h('hr', { class: 'drawer-sep' }),
+    h('div', { class: 'drawer-label' }, h('span', {}, 'Recents'), h('a', { href: '#/history', class: 'drawer-all' }, 'All')), recentEl,
+    h('div', { class: 'drawer-foot' }, avatarEl,
+      h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); newChat(); } }, icon('plus'), 'New session')));
+}
+/** Switch sidebar layout in place (Settings → App → Layout, or the welcome tour). */
+export function rebuildDrawer() { if (!drawerEl) return; fillDrawer(); refreshRecent(true); syncDrawerActive(); }
+function syncDrawerActive() {
+  if (!shellEl) return;
+  const route = location.hash.startsWith('#/c/') || !location.hash || location.hash === '#/' ? '#/' : location.hash;
+  for (const a of shellEl.querySelectorAll('[data-route]')) {
+    const r = a.getAttribute('data-route');
+    a.classList.toggle('active', r === '#/' ? route === '#/' : route.startsWith(r.replace(/\?.*$/, '')));
+  }
 }
 
 function shell(renderMain, { composer = true } = {}) {
   if (!shellEl || !app.contains(shellEl)) buildShell();
   composerEl.classList.toggle('hidden', !composer);
   const route = location.hash.startsWith('#/c/') || !location.hash || location.hash === '#/' ? '#/' : location.hash;
-  for (const a of shellEl.querySelectorAll('[data-route]')) {
-    const r = a.getAttribute('data-route');
-    a.classList.toggle('active', r === '#/' ? route === '#/' : route.startsWith(r));
-  }
+  syncDrawerActive();
   shellEl.classList.toggle('is-chat', composer);
   syncTabbar();
   headActions.replaceChildren();
@@ -688,7 +719,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
@@ -760,6 +791,7 @@ export function closeDrawer() { shellEl?.classList.remove('drawer-open'); }
 
 /** Recent sessions in the drawer: real chats from the backend, cached (instant) and refreshed in the background. */
 export function refreshRecent(force = false) {
+  if (sidebarRefresh) { if (force) invalidate('/api/sidebar'); sidebarRefresh(); return; }
   if (!recentEl) return;
   if (force) invalidate('/api/recents');
   const LINK = { chat: (x) => `#/c/${x.id}`, artifact: (x) => `#/workspace/${x.id}`, scheduled: () => '#/scheduled' };
@@ -964,6 +996,7 @@ function openChatMenu() {
     s.append(h('div', { class: 'list' },
       item('info', 'Session details', () => sessionDetailsSheet(c)),
       item('pin', isPinned ? 'Unpin' : 'Pin', () => togglePin(c)),
+      item('folder', 'Move to section', () => openMoveToSection(c.id, () => refreshRecent(true))),
       item('gauge', 'Context and usage', () => contextUsageSheet(c)),
       item('file', 'Files in this chat', () => chatFilesSheet(c)),
       item('plus', 'New chat', () => newChat()),

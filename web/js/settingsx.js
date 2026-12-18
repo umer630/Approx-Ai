@@ -5,7 +5,7 @@ import { api, cached, invalidate, upload } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText, BRAND_LOGOS, brandLogo } from './ui.js';
 import { characterSettings } from './charactersettings.js';
 import { helpersSettings } from './helperssettings.js';
-import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak } from './app.js';
+import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak, rebuildDrawer } from './app.js';
 
 // ------------------------------------------------------------------ building blocks
 const label = (t) => h('div', { class: 'st-label' }, t);
@@ -81,6 +81,10 @@ export function settingsHome() {
   const tabRow = selectRow({ ic: 'tab', title: 'Default tab', value: p.default_tab || 'chat', chevron: 'chevron',
     options: [['chat', 'Chat'], ['projects', 'Projects'], ['code', 'Code'], ['artifacts', 'Artifacts']], onPick: (v) => savePrefs({ default_tab: v }) });
   stackValue(tabRow);
+  // Sidebar layout: the new one (sections, Library, Explore) or the classic one. Applied at once, no reload.
+  const layoutRow = selectRow({ ic: 'menu', title: 'Layout', value: p.ui_layout || 'new', chevron: 'chevron', options: [['new', 'New sidebar'], ['classic', 'Classic sidebar']],
+    onPick: async (v) => { await savePrefs({ ui_layout: v, layout_tour_seen: true }); rebuildDrawer(); } });
+  stackValue(layoutRow);
   const fontRow = selectRow({ ic: 'typeT', title: 'Font style', value: p.font_style || 'default', chevron: 'chevron', options: [['default', 'Default'], ['system', 'System']], onPick: (v) => savePrefs({ font_style: v }) });
   stackValue(fontRow);
   const theme = state.settings?.theme || 'light';
@@ -104,7 +108,7 @@ export function settingsHome() {
     label('App'),
     group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
       row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'bot', title: 'Helpers', sub: 'Approx Bot tasks waiting for your approval', href: '#/settings/helpers' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
-      tabRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
+      layoutRow, tabRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
       row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
     label('Agents'),
     group(row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' })),
