@@ -41,6 +41,7 @@ import { registerMeetBotRoutes } from './routes/meetbot.js';
 import { registerMaintenanceRoutes } from './routes/maintenance.js';
 import { registerLoadtestRoutes } from './routes/loadtest.js';
 import { registerHealthRoutes } from './routes/health.js';
+import { registerDbMoveRoutes } from './routes/dbmove.js';
 import { registerIncidentRoutes } from './routes/incidents.js';
 import { registerFeatureRoutes } from './routes/features.js';
 import { registerVoiceRoutes } from './routes/voice.js';
@@ -99,6 +100,7 @@ export function buildRouter() {
   registerAdminPanelRoutes(r);
   registerAdminRoutes(r);
   registerPlatformRoutes(r);
+  registerDbMoveRoutes(r);
   return r;
 }
 

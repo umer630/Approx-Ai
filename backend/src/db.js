@@ -1122,7 +1122,11 @@ let _initPromise;
 let _local = false;
 function rawClient() {
   if (_client) return _client;
-  let url = process.env.APPROX_DB_URL;
+  // APPROX_DB_PRIMARY=turso moves the app onto the Vercel Turso integration's database (TURSO_DATABASE_URL), after the
+  // one-time copy in routes/dbmove.js. The old APPROX_DB_URL stays set, untouched, as the backup and rollback.
+  const useTurso = process.env.APPROX_DB_PRIMARY === 'turso' && !!process.env.TURSO_DATABASE_URL;
+  let url = useTurso ? process.env.TURSO_DATABASE_URL : process.env.APPROX_DB_URL;
+  const authToken = (useTurso ? process.env.TURSO_AUTH_TOKEN : process.env.APPROX_DB_AUTH_TOKEN) || undefined;
   // APPROX_TEST_EPHEMERAL_DB lets the serverless test suite run against a scratch file; it is ignored in production.
   const testHatch = process.env.APPROX_TEST_EPHEMERAL_DB === '1' && config.env !== 'production' && url?.startsWith('file:');
   if (config.serverless && !testHatch && (!url || url.startsWith('file:'))) {
@@ -1138,7 +1142,7 @@ function rawClient() {
   // Local file: in-process writes are serialized by `localLock` below; `timeout` only guards against another
   // process (e.g. the operator CLI) holding the file lock. Remote libsql:// (Turso) handles concurrency itself.
   _local = url.startsWith('file:');
-  _client = createClient({ url, authToken: process.env.APPROX_DB_AUTH_TOKEN || undefined, intMode: 'number',
+  _client = createClient({ url, authToken, intMode: 'number',
     ...(_local ? { timeout: 15_000 } : {}) });
   return _client;
 }
