@@ -678,8 +678,10 @@ function tokenSheet(c, done) {
       try { const r = await api(`/api/connectors/${c.id}/token`, { method: 'POST', body: { fields } }); toast(`${c.name} connected${r.account_label ? ` — ${r.account_label}` : ''}`); close(); done(); }
       catch (e) { msg.replaceChildren(errLine(e)); btn.disabled = false; btn.textContent = 'Connect'; }
     } }, 'Connect');
-    s.append(h('ol', { class: 'small cx-steps' }, (c.setup?.steps || []).map((x) => h('li', {}, x))),
-      c.setup?.console ? h('a', { class: 'small', href: c.setup.console, target: '_blank', rel: 'noopener' }, `Open ${c.setup.provider}`) : null,
+    // A service with no sign-in app on this server connects with the person's own token: show how to make one.
+    const st = c.setup?.personal || c.setup || {};
+    s.append(h('ol', { class: 'small cx-steps' }, (st.steps || []).map((x) => h('li', {}, x))),
+      st.console ? h('a', { class: 'small', href: st.console, target: '_blank', rel: 'noopener' }, `Open ${c.setup?.provider || c.name}`) : null,
       ...inputs, msg, h('div', { class: 'row' }, btn),
       h('p', { class: 'muted small' }, 'Checked with the service before it is saved. Stored encrypted on the server; never shown again.'));
     inputs[0]?.focus();
@@ -742,7 +744,7 @@ async function connectorDetail() {
     ...(c.includes ? [label('Included apps — one sign-in'), h('ul', { class: 'cx-access cx-includes' }, c.includes.map((a) => h('li', {}, a)))] : []),
     label('What Approx can access'),
     h('ul', { class: 'cx-access' }, (c.access.length ? c.access : ['See the permissions below']).map((a) => h('li', {}, a))),
-    c.auth === 'token' ? h('p', { class: 'st-help' }, `Connects with a credential you create at ${c.name} (no sign-in page). Approx checks it with ${c.name} before saving it.`)
+    c.auth === 'token' ? h('p', { class: 'st-help' }, c.setup?.personal ? `Connects with your own ${c.setup.personal.label.toLowerCase()} from ${c.name}. Approx checks it with ${c.name} before saving it, and stores it encrypted.` : `Connects with a credential you create at ${c.name} (no sign-in page). Approx checks it with ${c.name} before saving it.`)
       : h('details', { class: 'cx-scopes' }, h('summary', {}, 'Exact permissions requested'), h('code', {}, c.scopes_granted && c.scopes_granted !== 'token' ? c.scopes_granted : c.scopes_requested.length ? c.scopes_requested.join(' ') : 'Chosen in the service’s app settings (see What Approx can access)')),
     label('In conversations'),
     h('p', { class: 'st-help' }, linked ? `Turned on in ${c.chats} conversation${c.chats === 1 ? '' : 's'}. Connectors are off by default: turn one on in a conversation from + → Connectors.` : 'Once connected, turn it on in a conversation from + → Connectors. It is never used in conversations where it is off.'),

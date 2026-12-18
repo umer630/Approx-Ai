@@ -16,14 +16,14 @@ import { mcpServerTools, planAndExecute, resultsContext } from '../chattools.js'
 import { getModel } from '../models.js';
 import { upstreamFor, streamCompletion } from '../providers/index.js';
 import { BUILTIN_TOOLS } from '../connectors.js';
-import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, customAuthHeaders, redirectUriFor, revokeGrant, connectorAccessToken } from '../connectors.js';
+import { CONNECTORS, SETUP, connectorDef, oauthApp, encryptionReady, seal, unseal, assertSafeUrl, mcpTools, mcpCall, customHeaders, customAuthHeaders, redirectUriFor, revokeGrant, connectorAccessToken, usesToken, personalMode, credentialFields } from '../connectors.js';
 
 const b64url = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 /** A provider error code, reduced to a safe token for a URL / log line ("invalid_client"); anything else → null. */
 const oauthReason = (x) => (typeof x === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(x) ? x.toLowerCase() : null);
 
-const tokenMode = (def) => def?.mode === 'token';
-const fieldsOf = (def) => (def.fields || []).map(({ name, label, secret, pattern }) => ({ name, label, secret: !!secret, pattern }));
+const tokenMode = (def) => usesToken(def);
+const fieldsOf = (def) => credentialFields(def).map(({ name, label, secret, pattern }) => ({ name, label, secret: !!secret, pattern }));
 
 
 // Production self-test (no sign-in): a REAL public MCP server (default: DeepWiki, no authentication) — tool discovery,
@@ -192,7 +192,7 @@ export function registerConnectorRoutes(r) {
           token_expires_at: acc?.expires_at ?? null, refreshable: acc ? !!acc.refreshable : null,
           last_checked_at: acc?.last_checked_at ?? null, last_ok_at: acc?.last_ok_at ?? null, last_error: acc?.last_error || null, chats: chats.get(c.id) || 0,
           tools: (BUILTIN_TOOLS[c.id] || []).map((t) => ({ name: t.name, description: t.description, write: !!t.write, default_level: t.write ? 'ask' : 'always' })),
-          setup: { ...SETUP[c.env], redirect_uri: redirectUriFor(c, config.publicUrl), missing: [!oauthApp(c) ? SETUP[c.env].env.slice(0, 2).join(' / ') : null, !ready ? 'APPROX_CONNECTOR_KEY' : null].filter(Boolean) } };
+          setup: { ...SETUP[c.env], ...(personalMode(c) ? { personal: { label: c.personal.label, console: c.personal.url, steps: c.personal.steps } } : {}), redirect_uri: redirectUriFor(c, config.publicUrl), missing: [!oauthApp(c) ? SETUP[c.env].env.slice(0, 2).join(' / ') : null, !ready ? 'APPROX_CONNECTOR_KEY' : null].filter(Boolean) } };
       }),
       custom: (await all('SELECT id, name, url, auth_mode, tools, created_at, registry_name FROM custom_connectors WHERE user_id = ? ORDER BY created_at', u.id))
         .map((c) => ({ id: c.id, name: c.name, host: new URL(c.url).host, auth_mode: c.auth_mode, registry_name: c.registry_name || null, tools: JSON.parse(c.tools || '[]').map((t) => ({ ...t, default_level: 'ask' })), created_at: c.created_at, chats: chats.get(`mcp:${c.id}`) || 0 })),
@@ -285,12 +285,13 @@ export function registerConnectorRoutes(r) {
     if (!encryptionReady()) throw new HttpError(503, 'connector_needs_setup', 'Connections are not set up on this server yet (APPROX_CONNECTOR_KEY).');
     const b = await readJson(req);
     const vals = {};
-    for (const f of def.fields) {
+    const fields = credentialFields(def);
+    for (const f of fields) {
       const v = String(b.fields?.[f.name] ?? '').trim();
       if (!new RegExp(f.pattern).test(v)) throw bad(`That ${f.label.replace(/\s*\(.*\)$/, '').toLowerCase()} does not look right`);
       vals[f.name] = v;
     }
-    const stored = def.fields.length === 1 && def.fields[0].name === 'token' ? vals.token : JSON.stringify(vals);
+    const stored = fields.length === 1 && fields[0].name === 'token' ? vals.token : JSON.stringify(vals);
     const t = await testRequest(def, oauthApp(def), stored);
     if (!t.ok) {
       const reason = oauthReason(t.error) || `http_${t.status}`;

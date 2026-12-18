@@ -17,6 +17,9 @@ export function cred(stored) {
 /** Authorization headers for a stored token (Bearer unless the connector defines its own scheme). */
 export function authHeaders(def, token) {
   if (def.authHeaders) return def.authHeaders(token);
+  // A personal key whose service wants it bare (Linear's lin_api_ keys) even though its sign-in tokens use Bearer.
+  const p = def.personal;
+  if (p?.prefix && typeof token === 'string' && token.startsWith(p.prefix)) return { authorization: `${p.scheme ?? 'Bearer'}${p.scheme === '' ? '' : ' '}${token}` };
   return { authorization: `${def.authScheme ?? 'Bearer'}${def.authScheme === '' ? '' : ' '}${token}` };
 }
 

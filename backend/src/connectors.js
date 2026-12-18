@@ -55,6 +55,30 @@ Object.assign(connectorDefRaw('google-drive'), { probes: [GPROBE.drive] }); Obje
 Object.assign(connectorDefRaw('google-calendar'), { probes: [GPROBE.calendar] }); Object.assign(connectorDefRaw('google-meet'), { probes: [GPROBE.meet] });
 function connectorDefRaw(id) { return CONNECTORS.find((c) => c.id === id); }
 Object.assign(SETUP, SETUP2);
+// Personal tokens: used only while the server has no sign-in app for the service (see oauthApp). Each is the service's
+// own token format; Approx checks it with a real request before saving it.
+const PERSONAL = {
+  github: { label: 'Personal access token', pattern: '^(gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{50,255})$', url: 'https://github.com/settings/personal-access-tokens/new',
+    steps: ['On GitHub open Settings, Developer settings, Personal access tokens, Fine-grained tokens.', 'Choose the repositories and give read access to Contents, Issues and Pull requests. Add write access only if you want Approx to make changes.', 'Copy the token and paste it here.'] },
+  gitlab: { label: 'Personal access token', pattern: '^glpat-[A-Za-z0-9_.-]{20,200}$', url: 'https://gitlab.com/-/user_settings/personal_access_tokens',
+    steps: ['In GitLab open Preferences, Access tokens, Add new token.', 'Tick read_api (or api if you want Approx to make changes).', 'Copy the token and paste it here.'] },
+  notion: { label: 'Internal integration secret', pattern: '^(secret_|ntn_)[A-Za-z0-9]{30,100}$', url: 'https://www.notion.so/profile/integrations',
+    steps: ['Create a new internal integration for your workspace.', 'Copy its Internal Integration Secret and paste it here.', 'In Notion, open each page Approx should see, then use the ... menu, Connections, and add the integration.'] },
+  airtable: { label: 'Personal access token', pattern: '^pat[A-Za-z0-9]{10,20}\\.[A-Za-z0-9]{40,80}$', url: 'https://airtable.com/create/tokens',
+    steps: ['Create a token with the scopes data.records:read and schema.bases:read (add data.records:write for changes).', 'Add the bases Approx may use.', 'Copy the token and paste it here.'] },
+  asana: { label: 'Personal access token', pattern: '^[0-9]/[0-9A-Za-z:/]{30,200}$', url: 'https://app.asana.com/0/my-apps',
+    steps: ['Open the Asana developer console and choose Create new token.', 'Copy the token and paste it here.'] },
+  hubspot: { label: 'Private app access token', pattern: '^pat-[a-z0-9]{2,5}-[A-Za-z0-9-]{30,80}$', url: 'https://developers.hubspot.com/docs/api/private-apps',
+    steps: ['In HubSpot open Settings, Integrations, Private apps, and create an app.', 'Give it read scopes for contacts, companies and deals.', 'Copy the access token and paste it here.'] },
+  clickup: { label: 'Personal API token', pattern: '^pk_[0-9]{3,20}_[A-Za-z0-9]{20,60}$', url: 'https://app.clickup.com/settings/apps',
+    steps: ['In ClickUp open Settings, Apps, and generate an API token.', 'Copy the token (it starts with pk_) and paste it here.'] },
+  monday: { label: 'Personal API token', pattern: '^eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}$', url: 'https://developer.monday.com/api-reference/docs/authentication',
+    steps: ['In monday.com open your avatar, Developers, My access tokens.', 'Copy the token and paste it here.'] },
+  linear: { label: 'Personal API key', pattern: '^lin_api_[A-Za-z0-9]{30,80}$', url: 'https://linear.app/settings/account/security', prefix: 'lin_api_', scheme: '',
+    steps: ['In Linear open Settings, Security and access, Personal API keys, and create a key.', 'Copy the key (it starts with lin_api_) and paste it here.'] },
+};
+for (const [id, p] of Object.entries(PERSONAL)) { const d = connectorDefRaw(id); if (d) d.personal = p; }
+
 export const connectorDef = (id) => CONNECTORS.find((c) => c.id === id) || null;
 /** Overridable per connector for tests / self-hosted providers: <PREFIX>_AUTHORIZE_URL, <PREFIX>_TOKEN_URL, <PREFIX>_TEST_URL. */
 /** Trims an env value and drops one pair of matching surrounding quotes (a common paste mistake in dashboards). */
@@ -66,6 +90,14 @@ export function oauthApp(def) {
   const e = process.env;
   // Token connectors (Telegram, Trello, Shopify) use a credential the person creates at the provider: no server app.
   if (def.mode === 'token') return { mode: 'token', clientId: null, clientSecret: null, authorize: null, token: null, test: e[`${def.env}_TEST_URL`] || def.test?.url || null, revoke: null };
+  const app = serverApp(def);
+  // No sign-in app on this server: services that also accept a personal token (GitHub, Notion, Linear…) connect with
+  // the person's own token instead. It is checked with the service before it shows as connected, and stored sealed.
+  if (!app && def.personal) return { mode: 'token', personal: true, clientId: null, clientSecret: null, authorize: null, token: null, test: e[`${def.env}_TEST_URL`] || def.test?.url || null, revoke: null };
+  return app;
+}
+function serverApp(def) {
+  const e = process.env;
   let id = cleanEnv(e[`${def.env}_CLIENT_ID`]); let secret = cleanEnv(e[`${def.env}_CLIENT_SECRET`]);
   // Google services also accept the standard GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET pair (the first ID when
   // GOOGLE_CLIENT_ID lists several sign-in clients). Both values stay on the server.
@@ -73,6 +105,14 @@ export function oauthApp(def) {
   if (!id || !secret) return null;
   return { clientId: id, clientSecret: secret, authorize: e[`${def.env}_AUTHORIZE_URL`] || def.authorize, token: e[`${def.env}_TOKEN_URL`] || def.token,
     test: e[`${def.env}_TEST_URL`] || def.test?.url, revoke: e[`${def.env}_REVOKE_URL`] || def.revoke || null };
+}
+/** True when this connector connects with a credential the person pastes (always, or because no sign-in app is set up). */
+export const personalMode = (def) => !!def?.personal && def.mode !== 'token' && !serverApp(def);
+export const usesToken = (def) => def?.mode === 'token' || personalMode(def);
+/** The credential fields the person fills in for a token connection. */
+export function credentialFields(def) {
+  if (def.mode === 'token') return def.fields || [];
+  return def.personal ? [{ name: 'token', label: def.personal.label, secret: true, pattern: def.personal.pattern }] : [];
 }
 /** Redirect URI registered with the provider. Google: GOOGLE_REDIRECT_URI when set (must match the console exactly). */
 export function redirectUriFor(def, publicUrl) {
