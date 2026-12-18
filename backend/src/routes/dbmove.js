@@ -106,7 +106,8 @@ async function copy(body) {
   const started = Date.now();
   let ti = Math.max(0, sTables.findIndex((t) => t.name === body.table));
   if (body.table && sTables[ti]?.name !== body.table) throw new HttpError(400, 'bad_table', 'Unknown table');
-  let after = Number(body.after) || 0; let copied = 0;
+  let after = Number(body.after) || 0; let copied = 0; let skipped = 0; const skippedAt = [];
+  const upsert = body.mode !== 'insert';
   while (ti < sTables.length && Date.now() - started < budgetMs) {
     const t = sTables[ti];
     const sql = noRowid(t)
@@ -119,16 +120,71 @@ async function copy(body) {
     // key decides duplicates, so a second (catch-up) pass skips rows already copied without clashing with new ones.
     const colList = cols.map(q).join(', ');
     const marks = new Array(cols.length).fill('?').join(', ');
-    const stmts = r.rows.map((row) => ({
-      sql: `INSERT OR IGNORE INTO ${q(t.name)} (${colList}) VALUES (${marks})`,
-      args: cols.map((c) => row[c] ?? null),
-    }));
-    await dst.batch(stmts, 'write');
+    // Only rows whose values really differ are updated, so append-only tables (audit log) are never touched.
+    // Before the switch (mode "update", the default) a row that changed in the live database since the last pass is
+    // updated in place by its primary key (no delete, so nothing cascades). After the switch (mode "insert") rows
+    // already in the new database are never overwritten: only rows still missing are added.
+    const pk = upsert ? await pkCols(src, t.name) : [];
+    const rest = cols.filter((c) => !pk.includes(c));
+    const sqlOne = pk.length
+      ? `INSERT INTO ${q(t.name)} (${colList}) VALUES (${marks}) ON CONFLICT(${pk.map(q).join(', ')}) DO ${rest.length ? `UPDATE SET ${rest.map((c) => `${q(c)} = excluded.${q(c)}`).join(', ')} WHERE ${rest.map((c) => `${q(c)} IS NOT excluded.${q(c)}`).join(' OR ')}` : 'NOTHING'}`
+      : `INSERT OR IGNORE INTO ${q(t.name)} (${colList}) VALUES (${marks})`;
+    const stmts = r.rows.map((row) => ({ sql: sqlOne, args: cols.map((c) => row[c] ?? null) }));
+    try { await dst.batch(stmts, 'write'); }
+    catch {
+      // One row clashed with another unique rule: write the rest one by one and count the rows left out.
+      for (const st of stmts) { try { await dst.execute(st); } catch (e) { if (process.env.APPROX_DB_MOVE_DEBUG) console.error(t.name, e.message); skipped++; if (skippedAt.length < 20) skippedAt.push(t.name); } }
+    }
     copied += r.rows.length;
     after = noRowid(t) ? after + r.rows.length : Number(r.rows[r.rows.length - 1].__rid);
   }
   const done = ti >= sTables.length;
-  return { copied, done, next: done ? null : { table: sTables[ti].name, after } };
+  return { copied, skipped, skipped_tables: [...new Set(skippedAt)], mode: upsert ? 'update' : 'insert', done, next: done ? null : { table: sTables[ti].name, after } };
+}
+
+// Row-by-row check: every source row must exist in the target with exactly the same values, matched by primary key.
+// Resumable like copy (table + after). Reports missing and mismatched keys (first 20 per call) without any values.
+const rowHash = (row, cols) => crypto.createHash('sha256').update(JSON.stringify(cols.map((c) => {
+  const v = row[c];
+  return v instanceof ArrayBuffer ? Buffer.from(v).toString('base64') : ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') : v ?? null;
+}))).digest('hex');
+async function pkCols(c, table) {
+  const info = (await c.execute(`PRAGMA table_info(${q(table)})`)).rows;
+  return info.filter((r) => Number(r.pk) > 0).sort((a, b) => Number(a.pk) - Number(b.pk)).map((r) => r.name);
+}
+async function verify(body) {
+  const src = source(), dst = target();
+  const sTables = (await objects(src)).filter(isTable);
+  const budgetMs = Math.min(Math.max(Number(body.budget_ms) || 40_000, 1_000), 45_000);
+  const limit = Math.min(Math.max(Number(body.batch) || 200, 10), 500);
+  const started = Date.now();
+  let ti = Math.max(0, sTables.findIndex((t) => t.name === body.table));
+  if (body.table && sTables[ti]?.name !== body.table) throw new HttpError(400, 'bad_table', 'Unknown table');
+  let after = Number(body.after) || 0;
+  let checked = 0; const missing = []; const mismatched = []; const noKey = []; let problems = 0;
+  while (ti < sTables.length && Date.now() - started < budgetMs) {
+    const t = sTables[ti];
+    const pk = await pkCols(src, t.name);
+    if (!pk.length || noRowid(t)) { if (after === 0) noKey.push(t.name); ti++; after = 0; continue; }   // counts only
+    const r = await src.execute({ sql: `SELECT rowid AS "__rid", * FROM ${q(t.name)} WHERE rowid > ? ORDER BY rowid LIMIT ${limit}`, args: [after] });
+    if (!r.rows.length) { ti++; after = 0; continue; }
+    const cols = r.columns.filter((c) => c !== '__rid');
+    const where = pk.length === 1 ? `${q(pk[0])} IN (${r.rows.map(() => '?').join(',')})`
+      : r.rows.map(() => `(${pk.map((k) => `${q(k)} = ?`).join(' AND ')})`).join(' OR ');
+    const args = r.rows.flatMap((row) => pk.map((k) => row[k]));
+    const d = await dst.execute({ sql: `SELECT ${cols.map(q).join(', ')} FROM ${q(t.name)} WHERE ${where}`, args });
+    const key = (row) => JSON.stringify(pk.map((k) => row[k]));
+    const theirs = new Map(d.rows.map((row) => [key(row), rowHash(row, cols)]));
+    for (const row of r.rows) {
+      const h = theirs.get(key(row));
+      if (h === undefined) { problems++; if (missing.length < 20) missing.push({ table: t.name, key: pk.map((k) => row[k]) }); }
+      else if (h !== rowHash(row, cols)) { problems++; if (mismatched.length < 20) mismatched.push({ table: t.name, key: pk.map((k) => row[k]) }); }
+    }
+    checked += r.rows.length;
+    after = Number(r.rows[r.rows.length - 1].__rid);
+  }
+  const done = ti >= sTables.length;
+  return { checked, problems, missing, mismatched, counts_only_tables: noKey, done, next: done ? null : { table: sTables[ti].name, after } };
 }
 
 async function handle(res, body) {
@@ -139,7 +195,8 @@ async function handle(res, body) {
   else if (action === 'create_tables') out = await createTables();
   else if (action === 'copy') out = await copy(body);
   else if (action === 'finish') out = await finish();
-  else throw new HttpError(400, 'bad_action', 'action must be status, create_tables, copy or finish');
+  else if (action === 'verify') out = await verify(body);
+  else throw new HttpError(400, 'bad_action', 'action must be status, create_tables, copy, verify or finish');
   sendJson(res, 200, out);
 }
 
@@ -152,6 +209,6 @@ export function registerDbMoveRoutes(r) {
   r.get('/api/ops/db-move', async (req, res, ctx, params, url) => {
     checkToken(req, url);
     const p = url.searchParams;
-    await handle(res, { action: p.get('action'), table: p.get('table') || undefined, after: p.get('after'), batch: p.get('batch'), budget_ms: p.get('budget_ms') });
+    await handle(res, { action: p.get('action'), table: p.get('table') || undefined, after: p.get('after'), batch: p.get('batch'), budget_ms: p.get('budget_ms'), mode: p.get('mode') || undefined });
   });
 }
