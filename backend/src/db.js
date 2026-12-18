@@ -1141,6 +1141,18 @@ async function migrate(c) {
   await c.execute(`CREATE TABLE IF NOT EXISTS helper_task_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES helper_tasks(id) ON DELETE CASCADE,
     at INTEGER NOT NULL, actor TEXT NOT NULL, level TEXT NOT NULL, message TEXT NOT NULL)`);
   await c.execute('CREATE INDEX IF NOT EXISTS idx_helper_task_logs_task ON helper_task_logs(task_id, id)');
+  // Usage accuracy (quota.js, Dec 18): nullable columns only, so existing rows and readers are unchanged.
+  //  idem_key: a client retry with the same Idempotency-Key is counted once (unique per person when set);
+  //  served_model_id / tokens_in / tokens_out / status: what actually answered (a fallback model, the provider's token
+  //  counts) and whether it succeeded; chat_id: per-conversation usage.
+  for (const [col, ddl] of [['idem_key', 'idem_key TEXT'], ['served_model_id', 'served_model_id TEXT'], ['tokens_in', 'tokens_in INTEGER'],
+    ['tokens_out', 'tokens_out INTEGER'], ['status', 'status TEXT'], ['chat_id', 'chat_id TEXT']]) {
+    if (!(await hasColumn(c, 'usage_events', col))) await c.execute(`ALTER TABLE usage_events ADD COLUMN ${ddl}`);
+  }
+  await c.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_idem ON usage_events(user_id, idem_key) WHERE idem_key IS NOT NULL');
+  // Spending controls the person sets for themselves (requests per day / week, and a separate daily cap for Approx Bot).
+  await c.execute(`CREATE TABLE IF NOT EXISTS usage_controls (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    daily_limit INTEGER, weekly_limit INTEGER, bot_daily_limit INTEGER, updated_at INTEGER NOT NULL)`);
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

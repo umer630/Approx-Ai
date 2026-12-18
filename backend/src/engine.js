@@ -7,7 +7,7 @@ import { HttpError, forbidden, bad } from './http.js';
 import { route, identityPrompt, modeParams, recordModelFailure, fallbackModel, visionModel } from './models.js';
 import { catalogModel } from './catalog.js';
 import { servingVersion } from './providers/index.js';
-import { consumeQuota } from './quota.js';
+import { consumeQuota, recordUsageResult } from './quota.js';
 import { streamCompletion } from './providers/index.js';
 
 
@@ -190,7 +190,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     const vm = await visionModel(user);
     if (vm) { r = { ...r, model: vm, version: await servingVersion(vm), reason: `image attached — answered by ${vm.name} (image understanding)` }; await onRoute?.(r); }
   }
-  await consumeQuota(user, { source, modelId: r.model.id, mode: r.mode, requestId });
+  const usageId = await consumeQuota(user, { source, modelId: r.model.id, mode: r.mode, requestId, chatId: chat?.id || null });
   const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images, onSkills });
   let out;
   let started = false;
@@ -198,13 +198,13 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
   try {
     out = await streamCompletion({ model: r.model, mode: r.mode, version: r.version, messages, onDelta: tracked, signal });
   } catch (e) {
-    if (e?.name === 'AbortError' || signal?.aborted) throw e;
+    if (e?.name === 'AbortError' || signal?.aborted) { await recordUsageResult(usageId, { servedModelId: r.model.id, usage: null, status: 'aborted' }); throw e; }
     await recordModelFailure(user.id, r.model.id, e, source);
     // Provider failure (unreachable, 5xx, timeout) BEFORE any text: the next healthy fallback answers now, in this
     // request — the person never waits for a model that is not answering. Errors after text has streamed are reported.
     const providerFailure = !e?.status || e.status >= 500;
     const fb = !started && providerFailure ? await fallbackModel().catch(() => null) : null;
-    if (!fb || fb.id === r.model.id) throw e;
+    if (!fb || fb.id === r.model.id) { await recordUsageResult(usageId, { servedModelId: r.model.id, usage: null, status: 'failed' }); throw e; }
     const r2 = { ...r, model: fb, version: await servingVersion(fb), reason: `${r.model.name} did not respond — answered by ${fb.name}` };
     await onRoute?.(r2);
     const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra, images });
@@ -212,10 +212,13 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
       out = await streamCompletion({ model: fb, mode: r.mode, version: r2.version, messages: messages2, onDelta: tracked, signal });
     } catch (e2) {
       if (e2?.name !== 'AbortError') await recordModelFailure(user.id, fb.id, e2, source);
+      await recordUsageResult(usageId, { servedModelId: fb.id, usage: null, status: e2?.name === 'AbortError' ? 'aborted' : 'failed' });
       throw e2;
     }
+    await recordUsageResult(usageId, { servedModelId: fb.id, usage: out.usage, status: 'ok' });
     return { route: r2, text: out.text, usage: out.usage, refused: false, attachments: meta, memorySaved };
   }
+  await recordUsageResult(usageId, { servedModelId: r.model.id, usage: out.usage, status: 'ok' });
   return { route: r, text: out.text, usage: out.usage, refused: false, attachments: meta, memorySaved };
 }
 

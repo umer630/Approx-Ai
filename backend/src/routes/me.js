@@ -3,7 +3,7 @@
 import { one, all, run, now, tx, audit } from '../db.js';
 import { readJson, sendJson, bad, notFound, newId, str, clientIp, HttpError } from '../http.js';
 import { requireUser, rateLimit } from '../security.js';
-import { usageSummary } from '../quota.js';
+import { usageSummary, usageControls } from '../quota.js';
 import { parseSkillMd, toSkillMd, MAX_BODY } from '../skills.js';
 import { securityHeaders } from '../http.js';
 
@@ -166,8 +166,46 @@ export function registerMeRoutes(r) {
     const counts = Object.fromEntries(daily.map((x) => [x.d, x.n]));
     const days = Array.from({ length: 14 }, (_, i) => { const d = Math.floor(start / day) + i; return { date: new Date(d * day).toISOString().slice(0, 10), requests: counts[d] || 0 }; });
     const totals = await one('SELECT COUNT(*) requests FROM usage_events WHERE user_id = ?', u.id);
+    const t = now(); const dayStart = Math.floor(t / day) * day; const weekStart = t - 7 * day;
+    const periods = await one('SELECT SUM(created_at >= ?) today, SUM(created_at >= ?) week FROM usage_events WHERE user_id = ?', dayStart, weekStart, u.id);
+    // Where each request came from: Approx AI itself, or Approx Bot through a Helper link (source approx-bot:<capability>).
+    const bySource = await all(`SELECT CASE WHEN source LIKE 'approx-bot:%' THEN 'approx-bot' ELSE 'approx-ai' END app, COUNT(*) requests
+      FROM usage_events WHERE user_id = ? AND created_at >= ? GROUP BY app ORDER BY requests DESC`, u.id, since);
+    // The model that actually answered (differs from the one asked for when a fallback served the request).
+    const byServed = await all(`SELECT COALESCE(served_model_id, model_id) model_id, COUNT(*) requests, COALESCE(SUM(tokens_in),0) tokens_in, COALESCE(SUM(tokens_out),0) tokens_out
+      FROM usage_events WHERE user_id = ? AND created_at >= ? GROUP BY 1 ORDER BY requests DESC`, u.id, since);
+    const byStatus = await all('SELECT COALESCE(status, \'ok\') status, COUNT(*) requests FROM usage_events WHERE user_id = ? AND created_at >= ? GROUP BY 1', u.id, since);
+    const byChat = await all(`SELECT e.chat_id, c.title, COUNT(*) requests, COALESCE(SUM(e.tokens_in),0) tokens_in, COALESCE(SUM(e.tokens_out),0) tokens_out, MAX(e.created_at) last_at
+      FROM usage_events e JOIN chats c ON c.id = e.chat_id AND c.user_id = e.user_id AND c.deleted_at IS NULL
+      WHERE e.user_id = ? AND e.created_at >= ? GROUP BY e.chat_id ORDER BY requests DESC LIMIT 10`, u.id, since);
+    const controls = await usageControls(u.id);
     sendJson(res, 200, { ...summary, by_model: byModel, tokens, daily: days, all_time_requests: totals.requests,
+      periods: { today: periods.today || 0, last_7_days: periods.week || 0 }, by_source: bySource, by_served_model: byServed, by_status: byStatus,
+      by_session: byChat, controls,
+      cost: { available: false, note: 'Cost is not shown: Approx has no model prices and no provider billing data connected, so any figure would be a guess.' },
+      credits: { available: false, note: 'No credits or promotional balance exist on this account.' },
       token_note: 'Token counts are recorded by model backends that report them; requests are always counted.' });
+  });
+
+  // Spending controls: the person's own caps on requests per day, per 7 days, and per day for Approx Bot Helpers.
+  // null means no cap of their own (the plan's limits still apply). A cap stops new requests with 429 spending_limit_reached.
+  r.get('/api/usage/controls', async (req, res, ctx) => sendJson(res, 200, { controls: await usageControls(requireUser(ctx).id) }));
+  r.put('/api/usage/controls', async (req, res, ctx) => {
+    const u = requireUser(ctx);
+    const b = await readJson(req);
+    const cap = (k) => {
+      const v = b[k];
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 1 || n > 100000) throw bad(`${k} must be a whole number from 1 to 100000, or null`);
+      return n;
+    };
+    const c = { daily_limit: cap('daily_limit'), weekly_limit: cap('weekly_limit'), bot_daily_limit: cap('bot_daily_limit') };
+    await run(`INSERT INTO usage_controls (user_id, daily_limit, weekly_limit, bot_daily_limit, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET daily_limit = excluded.daily_limit, weekly_limit = excluded.weekly_limit, bot_daily_limit = excluded.bot_daily_limit, updated_at = excluded.updated_at`,
+      u.id, c.daily_limit, c.weekly_limit, c.bot_daily_limit, now());
+    await audit(u.id, u.id, 'usage.controls_changed', null, clientIp(req), c);
+    sendJson(res, 200, { controls: c });
   });
 
   // Time and focus (Settings): when the person works with Approx — last 30 days of their own messages.

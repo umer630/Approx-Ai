@@ -116,7 +116,7 @@ export function applyCors(req, res) {
   if (origin && config.corsOrigins.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-CSRF-Token, X-Filename, X-Project-Id, X-Artifact-Sha256');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-CSRF-Token, X-Filename, X-Project-Id, X-Artifact-Sha256, Idempotency-Key');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE');
     res.setHeader('Access-Control-Max-Age', '600');
   }

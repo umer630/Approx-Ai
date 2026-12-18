@@ -72,8 +72,10 @@ const notify = (o) => { for (const fn of streamObservers) { try { fn(o); } catch
 
 export async function stream(path, body, handlers, signal, _retried = false) {
   notify({ type: 'start', path });
+  // One key per send: if this send is retried (CSRF refresh, network drop), the server counts its usage once.
+  const idem = (crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
   try {
-    await runStream(path, body, handlers, signal, false);
+    await runStream(path, body, handlers, signal, false, idem);
     notify({ type: 'end', path });
   } catch (e) {
     notify({ type: signal?.aborted || e?.name === 'AbortError' ? 'abort' : 'error', path });
@@ -81,15 +83,15 @@ export async function stream(path, body, handlers, signal, _retried = false) {
   }
 }
 
-async function runStream(path, body, handlers, signal, _retried) {
+async function runStream(path, body, handlers, signal, _retried, idem) {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', signal,
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, Accept: 'text/event-stream' },
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, Accept: 'text/event-stream', ...(idem ? { 'Idempotency-Key': idem } : {}) },
     body: JSON.stringify(body),
   });
   if (!res.ok || !(res.headers.get('content-type') || '').includes('text/event-stream')) {
     let data = null; try { data = await res.json(); } catch { /* ignore */ }
-    if (await csrfRecovery(res, data, _retried) === 'retry') return runStream(path, body, handlers, signal, true);
+    if (await csrfRecovery(res, data, _retried) === 'retry') return runStream(path, body, handlers, signal, true, idem);
     if (res.status === 401) sessionEnded?.();
     throw new ApiError(res.status, data);
   }

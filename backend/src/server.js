@@ -50,6 +50,7 @@ import { registerMediaWorkerRoutes } from './routes/mediaworker.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerCharacterRoutes } from './routes/characters.js';
 import { registerHelperRoutes } from './routes/helpers.js';
+import { bindIdempotency, releaseIdempotency } from './quota.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
 import { getActive, startRegistryWatcher } from './registry.js';
@@ -168,7 +169,9 @@ export function createHandler() {
         enforceAccountStatus(url.pathname, ctx.auth);   // pending / suspended / rejected / disabled accounts
         await enforceMaintenance(url.pathname);   // Maintenance Mode: 503 for every client session (admins use /api/admin)
       }
-      for (const h of m.route.handlers) await h(req, res, ctx, m.params, url);
+      // A client retry with the same Idempotency-Key is counted once in usage (quota.js); bound for this request only.
+      if (ctx.auth && req.headers['idempotency-key']) bindIdempotency(requestId, String(req.headers['idempotency-key']));
+      try { for (const h of m.route.handlers) await h(req, res, ctx, m.params, url); } finally { releaseIdempotency(requestId); }
     } catch (err) {
       sendError(res, err, requestId);
       // Crash and error-spike detection for the incident monitor: count 5xx answers (maintenance 503s excluded) and, on the

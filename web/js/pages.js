@@ -191,6 +191,51 @@ const choice = (label, value, options, onChange) => {
 const patch = async (body) => { const r = await api('/api/settings', { method: 'PATCH', body }); state.settings = { ...state.settings, ...r.settings }; invalidate('/api/settings'); return r; };
 const meter = (pct) => { const i = h('i'); i.style.width = `${Math.min(100, pct)}%`; return h('div', { class: 'meter' }, i); };
 
+// Usage page, second half: periods, which app used it (Approx AI or Approx Bot), the model that actually answered,
+// top sessions, the person's own spending controls, and an honest note on cost and credits.
+const APP_NAME = { 'approx-ai': 'Approx AI', 'approx-bot': 'Approx Bot (Helpers)' };
+function usageExtras(d) {
+  if (!d.periods) return [];
+  const statGrid = (pairs) => h('div', { class: 'stat-grid' }, pairs.map(([v, l]) => h('div', { class: 'stat' }, h('b', {}, Number(v || 0).toLocaleString()), h('span', { class: 'small muted' }, l))));
+  const tok = (x) => (x.tokens_in || x.tokens_out) ? ` · ${(x.tokens_in + x.tokens_out).toLocaleString()} tokens` : '';
+  const srcTotal = d.by_source.reduce((s, x) => s + x.requests, 0) || 1;
+  const failed = (d.by_status || []).filter((x) => x.status !== 'ok' && x.status !== 'started').reduce((s, x) => s + x.requests, 0);
+  const field = (key, label, hint) => {
+    const inp = h('input', { class: 'input', type: 'number', min: '1', max: '100000', step: '1', id: `ctl-${key}`, value: d.controls?.[key] ?? '', placeholder: 'No limit', inputmode: 'numeric' });
+    return [h('div', { class: 'field' }, h('label', { for: `ctl-${key}` }, label), inp, h('div', { class: 'small muted' }, hint)), inp];
+  };
+  const [dayF, dayI] = field('daily_limit', 'Requests per day', 'Counts every AI request you and Approx Bot make, from midnight UTC.');
+  const [weekF, weekI] = field('weekly_limit', 'Requests per 7 days', 'A rolling 7-day total.');
+  const [botF, botI] = field('bot_daily_limit', 'Approx Bot requests per day', 'Only requests made through your Helper links.');
+  const save = h('button', { class: 'btn primary', onclick: async () => {
+    const val = (i) => (i.value.trim() === '' ? null : Number(i.value));
+    save.disabled = true;
+    try {
+      await api('/api/usage/controls', { method: 'PUT', body: { daily_limit: val(dayI), weekly_limit: val(weekI), bot_daily_limit: val(botI) } });
+      invalidate('/api/usage/details'); toast('Limits saved');
+    } catch (e) { toast(e.message); } finally { save.disabled = false; }
+  } }, 'Save limits');
+  return [
+    h('h2', { class: 'section' }, 'Requests by period'),
+    statGrid([[d.periods.today, 'today (UTC)'], [d.periods.last_7_days, 'last 7 days'], [d.cycle.used, 'this cycle'], [failed, 'failed or stopped this cycle']]),
+    h('h2', { class: 'section' }, 'By app (this cycle)'),
+    d.by_source.length ? h('div', { class: 'list' }, d.by_source.map((x) => h('div', { class: 'list-item static model-row' }, h('span', { class: 'grow' }, APP_NAME[x.app] || x.app), h('span', { class: 'small' }, `${x.requests}`), meter((x.requests / srcTotal) * 100))))
+      : h('p', { class: 'muted' }, 'No requests yet this cycle.'),
+    h('h2', { class: 'section' }, 'Model that answered (this cycle)'),
+    d.by_served_model.length ? h('div', { class: 'list' }, d.by_served_model.map((x) => h('div', { class: 'list-item static' }, h('span', { class: 'grow' }, modelName(x.model_id)), h('span', { class: 'small muted' }, `${x.requests} requests${tok(x)}`))))
+      : h('p', { class: 'muted' }, 'No requests yet this cycle.'),
+    h('p', { class: 'small muted' }, 'When a model is busy, another one can answer. This list shows the model that actually answered.'),
+    h('h2', { class: 'section' }, 'Busiest sessions (this cycle)'),
+    d.by_session.length ? h('div', { class: 'list' }, d.by_session.map((x) => h('a', { class: 'list-item', href: `#/c/${encodeURIComponent(x.chat_id)}` }, h('span', { class: 'grow' }, x.title || 'Untitled'), h('span', { class: 'small muted' }, `${x.requests} requests${tok(x)}`))))
+      : h('p', { class: 'muted' }, 'No session usage yet this cycle.'),
+    h('h2', { class: 'section' }, 'Your spending limits'),
+    h('p', { class: 'small muted' }, 'Set your own caps on top of your plan. Leave a box empty for no cap. When a cap is reached, new requests stop until it resets.'),
+    dayF, weekF, botF, save,
+    h('h2', { class: 'section' }, 'Cost and credits'),
+    h('div', { class: 'alert' }, d.cost.note), h('p', { class: 'small muted' }, d.credits.note),
+  ];
+}
+
 const PAGES = {
   async profile(b) {
     const s = await cached('/api/settings', 30_000);
@@ -248,7 +293,8 @@ const PAGES = {
         h('div', { class: 'stat-grid' }, h('div', { class: 'stat' }, h('b', {}, d.tokens.tokens_in.toLocaleString()), h('span', { class: 'small muted' }, 'input')),
           h('div', { class: 'stat' }, h('b', {}, d.tokens.tokens_out.toLocaleString()), h('span', { class: 'small muted' }, 'output')),
           h('div', { class: 'stat' }, h('b', {}, d.all_time_requests.toLocaleString()), h('span', { class: 'small muted' }, 'requests all time'))),
-        h('p', { class: 'small muted' }, d.token_note));
+        h('p', { class: 'small muted' }, d.token_note),
+        ...usageExtras(d));
     };
     try { draw(await cached('/api/usage/details', 10_000, draw)); } catch (e) { box.replaceChildren(errBox(e)); }
   },
