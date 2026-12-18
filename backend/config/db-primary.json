@@ -1,0 +1,4 @@
+{
+  "primary": "source",
+  "note": "source = APPROX_DB_URL (old live database). turso = TURSO_DATABASE_URL, after the one-time copy. Flip by commit and deploy; roll back by redeploying the previous version."
+}

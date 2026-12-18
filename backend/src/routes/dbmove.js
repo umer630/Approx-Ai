@@ -35,6 +35,9 @@ function target() {
   if (url === process.env.APPROX_DB_URL) throw new HttpError(409, 'same_database', 'Source and target are the same database');
   return (_dst ||= createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN || undefined, intMode: 'number' }));
 }
+import fs from 'node:fs';
+import path from 'node:path';
+const dbPrimary = () => { try { return process.env.APPROX_DB_PRIMARY || JSON.parse(fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../config/db-primary.json'), 'utf8')).primary; } catch { return 'source'; } };
 const host = (u) => { try { return new URL(String(u).replace(/^libsql:/, 'https:')).host; } catch { return '?'; } };
 const q = (name) => `"${String(name).replace(/"/g, '""')}"`;
 const ifNotExists = (sql) => sql.replace(/^\s*CREATE\s+(UNIQUE\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+(?!IF\s+NOT\s+EXISTS)/i,
@@ -66,7 +69,7 @@ async function status() {
   const extra = [...dNames].filter((n) => !sTables.some((t) => t.name === n));
   return {
     source_host: host(process.env.APPROX_DB_URL), target_host: host(process.env.TURSO_DATABASE_URL),
-    app_uses: process.env.APPROX_DB_PRIMARY === 'turso' ? 'target' : 'source',
+    app_uses: dbPrimary(),
     tables, extra_target_tables: extra,
     matched: tables.every((t) => t.source === t.target),
     source_rows: tables.reduce((a, t) => a + (t.source || 0), 0), target_rows: tables.reduce((a, t) => a + (t.target || 0), 0),
