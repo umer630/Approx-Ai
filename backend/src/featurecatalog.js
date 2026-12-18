@@ -64,7 +64,7 @@ async function ensureSeed() {
 }
 
 // The code review of 18 Dec 2026 (data/roadmap-rev-2026-12-18.js), applied once. It never changes an owner's
-// approval, tests or production decision, and only re-plans proposals nobody has touched yet.
+// approval, tests or production decision, and only re-plans proposals the owner has not approved, rejected or released.
 async function applyRevision() {
   const marker = `f_${REV.added[0].id.toLowerCase()}`;
   if (await one('SELECT 1 x FROM feature_catalog WHERE id = ?', marker)) return;
@@ -92,7 +92,7 @@ async function applyRevision() {
   // Re-plan untouched proposals from the first release slot after today.
   const today = new Date(t).toISOString().slice(0, 10);
   const slots = releaseSlots(); let k = slots.findIndex((x) => x.date > today); if (k < 0) return;
-  const free = await all("SELECT id, release_id FROM feature_catalog WHERE approval = 'proposed' AND impl_status = 'not_started' AND promotion = 'pending'");
+  const free = await all("SELECT id, release_id FROM feature_catalog WHERE approval = 'proposed' AND impl_status IN ('not_started', 'in_progress') AND promotion = 'pending'");
   const num = (r) => (r ? Number(String(r).slice(1)) : 1e9);
   const pos = new Map(REV.order.map((x, i) => [`f_${x.toLowerCase()}`, i]));
   free.sort((a, b) => (pos.get(a.id) ?? 1e6) - (pos.get(b.id) ?? 1e6) || num(a.release_id) - num(b.release_id) || a.id.localeCompare(b.id));
