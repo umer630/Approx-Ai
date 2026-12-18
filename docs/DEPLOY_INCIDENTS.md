@@ -41,3 +41,11 @@ production primary while branching is on for production.
 ## Earlier on 2026-12-18
 - Production pushes 917250a and a918269 deployed fine (database switch file, GET form of the move tool).
 - backend/node_modules was committed by mistake as a symlink in a918269; removed in b138086.
+
+## 2026-12-18 ~21:22 UTC: API crash after deploying 5833d50 (rolled back)
+
+- Turso branching: Umer switched off "Create database branch for deployment" for Preview and Production (~16:56 UTC). Store deployment actions are now empty; redeploy dpl_2w53ZFesxJjmmFjzDtaX8CzCDQ8G (001cbdf) came out Ready.
+- Deploy of 5833d50 (dpl_DAp5g6gaXXsWPbF1iMhX2CTT1aWp) built Ready, but every API call failed with FUNCTION_INVOCATION_FAILED.
+- Cause (runtime log): `Cannot find module './errorregistry.json'` from backend/src/alerttemplates.js. The file is loaded with createRequire, which Vercel's file tracing does not follow, and vercel.json only shipped backend/config/**.
+- Action: rolled back to dpl_2w53Z… within about 2 minutes; /api/health returned 200 "database ok" right after.
+- Fix: includeFiles now `{backend/config/**,backend/src/**/*.json}`, plus backend/test/vercel-bundle.test.js so a runtime JSON file can't be left out again.
