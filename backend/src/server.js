@@ -48,6 +48,7 @@ import { registerDocRoutes } from './routes/docs.js';
 import { registerPluginRoutes } from './routes/plugins.js';
 import { registerMediaWorkerRoutes } from './routes/mediaworker.js';
 import { registerTaskRoutes } from './routes/tasks.js';
+import { registerCharacterRoutes } from './routes/characters.js';
 import { backendStatus } from './providers/index.js';
 import { listModels } from './models.js';
 import { getActive, startRegistryWatcher } from './registry.js';
@@ -93,6 +94,7 @@ export function buildRouter() {
   registerPluginRoutes(r);
   registerMediaWorkerRoutes(r);
   registerTaskRoutes(r);
+  registerCharacterRoutes(r);
   registerAccountRoutes(r);
   registerWorkspaceRoutes(r);
   registerDeveloperRoutes(r);

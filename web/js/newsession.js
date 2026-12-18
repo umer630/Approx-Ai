@@ -1,4 +1,4 @@
-// Approx Code → New session (#/code/new). The mascot and a fresh tagline sit on top. Below them is a compact setup:
+// Approx Code → New session (#/code/new). The assistant character and a fresh tagline sit on top. Below them is a compact setup:
 // environment and repository · branch chips, an optional title, an optional file, and Start Session.
 //
 // Everything shown is real:
@@ -10,7 +10,8 @@
 import { api } from './api.js';
 import { h, icon, toast, sheet, promptDialog, confirmDialog, fmtBytes } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderBack, setHeaderActions } from './app.js';
-import { mascot, pickTagline } from './mascot.js';
+import { pickTagline } from './mascot.js';
+import { characterAvatar, characterEvent } from './character.js';
 
 const NET = { none: 'No network', limited: 'Limited', full: 'Full network' };
 const netLine = (e) => (e.network === 'limited' ? `Limited · ${e.allowed_domains.length ? `${e.allowed_domains.length} domain${e.allowed_domains.length === 1 ? '' : 's'}` : 'package registries only'}` : NET[e.network]);
@@ -21,7 +22,8 @@ const ACCEPT = '.txt,.md,.pdf,.json,.csv,.yaml,.yml,.toml,.xml,.html,.css,.js,.m
 export async function newCodeSession() {
   setHeaderTitle('New session'); setHeaderBack('#/w/code'); setHeaderActions();
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  const bot = mascot('waiting').auto();
+  // The person's assistant character, following real events only (no random idle drift).
+  const bot = characterAvatar({ size: 112, label: true });
   const tagline = h('p', { class: 'ns-tagline' }, pickTagline());
   const envChip = h('button', { class: 'ns-chip', type: 'button', 'aria-haspopup': 'dialog' }, icon('cloud'), h('span', { class: 'ns-chip-t' }, 'Default'));
   const repoChip = h('button', { class: 'ns-chip ns-repo', type: 'button', 'aria-haspopup': 'menu' }, icon('code'), h('span', { class: 'ns-chip-t' }, 'Loading repositories…'));
@@ -33,12 +35,11 @@ export async function newCodeSession() {
   const msg = h('div', { class: 'ns-msg', role: 'alert' });
   const start = h('button', { class: 'btn primary ns-start', type: 'button', disabled: true }, icon('play2'), h('span', {}, 'Start Session'));
   setMain(h('div', { class: 'page ns-page' },
-    h('section', { class: 'ns-hero' }, bot.el, tagline),
+    h('section', { class: 'ns-hero' }, bot, tagline),
     h('section', { class: 'ns-card', 'aria-label': 'Session setup' },
       h('div', { class: 'ns-chips' }, envChip, repoChip),
       title, attach, fileInput, note, msg),
     h('div', { class: 'ns-foot' }, start)));
-  title.addEventListener('focus', () => bot.wake());
 
   const st = { projects: [], envs: [], presets: [], runner: null, enforcement: '', project: null, branch: null, env: 'default', file: null, busy: false };
   const drawAttach = () => attach.replaceChildren(st.file
@@ -48,7 +49,7 @@ export async function newCodeSession() {
   fileInput.addEventListener('change', () => {
     const f = fileInput.files[0]; if (!f) return;
     if (f.size > 25 * 1024 * 1024) { toast('Files up to 25 MB'); fileInput.value = ''; return; }
-    st.file = f; drawAttach(); bot.set('reading');
+    st.file = f; drawAttach();
   });
   const draw = () => {
     const env = st.envs.find((e) => e.id === st.env) || st.envs[0];
@@ -80,7 +81,7 @@ export async function newCodeSession() {
       h('button', { class: 'list-item', onclick: () => { close(); repoSheet(); } }, icon('folder'), h('span', { class: 'grow' }, 'Change repository')),
       h('button', { class: 'list-item', onclick: () => { close(); branchSheet(); } }, icon('branch'), h('span', { class: 'grow' }, 'Change branch')))));
   });
-  function selectProject(p) { st.project = p.id; st.branch = p.current_branch || 'main'; draw(); bot.set('reading'); }
+  function selectProject(p) { st.project = p.id; st.branch = p.current_branch || 'main'; draw(); }
   function repoSheet() {
     sheet('Choose a repository', (s, close) => {
       const gh = h('div', { class: 'ns-gh' }, h('p', { class: 'muted small' }, 'Checking your GitHub connection…'));
@@ -113,14 +114,13 @@ export async function newCodeSession() {
     box.replaceChildren(h('p', { class: 'muted small' }, `Connected as ${r.account || 'your GitHub account'}. Importing copies the branch’s text files into a new Approx repository (its first commit).`), q, out);
   }
   async function importRepo(x, btn, closeParent) {
-    btn.disabled = true; btn.textContent = 'Importing…'; bot.pin('building');
+    btn.disabled = true; btn.textContent = 'Importing…'; characterEvent('tool:start');
     try {
       const r = await api('/api/code/import/github', { method: 'POST', body: { repo: x.full_name, branch: x.default_branch } });
       const p = { ...r.project, session_count: 0 }; st.projects.unshift(p); selectProject(p); closeParent();
       toast(`Imported ${r.imported} file${r.imported === 1 ? '' : 's'}${r.skipped ? ` · ${r.skipped} skipped (binary or large)` : ''}`, 5000);
-      bot.set('celebrating');
-    } catch (err) { toast(err.message, 5000); btn.disabled = false; btn.textContent = 'Import'; }
-    finally { bot.unpin(); }
+      characterEvent('task:completed');
+    } catch (err) { characterEvent('task:failed'); toast(err.message, 5000); btn.disabled = false; btn.textContent = 'Import'; }
   }
   function branchSheet() {
     const p = st.projects.find((x) => x.id === st.project); if (!p) return;
@@ -189,7 +189,7 @@ export async function newCodeSession() {
           st.envs.push({ ...r.environment, has_setup_script: !!r.environment.setup_script.trim() }); st.env = r.environment.id;
           st.presets = st.presets.map((p) => (p.id === preset?.id ? { ...p, exists: true } : p));
           try { localStorage.setItem('approx.lastEnv', st.env); } catch { /* ignore */ }
-          draw(); close(); toast(`Created ${r.environment.name}`); bot.set('celebrating');
+          draw(); close(); toast(`Created ${r.environment.name}`); characterEvent('task:completed');
         } catch (err) { errs.replaceChildren(h('div', { class: 'alert error' }, h('ul', { class: 'ns-errs' }, errText(err).map((x) => h('li', {}, x))))); create.disabled = false; create.textContent = 'Create'; }
       } }, 'Create');
       s.append(h('p', { class: 'muted small ns-sub' }, preset ? `${preset.type}. ${preset.description}` : 'An environment is a saved set of rules for the commands a session runs.'),
@@ -210,7 +210,7 @@ export async function newCodeSession() {
     if (st.busy) return;
     const p = st.projects.find((x) => x.id === st.project);
     if (!p) { repoSheet(); return; }
-    st.busy = true; draw(); msg.replaceChildren(); bot.pin('building');
+    st.busy = true; draw(); msg.replaceChildren(); characterEvent('tool:start');
     const lbl = start.querySelector('span');
     try {
       let fileId;
@@ -220,10 +220,10 @@ export async function newCodeSession() {
       }
       lbl.textContent = 'Starting session…';
       const r = await api('/api/work-sessions', { method: 'POST', body: { workspace: 'code', title: title.value.trim() || undefined, project_id: p.id, branch: st.branch || undefined, file_id: fileId, environment_id: st.env } });
-      bot.set('celebrating'); lbl.textContent = 'Opening…';
+      characterEvent('task:completed'); lbl.textContent = 'Opening…';
       setTimeout(() => go(`#/s/${r.session.id}`), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);
     } catch (err) {
-      bot.unpin(); bot.set('thinking'); st.busy = false; lbl.textContent = 'Start Session'; draw();
+      characterEvent('task:failed'); st.busy = false; lbl.textContent = 'Start Session'; draw();
       msg.replaceChildren(h('div', { class: 'alert error' }, errText(err).join(' ')));
     }
   });

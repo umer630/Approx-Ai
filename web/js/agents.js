@@ -2,6 +2,7 @@
 // Everything shown here comes from the server: real preparation stages, real activity events, provider-reported token
 // usage ("Usage unavailable" otherwise) and capability states that are only "available" after a real check.
 import { api, invalidate, csrfToken } from './api.js';
+import { characterEvent } from './character.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, connectorErrorText } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack } from './app.js';
 import { createMeetingPanel } from './meetpanel.js';
@@ -687,7 +688,7 @@ export function savedActivity(m) {
 export function approvalCard(d, onApprove) {
   const card = h('div', { class: 'card ag-approve' }, icon('shield'), h('div', { class: 'grow' }, h('b', {}, 'Approval needed'), h('p', {}, d.label || `${d.agent_name} wants to use your connected accounts for this request.`),
     h('div', { class: 'row-gap' },
-      h('button', { class: 'btn small', onclick: async () => { await decide(d.approval_id, 'reject'); card.replaceWith(h('p', { class: 'muted small' }, 'Rejected — nothing was used.')); } }, 'Reject'),
+      h('button', { class: 'btn small', onclick: async () => { await decide(d.approval_id, 'reject'); characterEvent('approval:resolved'); card.replaceWith(h('p', { class: 'muted small' }, 'Rejected — nothing was used.')); } }, 'Reject'),
       h('button', { class: 'btn small primary', onclick: async () => {
         try { await api(`/api/agent-approvals/${d.approval_id}`, { method: 'POST', body: { decision: 'approve' } }); onApprove(d.approval_id); } catch (e) { toast(e.message); }
       } }, 'Approve and continue'))));

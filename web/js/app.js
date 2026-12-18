@@ -10,6 +10,7 @@ import * as wsp from './workspaces.js';
 import * as newsession from './newsession.js';
 import { openAddToSession, openCodeContext, applyPendingChatConfig } from './session.js';
 import { sleepingCat } from './cat.js';
+import { characterAvatar, characterEvent, startCharacterEngine, currentCharacter, characterVoice, resetCharacter } from './character.js';
 import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
@@ -196,6 +197,7 @@ async function bootstrap() {
   applyTheme(s.settings.theme);
   applyTextSize(s.settings.text_size);
   applyPrefs(s.settings.prefs);
+  startCharacterEngine();   // the selected character and its real-state animations (character.js)
 }
 /** Interface preferences (Settings): font style, Approx Code display, haptic feedback. Applied at once, locally. */
 export function applyPrefs(p = {}) {
@@ -632,7 +634,9 @@ function buildShell() {
   const top = h('header', { class: 'topbar' },
     navBtn = h('button', { class: 'icon-btn drawer-toggle', 'aria-label': 'Open menu', 'aria-controls': 'drawer', onclick: openDrawer }, icon('menu')),
     h('div', { class: 'head-center' }, titleEl),
-    headActions);
+    h('div', { class: 'head-right' }, headActions,
+      // The assistant character, always in the same place, showing what the app is really doing (Settings → Character).
+      h('a', { class: 'head-character', href: '#/settings/character', 'aria-label': 'Assistant character' }, characterAvatar({ size: 30 }))));
   recentEl = h('div', { class: 'drawer-recent', id: 'drawer-recent' });
   avatarEl = h('a', { class: 'drawer-avatar', href: '#/settings', 'aria-label': 'Settings', title: 'Settings' }, avatarContent());
   drawerEl = h('aside', { class: 'drawer', id: 'drawer', 'aria-label': 'Approx navigation' },
@@ -1090,6 +1094,7 @@ function activityPanel(initial) {
 async function decideTool(id, decision, box) {
   try {
     await api(`/api/tool-approvals/${id}`, { method: 'POST', body: { decision } });
+    characterEvent('approval:resolved');
     box.replaceChildren(h('span', { class: 'muted small' }, decision === 'approve' ? 'Approved — send your message again to run it' : 'Rejected'));
   } catch (e) { toast(e.message); }
 }
@@ -1350,8 +1355,13 @@ export function speak(text, { onEnd } = {}) {
   const u = new SpeechSynthesisUtterance(plain);
   const lang = p.voice_language === 'ur' || (p.voice_language === 'auto' && /[\u0600-\u06FF]/.test(plain)) ? 'ur-PK' : 'en-US';
   u.lang = lang; u.rate = { slow: 0.85, normal: 1, fast: 1.2 }[p.voice_speed || 'normal']; u.pitch = VOICE_STYLE[p.voice_style || 'buttery'] || 1;
+  // A custom character speaks in its own voice (pitch and pace on top of the chosen speed); the main assistant keeps
+  // Settings → Voice style.
+  const ch = currentCharacter();
+  if (ch && !ch.main) { const cv = characterVoice(ch); u.pitch = cv.pitch; u.rate *= cv.rate; }
+  u.onstart = () => characterEvent('voice:speak-start');
   const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith(lang.slice(0, 2))); if (v) u.voice = v;
-  u.onend = () => onEnd?.(); u.onerror = () => onEnd?.();
+  u.onend = () => { characterEvent('voice:speak-end'); onEnd?.(); }; u.onerror = () => { characterEvent('voice:speak-end'); onEnd?.(); };
   speechSynthesis.cancel(); speechSynthesis.speak(u);
   return u;
 }
@@ -1532,6 +1542,7 @@ function micButton(ta, sync) {
     before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now(); lastAudio = null;
     recRow.classList.remove('error', 'finishing');
     phase = 'recording'; setPaused(false); showUI(true); tick();   // the recorder is on screen at once
+    characterEvent('voice:listen-start');
     timer = setInterval(tick, 250);
     cancelAnimationFrame(raf); raf = requestAnimationFrame(draw);
     if (mode === 'server') { startRecorder(); return; }
@@ -1580,20 +1591,20 @@ function micButton(ta, sync) {
   }
   function pause() {
     if (phase !== 'recording') return;
-    total += Date.now() - startedAt; phase = 'paused'; setPaused(true); tick();
+    total += Date.now() - startedAt; phase = 'paused'; setPaused(true); tick(); characterEvent('voice:listen-end');
     if (mr?.state === 'recording') { try { mr.pause(); } catch { /* ignore */ } }
     if (rec) { try { rec.stop(); } catch { /* already stopped */ } }
     if (actx?.state === 'running') actx.suspend().catch(() => {});
   }
   function resume() {
     if (phase !== 'paused') return;
-    phase = 'recording'; startedAt = Date.now(); setPaused(false);
+    phase = 'recording'; startedAt = Date.now(); setPaused(false); characterEvent('voice:listen-start');
     if (actx?.state === 'suspended') actx.resume().catch(() => {});
     if (mode === 'server') { if (mr?.state === 'paused') { try { mr.resume(); } catch { /* ignore */ } } return; }
     try { rec = session(); } catch { fail('Voice input could not resume.', true); }
   }
   function close() {
-    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf);
+    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf); characterEvent('voice:listen-end');
     if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch { /* ignore */ } }
     mr = null; stopMeter();
     recRow.classList.remove('error', 'finishing'); retryBtn.hidden = true; againBtn.hidden = true;
@@ -1609,7 +1620,7 @@ function micButton(ta, sync) {
     }
     if (mode === 'server') {
       // Stop recording, release the microphone at once, then transcribe on the server.
-      clearInterval(timer); timer = null; total = elapsed(); phase = 'paused'; tick();
+      clearInterval(timer); timer = null; total = elapsed(); phase = 'paused'; tick(); characterEvent('voice:listen-end');
       stopRecorder().then(async (raw) => { mr = null; stopMeter(); lastAudio = await toWav(raw); transcribeNow(doSend); });
       recRow.classList.add('finishing'); state1.textContent = 'Transcribing…';
       return;
@@ -1630,7 +1641,7 @@ function micButton(ta, sync) {
     };
     if (rec) {
       // Let recognition deliver its final words first (the controls are already disabled), then finish.
-      phase = 'paused'; recRow.classList.add('finishing');
+      phase = 'paused'; recRow.classList.add('finishing'); characterEvent('voice:listen-end');
       afterEnd = () => { recRow.classList.remove('finishing'); after(); };
       try { rec.stop(); } catch { afterEnd = null; after(); }
       setTimeout(() => { if (afterEnd) { const f = afterEnd; afterEnd = null; rec = null; cur++; f(); } }, 1500);
@@ -1909,7 +1920,7 @@ if (window.visualViewport) {
   const fit = () => document.documentElement.style.setProperty('--vvh', `${window.visualViewport.height}px`);
   window.visualViewport.addEventListener('resize', fit); fit();
 }
-export function signOutLocal() { state.user = null; state.chat = null; state.messages = []; setCsrf(''); clearCache(); shellEl = null; }
+export function signOutLocal() { resetCharacter(); state.user = null; state.chat = null; state.messages = []; setCsrf(''); clearCache(); shellEl = null; }
 
 export { api, toast, render };
 render();

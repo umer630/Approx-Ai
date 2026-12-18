@@ -1,5 +1,5 @@
 // Approx Code → New session, in a real browser against the real server (fake Supabase, stand-in GitHub):
-// mascot states + rotating taglines → repository (create / GitHub import) + branch → environment (validation, create) →
+// character (real states only) + rotating taglines → repository (create / GitHub import) + branch → environment (validation, create) →
 // optional file → Start Session creates a real session and opens its workspace; a failed start creates nothing.
 // Phone + desktop, light + dark, reduced motion.   S=<screenshot dir> node web/test/newsession-e2e.cjs
 const { chromium } = require('playwright');
@@ -53,24 +53,20 @@ const TAGLINES = ['A clean slate. A smarter beginning.', 'Your next great idea s
 
   // 1. Code → New session opens the dedicated screen.
   await p.goto(BASE + '/#/w/code'); await p.waitForSelector('.code-new');
-  await p.locator('.code-new').click(); await p.waitForURL(/#\/code\/new/); await p.waitForSelector('.ns-page .mx');
+  await p.locator('.code-new').click(); await p.waitForURL(/#\/code\/new/); await p.waitForSelector('.ns-page .ch');
   ok('New session opens the dedicated screen', /#\/code\/new/.test(p.url()) && await p.locator('.ns-start').isVisible());
   const tag1 = await p.locator('.ns-tagline').textContent();
   ok('tagline is one of the ten', TAGLINES.includes(tag1), tag1);
   const seen = [tag1]; for (let i = 0; i < 6; i++) { await p.reload(); await p.waitForSelector('.ns-tagline'); seen.push(await p.locator('.ns-tagline').textContent()); }
   ok('taglines rotate, never the same twice in a row', seen.every((t, i) => i === 0 || t !== seen[i - 1]) && new Set(seen).size >= 3, JSON.stringify(seen));
 
-  // 2. Mascot: seven states, each with its own prop / animation.
-  const states = [];
-  for (let i = 0; i < 7; i++) {
-    states.push(await p.evaluate(() => { const m = document.querySelector('.mx'); const cs = (sel, prop) => getComputedStyle(m.querySelector(sel))[prop];
-      return { s: m.dataset.state, arm: cs('.mx-arm-l', 'animationName'), thought: cs('.mx-thought', 'opacity'), z: cs('.mx-z', 'opacity'), doc: cs('.mx-doc', 'opacity'), blocks: cs('.mx-blocks', 'opacity'), confetti: cs('.mx-confetti', 'opacity'), eye: cs('.mx-eye', 'animationName') }; }));
-    await p.locator('.mx').click(); await p.waitForTimeout(420);
-  }
-  const by = Object.fromEntries(states.map((x) => [x.s, x]));
-  ok('mascot: all seven states reachable', ['working', 'sleeping', 'thinking', 'reading', 'building', 'celebrating', 'waiting'].every((s) => by[s]), JSON.stringify(states.map((x) => x.s)));
-  ok('mascot: each state shows its own animation / prop', by.working?.arm === 'mx-type' && by.sleeping?.z === '1' && by.thinking?.thought === '1' && by.reading?.doc === '1' && by.building?.blocks === '1' && by.celebrating?.confetti === '1' && by.waiting?.eye === 'mx-blink', JSON.stringify(by));
-  ok('mascot is small (≤ 160 px wide)', (await p.locator('.mx').boundingBox()).width <= 160);
+  // 2. Character: the shared Character Engine avatar, which only follows real events (no random drift, no tap-to-cycle).
+  const st0 = await p.evaluate(() => document.querySelector('.ns-page .ch').dataset.state);
+  await p.locator('.ns-page .ch').click({ force: true }).catch(() => {}); await p.waitForTimeout(6000);   // longer than the old 5.2 s drift
+  const st1 = await p.evaluate(() => document.querySelector('.ns-page .ch').dataset.state);
+  ok('character: idle and unchanged when nothing happens', st0 === 'idle' && st1 === 'idle', `${st0} → ${st1}`);
+  ok('character: same one as the topbar indicator', await p.evaluate(() => document.querySelector('.ns-page .ch').getAttribute('aria-label').split(':')[0] === document.querySelector('.head-character .ch').getAttribute('aria-label').split(':')[0]));
+  ok('character is small (≤ 160 px wide)', (await p.locator('.ns-page .ch').boundingBox()).width <= 160);
 
   // 3. No repository yet → Start disabled; GitHub honestly "connect first"; create a real repository.
   ok('no repository → Start disabled and chip says so', await p.locator('.ns-start').isDisabled() && /Add a repository/.test(await p.locator('.ns-repo').innerText()));
@@ -175,8 +171,8 @@ const TAGLINES = ['A clean slate. A smarter beginning.', 'Your next great idea s
   await p.setViewportSize({ width: 412, height: 860 });
   await p.evaluate(() => { document.documentElement.dataset.theme = 'dark'; }); await p.waitForTimeout(150);
   await p.screenshot({ path: path.join(S, 'ns-2-phone-dark.png') });
-  const darkBody = await p.evaluate(() => getComputedStyle(document.querySelector('.mx-body')).stroke);
-  ok('dark theme: mascot outlined so it stays visible', darkBody && darkBody !== 'none', darkBody);
+  const darkBody = await p.evaluate(() => getComputedStyle(document.querySelector('.ns-page .ch-head')).stroke);
+  ok('dark theme: character outlined so it stays visible', darkBody && darkBody !== 'none', darkBody);
   await p.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(200);
   const card = await p.locator('.ns-card').boundingBox();
@@ -184,9 +180,8 @@ const TAGLINES = ['A clean slate. A smarter beginning.', 'Your next great idea s
   await p.screenshot({ path: path.join(S, 'ns-5-desktop.png') });
   const rm = await (await browser.newContext({ viewport: { width: 412, height: 860 }, reducedMotion: 'reduce', storageState: await ctx.storageState() })).newPage();
   await rm.route('https://accounts.google.com/gsi/**', (r) => r.abort());
-  await rm.goto(BASE + '/#/code/new'); await rm.waitForSelector('.mx');
-  await rm.evaluate(() => document.querySelector('.mx').click()); await rm.waitForTimeout(100);
-  ok('reduced motion: mascot still, no animation', await rm.evaluate(() => [...document.querySelectorAll('.mx *')].every((e) => getComputedStyle(e).animationName === 'none')));
+  await rm.goto(BASE + '/#/code/new'); await rm.waitForSelector('.ns-page .ch');
+  ok('reduced motion: character still, no animation', await rm.evaluate(() => [...document.querySelectorAll('.ch, .ch *')].every((e) => getComputedStyle(e).animationName === 'none')));
   ok('no page errors', errs.length === 0, errs.join(' | '));
   await browser.close(); app.close(); gh.close(); supabase.close();
   const n = results.filter((r) => !r[1]).length; console.log(`\n${results.length - n}/${results.length} passed`); process.exit(n ? 1 : 0);

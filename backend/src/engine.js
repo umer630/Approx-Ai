@@ -1,4 +1,5 @@
 // Shared completion engine used by the web/mobile chat and the public API.
+import { personaFor } from './characters.js';
 import { one, all, run, now } from './db.js';
 import { readPrefs } from './prefs.js';
 import { skillContext } from './skills.js';
@@ -110,6 +111,9 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
   const s = await settingsOf(user.id);
   let system = identityPrompt(model, mode);
   if (s.personalization) system += `\n\nUser personalization preferences: ${s.personalization.slice(0, 1500)}`;
+  // Selected assistant character (Character Engine): name and tone only, in the person's own chats (not the developer API
+  // or an agent's chat, which has its own instructions). FAB keeps its own fixed identity.
+  if (model.family !== 'fab' && chat?.id && !chat.agent_id) system += await personaFor(user.id);
   // Preferred reply language (Settings → Profile). "auto" keeps matching the language of each message.
   const lang = (await one('SELECT language FROM profiles WHERE user_id = ?', user.id))?.language;
   const LANG = { en: 'Always reply in English, even when the user writes in Urdu or Roman Urdu.', ur: 'Always reply in Urdu written in Urdu script (اردو).', 'roman-ur': 'Always reply in Roman Urdu (Urdu written with Latin letters).' };

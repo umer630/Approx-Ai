@@ -1116,6 +1116,13 @@ async function migrate(c) {
   await c.execute('CREATE INDEX IF NOT EXISTS idx_chats_project ON chats(project_id)');
   await c.execute('CREATE INDEX IF NOT EXISTS idx_files_project ON files(project_id)');
   await c.execute('CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts(project_id)');
+  // Character Engine (characters.js, Dec 18): the person's own assistant characters. New table only; additive.
+  await c.execute(`CREATE TABLE IF NOT EXISTS characters (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'Assistant', description TEXT NOT NULL DEFAULT '', specialties TEXT NOT NULL DEFAULT '[]',
+    personality TEXT NOT NULL DEFAULT 'friendly', response_style TEXT NOT NULL DEFAULT 'balanced', voice TEXT NOT NULL DEFAULT 'Kore',
+    body TEXT NOT NULL DEFAULT 'proxi', palette TEXT NOT NULL DEFAULT 'approx_green', avatar_file_id TEXT, motion TEXT NOT NULL DEFAULT 'auto',
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS idx_characters_user ON characters(user_id, deleted_at)');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

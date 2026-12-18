@@ -64,7 +64,24 @@ export async function api(path, { method = 'GET', body, headers = {}, raw, _retr
 }
 
 /** POST that returns an SSE stream. handlers: {route, delta, done, error} */
+// Observers of chat streams (the character engine): told when a stream starts, each event, and how it ended.
+// An observer can never break a stream: its errors are swallowed.
+const streamObservers = new Set();
+export function onStreamEvent(fn) { streamObservers.add(fn); return () => streamObservers.delete(fn); }
+const notify = (o) => { for (const fn of streamObservers) { try { fn(o); } catch { /* ignore */ } } };
+
 export async function stream(path, body, handlers, signal, _retried = false) {
+  notify({ type: 'start', path });
+  try {
+    await runStream(path, body, handlers, signal, false);
+    notify({ type: 'end', path });
+  } catch (e) {
+    notify({ type: signal?.aborted || e?.name === 'AbortError' ? 'abort' : 'error', path });
+    throw e;
+  }
+}
+
+async function runStream(path, body, handlers, signal, _retried) {
   const res = await fetch(path, {
     method: 'POST', credentials: 'same-origin', signal,
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, Accept: 'text/event-stream' },
@@ -72,7 +89,7 @@ export async function stream(path, body, handlers, signal, _retried = false) {
   });
   if (!res.ok || !(res.headers.get('content-type') || '').includes('text/event-stream')) {
     let data = null; try { data = await res.json(); } catch { /* ignore */ }
-    if (await csrfRecovery(res, data, _retried) === 'retry') return stream(path, body, handlers, signal, true);
+    if (await csrfRecovery(res, data, _retried) === 'retry') return runStream(path, body, handlers, signal, true);
     if (res.status === 401) sessionEnded?.();
     throw new ApiError(res.status, data);
   }
@@ -91,7 +108,7 @@ export async function stream(path, body, handlers, signal, _retried = false) {
         if (line.startsWith('event:')) ev = line.slice(6).trim();
         else if (line.startsWith('data:')) data += line.slice(5).trim();
       }
-      if (data) handlers[ev]?.(JSON.parse(data));
+      if (data) { const d = JSON.parse(data); notify({ type: 'event', path, ev, data: d }); handlers[ev]?.(d); }
     }
   }
 }

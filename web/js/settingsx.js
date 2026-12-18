@@ -3,6 +3,7 @@
 // Interaction rule: the control changes at once (optimistic), the server call follows; a failure reverts it and says so.
 import { api, cached, invalidate, upload } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText, BRAND_LOGOS, brandLogo } from './ui.js';
+import { characterSettings } from './charactersettings.js';
 import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak } from './app.js';
 
 // ------------------------------------------------------------------ building blocks
@@ -95,7 +96,7 @@ export function settingsHome() {
     PLAN_TOP.includes(u.plan) ? null : h('div', { class: 'st-upgrade' }, h('b', {}, 'Want more Approx?'), h('p', {}, 'Upgrade for more usage and capabilities.'),
       h('a', { class: 'pill-dark', href: '#/settings/billing' }, 'Upgrade')),
     label('Account'),
-    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Personalization', sub: 'Instructions and memory', href: '#/settings/personalization' }), row({ ic: 'card', title: 'Billing', right: h('span', { class: 'st-value' }, planName), href: '#/settings/billing' }),
+    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Personalization', sub: 'Instructions and memory', href: '#/settings/personalization' }), row({ ic: 'bot', title: 'Character', sub: 'Your assistant’s look, name, voice and personality', href: '#/settings/character' }), row({ ic: 'card', title: 'Billing', right: h('span', { class: 'st-value' }, planName), href: '#/settings/billing' }),
       row({ ic: 'gauge', title: 'Usage', href: '#/settings/usage' }), row({ ic: 'bell', title: 'Notifications', href: '#/settings/notifications' }),
       row({ ic: 'sunrise', title: 'Reflect', href: '#/settings/reflect' }), row({ ic: 'moonclock', title: 'Time and focus', href: '#/settings/time' }),
       row({ ic: 'shield', title: 'Privacy', href: '#/settings/privacy' }), row({ ic: 'upload', title: 'Sharing', href: '#/settings/sharing' })),
@@ -973,7 +974,7 @@ async function personalization() {
 }
 
 export const SETTINGS_X = {
-  personalization,
+  personalization, character: characterSettings,
   profile, billing, usage, notifications, reflect: () => reflect(), time: timeFocus, privacy, sharing, capabilities, code: codeSettings,
   connectors, 'connectors-add': addConnector, 'connectors-browse': () => browseConnectors(), 'mcp-universe': mcpUniverse, connector: connectorDetail, voice, plugins, plugin: pluginDetail,
 };

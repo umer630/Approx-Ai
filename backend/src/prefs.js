@@ -4,6 +4,7 @@ import { HttpError } from './http.js';
 
 const B = (d) => ({ type: 'bool', d });
 const L = (max) => ({ type: 'ids', d: [], max });
+const I = (d) => ({ type: 'id', d });
 const E = (d, ...values) => ({ type: 'enum', d, values: [d, ...values.filter((v) => v !== d)] });
 export const PREFS = {
   // App
@@ -22,6 +23,9 @@ export const PREFS = {
   projects_intro_seen: B(false),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)
   pinned_chats: L(20),
+  // Assistant character (Character Engine, characters.js): a built-in id or one of the person's own characters. Kept on
+  // the server so every device shows the same character; an id that no longer resolves falls back to the main character.
+  character_id: I('approx-proxi'),
   // Approx Code appearance (screen 21)
   code_text_size: E('medium', 'small', 'large'), transcript_font: E('default', 'system', 'serif'), code_font: E('system', 'mono'), code_wrap: B(false), diff_signs: B(false),
   // Voice and dictation (screens 26–30)
@@ -40,6 +44,7 @@ export function mergePrefs(raw, patch) {
     if (!s) throw new HttpError(400, 'invalid_request', `Unknown preference: ${k}`);
     if (s.type === 'bool' && typeof v !== 'boolean') throw new HttpError(400, 'invalid_request', `${k} must be true or false`);
     if (s.type === 'ids' && !(Array.isArray(v) && v.length <= s.max && v.every((x) => typeof x === 'string' && /^[\w-]{1,64}$/.test(x)))) throw new HttpError(400, 'invalid_request', `${k} must be a list of at most ${s.max} ids`);
+    if (s.type === 'id' && !(typeof v === 'string' && /^[\w-]{1,64}$/.test(v))) throw new HttpError(400, 'invalid_request', `${k} must be an id`);
     if (s.type === 'enum' && !s.values.includes(v)) throw new HttpError(400, 'invalid_request', `${k} must be one of: ${s.values.join(', ')}`);
     cur[k] = s.type === 'ids' ? [...new Set(v)] : v;
   }
