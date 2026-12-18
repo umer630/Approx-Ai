@@ -43,13 +43,10 @@ async function databaseItem() {
 
 async function authItem() {
   if (!supabaseConfigured()) return item('auth', 'Authentication (Supabase)', 'core', 'not_configured', 'SUPABASE_URL / publishable key are not set');
-  // Supabase Auth's public health endpoint: free, no user data, no secret beyond the publishable key.
-  const r = await timed(async () => {
-    const res = await fetch(`${config.supabase.url.replace(/\/$/, '')}/auth/v1/health`, { headers: { apikey: config.supabase.publishableKey }, signal: AbortSignal.timeout(5000) });
-    return res.status;
-  });
-  if (r.ok && r.v === 200) return item('auth', 'Authentication (Supabase)', 'core', 'operational', `Supabase Auth health answered 200 in ${r.ms} ms`, { latency_ms: r.ms });
-  return item('auth', 'Authentication (Supabase)', 'core', 'error', r.ok ? `Supabase Auth health answered HTTP ${r.v}` : `Supabase Auth not reachable: ${r.e?.name || 'error'}`, { latency_ms: r.ms });
+  // Supabase Auth's public health endpoint: free, no user data, no secret beyond the publishable key. Asked twice.
+  const r = await (await import('./supabase.js')).authHealth();
+  if (r.status === 'ok') return item('auth', 'Authentication (Supabase)', 'core', 'operational', `Supabase Auth health answered 200 in ${r.ms} ms${r.attempts > 1 ? ' (second try)' : ''}`, { latency_ms: r.ms });
+  return item('auth', 'Authentication (Supabase)', 'core', 'error', r.status === 'unreachable' ? `Supabase Auth not reachable after 2 tries: ${r.error || 'error'}` : `Supabase Auth health answered ${r.status.replace('http_', 'HTTP ')}`, { latency_ms: r.ms });
 }
 
 async function modelItems() {

@@ -2,7 +2,7 @@
 # 4 to 6 hours), so the incident monitor and the mail pump looked "not running". This one job stays alive for almost
 # six hours and starts them itself on time: the incident monitor every 5 minutes, the mail pump every 10. Before it
 # ends it starts the next heartbeat, and its own cron restarts it if a run is ever lost. Free on a public repository.
-# It only starts the two existing workflows (with their default, no-email inputs); it reads and changes nothing else.
+# It only starts the two existing workflows (the mail pump with an hourly sign-in check that sends no email); it reads and changes nothing else.
 name: alert-heartbeat
 
 on:
@@ -35,7 +35,10 @@ jobs:
             gh workflow run incident-monitor.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" \
               || echo "::warning::could not start incident-monitor"
             if [ $(( i % 2 )) -eq 0 ]; then
-              gh workflow run maintenance-mail-pump.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f check_mail=false \
+              # Once an hour also check that the mail provider accepts our sign-in (sends no email), so the
+              # admin readiness card's "Email sign-in verified" stays fresh.
+              cm=false; [ $(( i % 12 )) -eq 0 ] && cm=true
+              gh workflow run maintenance-mail-pump.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f check_mail=$cm \
                 || echo "::warning::could not start maintenance-mail-pump"
             fi
             i=$(( i + 1 ))

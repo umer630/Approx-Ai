@@ -133,3 +133,19 @@ export function toHttpError(e) {
       return new HttpError(400, 'auth_error', e.message);
   }
 }
+
+/** Supabase Auth's public health endpoint, asked up to twice (a sleeping free project can take several seconds to
+ *  answer the first call). Returns { status: 'ok' | 'http_<code>' | 'unreachable', ms, attempts, error? }. */
+export async function authHealth() {
+  const url = `${config.supabase.url.replace(/\/$/, '')}/auth/v1/health`;
+  const t0 = Date.now(); let last = { status: 'unreachable', error: 'error' };
+  for (const [i, ms] of [[1, 6000], [2, 10000]]) {
+    try {
+      const r = await fetch(url, { headers: { apikey: config.supabase.publishableKey }, signal: AbortSignal.timeout(ms) });
+      if (r.status === 200) return { status: 'ok', ms: Date.now() - t0, attempts: i };
+      last = { status: `http_${r.status}` };
+      if (r.status < 500) break;          // a 4xx (e.g. a wrong key) will not get better on a second try
+    } catch (e) { last = { status: 'unreachable', error: e.name }; }
+  }
+  return { ...last, ms: Date.now() - t0, attempts: 2 };
+}

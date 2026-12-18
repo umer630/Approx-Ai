@@ -130,11 +130,7 @@ export async function verifyContact(t) {
 // ---------------------------------------------------------------- checks
 async function supabaseHealth() {
   if (!supabaseConfigured()) return { status: 'not_configured' };
-  const t0 = Date.now();
-  try {
-    const r = await fetch(`${config.supabase.url.replace(/\/$/, '')}/auth/v1/health`, { headers: { apikey: config.supabase.publishableKey }, signal: AbortSignal.timeout(6000) });
-    return { status: r.status === 200 ? 'ok' : `http_${r.status}`, ms: Date.now() - t0 };
-  } catch (e) { return { status: 'unreachable', error: e.name, ms: Date.now() - t0 }; }
+  return (await import('./supabase.js')).authHealth();
 }
 
 async function recentErrors() {
