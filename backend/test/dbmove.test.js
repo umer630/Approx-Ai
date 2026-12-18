@@ -1,0 +1,57 @@
+// One-time database move: copies every table from APPROX_DB_URL into TURSO_DATABASE_URL, read-only on the source,
+// idempotent, and closed to anyone without the move token.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createClient } from '@libsql/client';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'approx-move-'));
+process.env.APPROX_DB_URL = `file:${path.join(dir, 'old.db')}`;
+process.env.APPROX_TEST_EPHEMERAL_DB = '1';
+process.env.TURSO_DATABASE_URL = `file:${path.join(dir, 'new.db')}`;
+process.env.APPROX_DB_MOVE_ALLOW_FILE = '1';
+const TOKEN = 'm'.repeat(40);
+process.env.APPROX_DB_MOVE_TOKEN = TOKEN;
+const { req, makeUser, db, close } = await import('./helpers.js');
+test.after(close);
+
+const move = (body, token = TOKEN) => req('POST', '/api/ops/db-move', { body, headers: token ? { 'x-approx-db-move-token': token } : {} });
+
+test('the move route is invisible without the right token', async () => {
+  await makeUser();
+  assert.equal((await move({ action: 'status' }, null)).status, 404);
+  assert.equal((await move({ action: 'status' }, 'x'.repeat(40))).status, 404);
+});
+
+test('create tables, copy every row, add indexes; counts match and a second pass changes nothing', async () => {
+  for (let i = 0; i < 5; i++) await makeUser();
+  const before = (await move({ action: 'status' })).data;
+  assert.ok(before.source_rows > 0);
+  assert.equal(before.target_rows, 0);
+  assert.equal((await move({ action: 'create_tables' })).status, 200);
+  let next = {}; let rounds = 0;
+  do { const r = (await move({ action: 'copy', batch: 7, ...next })).data; next = r.next || {}; rounds++; if (r.done) break; } while (rounds < 500);
+  assert.equal((await move({ action: 'finish' })).status, 200);
+  const after = (await move({ action: 'status' })).data;
+  assert.equal(after.matched, true, JSON.stringify(after.tables.filter((t) => t.source !== t.target)));
+  // A catch-up pass picks up rows written after the first copy and skips the rest.
+  await makeUser();
+  let r; next = {};
+  do { r = (await move({ action: 'copy', ...next })).data; next = r.next || {}; } while (!r.done);
+  assert.equal((await move({ action: 'status' })).data.matched, true);
+  // Same user rows, byte for byte, in the new database.
+  const dst = createClient({ url: process.env.TURSO_DATABASE_URL, intMode: 'number' });
+  const a = await db.all('SELECT id, email FROM users ORDER BY id');
+  const b = (await dst.execute('SELECT id, email FROM users ORDER BY id')).rows.map((x) => ({ id: x.id, email: x.email }));
+  assert.deepEqual(b, a.map((x) => ({ id: x.id, email: x.email })));
+  dst.close();
+});
+
+test('it refuses a target that holds tables the app never had', async () => {
+  const dst = createClient({ url: process.env.TURSO_DATABASE_URL });
+  await dst.execute('CREATE TABLE someone_elses (x)');
+  dst.close();
+  assert.equal((await move({ action: 'create_tables' })).status, 409);
+});
