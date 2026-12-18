@@ -45,6 +45,18 @@ locks, memory, disk), and whether any data was lost or mixed between users.
 | 10 million rows, with indexes | 1,000 | FAIL (CPU 96 %) | 1,812 | 399 ms | 3,369 ms | 0 % |
 | 100 million rows (27 GB), with indexes | 500 | PASS | 1,901 | 88 ms | 541 ms | 0 % |
 | 100 million rows (27 GB), with indexes | 1,000 | FAIL (p99 over 2.5 s) | 1,939 | 380 ms | 2,952 ms | 0 % |
+| 160 million rows (43 GB), with indexes | 250 | PASS | 1,049 | 76 ms | 213 ms | 0 % |
+| 160 million rows (43 GB), with indexes | 500 | PASS | 1,194 | 286 ms | 2,104 ms | 0 % |
+| 160 million rows (43 GB), with indexes | 1,000 | FAIL (p99 over 2.5 s) | 1,125 | 747 ms | 5,681 ms | 0 % |
+
+At 160 million rows the database (43 GB) is almost three times the machine's memory (15.7 GB), so more reads go to disk and 500-user throughput drops from about 1,900 to about 1,200 req/s. Stress (500 users) and recovery passed, 0 errors, no crash, no data mixed between users, no real e-mail or AI call.
+
+### Estimate for 1 billion rows (not measured)
+
+- Size: about 270 GB on disk (0.27 GB per million rows). The free machine has about 60 GB, so it cannot hold it.
+- The app slows down rather than crashing: no stage at any size produced errors.
+- What breaks first: CPU, at about 1,000 users per 4 CPUs (seen at every size). Next, once the database is many times larger than memory, reads from disk: expect 500-user throughput to fall further unless the server has enough memory for the indexes and recent data (roughly 32 to 64 GB).
+- Admin pages that count or group whole tables (users, usage events) will slow down most; they need summary tables or indexes before 1 billion rows.
 
 The 10-million run found a real defect: `chats`, `files` and `artifacts` had no index on `project_id`, so deleting a
 project scanned every chat. Fixed with three additive indexes (commit a880843 on the work branch, not deployed).
