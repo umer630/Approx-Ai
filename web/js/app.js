@@ -17,6 +17,7 @@ import * as chattasks from './chattasks.js';
 import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } from './sidebar.js';
 import { approxBotPage, maybeShowBotLaunch, botNavLink, botHomeChip } from './approxbot.js';
 import { socialPage } from './social.js';
+import { openVoiceMode } from './voicemode.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -1331,7 +1332,7 @@ function renderComposer() {
     const empty = !ta.value.trim();
     const voice = voiceOK && empty && !state.streaming;
     send.classList.toggle('voice', voice);
-    if (!state.streaming) { send.replaceChildren(icon(voice ? 'waveform' : 'send')); send.setAttribute('aria-label', voice ? 'Voice' : 'Send'); }
+    if (!state.streaming) { send.replaceChildren(icon(voice ? 'waveform' : 'send')); send.setAttribute('aria-label', voice ? 'Voice mode' : 'Send'); send.title = voice ? 'Voice mode' : 'Send'; }
     else { send.replaceChildren(icon(empty ? 'stop' : 'send')); send.setAttribute('aria-label', empty ? 'Stop' : 'Queue message'); }
     ta.placeholder = state.streaming ? 'Queue a message' : (ta.dataset.ph || ta.placeholder);
     send.disabled = !state.streaming && empty && !voiceOK;
@@ -1354,10 +1355,9 @@ function renderComposer() {
       if (state.queueChat !== state.chat?.id) state.queue = []; state.queueChat = state.chat?.id; state.queue = [...(state.queue || []), q].slice(0, 5); ta.value = ''; sync(); renderQueue(); toast('Queued — sends when this reply finishes'); return;
     }
     const text = ta.value.trim();
-    if (!text) {   // Voice: dictate now; when dictation ends with words, send and read the answer aloud
+    if (!text) {   // Voice mode: a hands-free conversation with the orb (listen, answer aloud, listen again)
       if (!send.classList.contains('voice')) return;
-      state.voiceTurn = true; toast('Listening… tap the mic or pause to finish', 2000);
-      document.querySelector('.composer .mic')?.startDictation?.();
+      openVoiceMode({ mic: document.querySelector('.composer .mic'), isStreaming: () => !!state.streaming, stopReply: () => state.streaming?.abort() });
       return;
     }
     ta.value = ''; sync(); sendMessage(text, send);
@@ -1470,6 +1470,7 @@ function micButton(ta, sync) {
   // /api/voice/transcribe. Browser speech recognition is used only when the server cannot transcribe.
   let mode = 'browser'; let mr = null; let busy = false;
   let segs = []; let segGen = 0; let segStartMs = 0; let lastLoud = 0; let rotating = false;
+  let autoEnd = false; let heard = false;   // voice mode: end the turn by itself after the person stops talking
   const wave = h('canvas', { class: 'rec-wave', 'aria-hidden': 'true' });
   const clock = h('span', { class: 'rec-clock', role: 'timer', 'aria-label': 'Recording time' }, '0:00');
   const state1 = h('span', { class: 'rec-state', 'aria-live': 'polite' }, 'Recording');
@@ -1486,6 +1487,12 @@ function micButton(ta, sync) {
   const tick = () => {
     const sec = Math.floor(elapsed() / 1000); clock.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     if (mode === 'server' && phase === 'recording' && elapsed() >= STT_MAX_MS) { toast('Recordings are limited to 5 minutes; transcribing what you said.'); finish('stop'); return; }
+    if (autoEnd && mode === 'server' && phase === 'recording' && meterLive) {
+      const q = performance.now() - lastLoud;
+      if (q < 250) heard = true;
+      if (heard && q > 1300 && elapsed() > 900) { finish('send'); return; }
+      if (!heard && elapsed() > 15000) { finish('cancel'); return; }   // nothing said: stop listening, nothing is sent
+    }
     if (mode === 'server' && phase === 'recording' && mr && !rotating) {
       const segMs = elapsed() - segStartMs;
       const quiet = meterLive && performance.now() - lastLoud > SEG_QUIET_MS;
@@ -1591,7 +1598,7 @@ function micButton(ta, sync) {
     if (!server && !SR) { toast('Voice transcription isn’t available right now. Please type your message.', 4000); return; }
     mode = server ? 'server' : 'browser';
     before = ta.value; total = 0; levels = []; errored = false; afterEnd = null; startedAt = Date.now();
-    segGen++; segs = []; segStartMs = 0; lastLoud = performance.now(); rotating = false;
+    segGen++; segs = []; segStartMs = 0; lastLoud = performance.now(); rotating = false; heard = false;
     recRow.classList.remove('error', 'finishing');
     phase = 'recording'; setPaused(false); showUI(true); tick();   // the recorder is on screen at once
     characterEvent('voice:listen-start');
@@ -1688,7 +1695,7 @@ function micButton(ta, sync) {
     try { rec = session(); } catch { fail('Voice input could not resume.', true); }
   }
   function close() {
-    phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf); characterEvent('voice:listen-end');
+    autoEnd = false; phase = 'idle'; clearInterval(timer); timer = null; cancelAnimationFrame(raf); characterEvent('voice:listen-end');
     if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch { /* ignore */ } }
     mr = null; stopMeter();
     recRow.classList.remove('error', 'finishing'); retryBtn.hidden = true; againBtn.hidden = true;
@@ -1758,6 +1765,11 @@ function micButton(ta, sync) {
     begin();
   });
   btn.startDictation = () => begin();
+  // Voice mode drives the same recorder: one spoken turn that ends by itself and is sent, then the answer is read aloud.
+  btn.startVoiceTurn = () => { if (phase !== 'idle' || busy) return; if (recRow.classList.contains('error')) finish('cancel'); autoEnd = true; state.voiceTurn = true; begin(); };
+  btn.finishTurn = () => finish('send');
+  btn.cancelTurn = () => { if (phase !== 'idle' || busy || recRow.classList.contains('error')) finish('cancel'); state.voiceTurn = false; state.speakNext = false; };
+  btn.voicePhase = () => (busy || recRow.classList.contains('finishing') ? 'transcribing' : recRow.classList.contains('error') ? 'error' : phase === 'idle' ? 'idle' : 'recording');
   return btn;
 }
 
@@ -1837,7 +1849,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
         const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now(),
           activity: act.el.isConnected ? act.summary() : null, usage: d.token_usage || { unavailable: true, model: routeInfo?.model_name || null } };
         state.messages.push(msg); live.replaceWith(messageEl(msg));
-        if (state.speakNext) { state.speakNext = false; speak(msg.content); }
+        if (state.speakNext) { state.speakNext = false; speak(msg.content, { onEnd: () => window.dispatchEvent(new CustomEvent('approx:spoken')) }); }
       },
       error: (e) => { throw new ApiError(500, { error: e }); },
     }, ctrl.signal);

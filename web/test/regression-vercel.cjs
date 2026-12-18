@@ -388,7 +388,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('markdown: code block rendered', await last.locator('pre code').count() >= 1);
     ok('code block copy button', await last.locator('[data-copy-code]').count() >= 1);
     ok('message copy + regenerate buttons', await last.locator('[aria-label="Copy"]').count() >= 1 && await last.locator('[aria-label="Regenerate"]').count() >= 1);
-    ok('send button returns to normal after the reply (Voice when empty, Send with text)', ['Send', 'Voice'].includes(await sendBtn.getAttribute('aria-label')));
+    ok('send button returns to normal after the reply (Voice when empty, Send with text)', ['Send', 'Voice', 'Voice mode'].includes(await sendBtn.getAttribute('aria-label')));
     ok('URL switched to chat route', /#\/c\/\w+/.test(p.url()));
     await p.waitForTimeout(600);
     ok('header shows the session title', (await p.locator('#chat-title').innerText()).length > 0 && (await p.locator('#chat-title').innerText()) !== 'New chat');
