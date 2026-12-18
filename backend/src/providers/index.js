@@ -253,6 +253,15 @@ async function simulate({ model, mode, version, messages, onDelta }) {
     onDelta?.(json);
     return { text: json, usage: { prompt_tokens: 0, completion_tokens: 0, simulated: true } };
   }
+  if (messages[0]?.content.includes('SOCIAL_JSON_PROTOCOL')) {
+    // Clearly labelled simulator drafts (tests / development only): one per platform named in the instructions.
+    const sys = messages[0].content;
+    const platforms = ['x', 'linkedin', 'instagram', 'facebook', 'tiktok'].filter((p) => new RegExp(`^- ${p}:`, 'm').test(sys));
+    const json = JSON.stringify({ posts: platforms.map((platform) => ({ platform, variant: 1, text: `[Development simulator] Draft for ${platform}: ${last.split('\n')[0].slice(0, 80)}`,
+      hashtags: ['#Approx'], ...(platform === 'instagram' ? { alt_text: 'Simulator alt text' } : {}) })) });
+    onDelta?.(json);
+    return { text: json, usage: { prompt_tokens: 0, completion_tokens: 0, simulated: true } };
+  }
   if (messages[0]?.content.includes('TASKPLAN_JSON_PROTOCOL')) {
     const json = JSON.stringify({ tasks: [{ title: '[Simulator] Research the requirements', detail: last.slice(0, 120) }, { title: '[Simulator] Draft the deliverable', detail: 'Simulator output: no model ran.' }] });
     onDelta?.(json);

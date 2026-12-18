@@ -8,6 +8,7 @@ import { backendStatus } from '../providers/index.js';
 import { modeList, DEFAULT_MODE } from '../catalog.js';
 import { complete } from '../engine.js';
 import { maybeSummarize } from '../contextsummary.js';
+import { markdownToDocx } from '../docxexport.js';
 import { afterResponse } from '../maintenance.js';
 import { usageSummary } from '../quota.js';
 import crypto from 'node:crypto';
@@ -179,7 +180,7 @@ export function registerChatRoutes(r) {
     const u = requireUser(ctx);
     const c = await ownChat(u.id, p.id);
     const msgs = await all("SELECT role, content, model_id, mode, created_at FROM messages WHERE chat_id = ? AND user_id = ? AND role != 'system' ORDER BY created_at", c.id, u.id);
-    const fmt = url.searchParams.get('format') === 'json' ? 'json' : 'md';
+    const fmt = ['json', 'docx'].includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'md';
     const safe = (c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'conversation';
     if (fmt === 'json') {
       res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safe)}.json"`);
@@ -187,6 +188,11 @@ export function registerChatRoutes(r) {
     }
     const md = [`# ${c.title || 'Conversation'}`, '', `_Exported from Approx AI on ${new Date().toISOString().slice(0, 10)}_`, '']
       .concat(msgs.flatMap((m) => [`## ${m.role === 'user' ? 'You' : `Approx AI${m.model_id ? ` (${m.model_id})` : ''}`}`, '', m.content, ''])).join('\n');
+    if (fmt === 'docx') {
+      const file = markdownToDocx({ title: c.title || 'Conversation', markdown: md });
+      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename="${encodeURIComponent(safe)}.docx"`, 'Content-Length': file.length, 'Cache-Control': 'no-store' });
+      return res.end(file);
+    }
     res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${encodeURIComponent(safe)}.md"`, 'Cache-Control': 'no-store' });
     res.end(md);
   });

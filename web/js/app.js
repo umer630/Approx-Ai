@@ -15,6 +15,7 @@ import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
 import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } from './sidebar.js';
+import { socialPage } from './social.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -44,6 +45,7 @@ const routes = [
   [/^#\/fab500x\/(prj_\w+)$/, (m) => { shellEl = null; return fab.ideView(app, m[1]); }],
   [/^#\/library(?:\/(artifacts))?$/, (m) => shell(() => libraryPage(m[1] || 'chats', pages, wsp), { composer: false })],
   [/^#\/explore$/, () => shell(() => explorePage(), { composer: false })],
+  [/^#\/social$/, () => shell(() => socialPage(), { composer: false })],
   [/^#\/history(\?search)?$/, (m) => shell(() => pages.historyPage({ focusSearch: !!m[1] }), { composer: false })],
   [/^#\/work$/, () => shell(() => wsp.workspaceHome('work', { extra: pages.workExtras() }), { composer: false })],
   [/^#\/files$/, () => shell(() => wsp.filesPage(), { composer: false })],
@@ -719,7 +721,7 @@ function shell(renderMain, { composer = true } = {}) {
 }
 function pageTitle(route) {
   return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
-    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
+    '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore', '#/social': 'Social posts' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
   if (titleEl) titleEl.textContent = t;
@@ -1031,12 +1033,12 @@ function openChatMenu() {
       }),
       item('archive', 'Archive', async () => { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { archived: true } }); refreshRecent(true); toast('Archived'); newChat(); }),
       item('flag', 'Send feedback', () => pages.openFeedbackSheet({ chatId: c.id })),
-      item('download', 'Export as Markdown', async () => {
-        const r = await fetch(`/api/chats/${c.id}/export?format=md`, { credentials: 'same-origin' });
+      ...[['md', 'Export as Markdown'], ['docx', 'Export as Word (.docx)']].map(([fmt, label]) => item(fmt === 'md' ? 'download' : 'file', label, async () => {
+        const r = await fetch(`/api/chats/${c.id}/export?format=${fmt}`, { credentials: 'same-origin' });
         if (!r.ok) throw new Error('Export failed. Please try again.');
-        const blob = await r.blob(); const a = h('a', { href: URL.createObjectURL(blob), download: `${(c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'conversation'}.md` });
+        const blob = await r.blob(); const a = h('a', { href: URL.createObjectURL(blob), download: `${(c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'conversation'}.${fmt}` });
         document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Exported');
-      }),
+      })),
       item('trash', 'Delete', async () => {
         if (!(await confirmDialog('Delete session?', 'It moves to Trash in History, where you can restore it.', 'Delete', true))) return;
         await api(`/api/chats/${c.id}`, { method: 'DELETE' }); refreshRecent(true); toast('Moved to trash'); newChat();

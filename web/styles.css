@@ -1874,3 +1874,15 @@ a.cx-card.cx-plan { cursor: pointer; }
 .tour-dots i.on { background: var(--green); width: 20px; border-radius: 999px; }
 .tour-actions { justify-content: flex-end; gap: 8px; }
 @media (prefers-reduced-motion: reduce) { .sb-chev svg, .sb-group { transition: none; } }
+
+/* ---------------- Social posts studio ---------------- */
+.social-form { display: grid; gap: 10px; max-width: 760px; }
+.social-form textarea { resize: vertical; }
+.social-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.social-opts > div { display: grid; gap: 4px; }
+.chip-row .chip.on { background: var(--green); border-color: var(--green); color: var(--on-green, #fff); }
+.social-results { display: grid; gap: 12px; max-width: 760px; margin-top: 16px; }
+.social-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 8px; background: var(--surface); }
+.social-card.over { border-color: var(--danger); }
+.social-text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.danger-text { color: var(--danger); }

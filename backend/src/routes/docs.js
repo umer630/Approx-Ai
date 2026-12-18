@@ -9,6 +9,7 @@ import * as storage from '../storage.js';
 import { normalizeSheet, sheetToCsv } from '../../../web/js/formula.js';
 import { normalizeDeck, deckOutline, SlidesError } from '../../../web/js/slides.js';
 import { deckToPptx, deckToPdf } from '../slidesexport.js';
+import { markdownToDocx } from '../docxexport.js';
 
 const KINDS = ['note', 'file', 'ai_response', 'chat_record', 'report'];
 const CATEGORIES = ['general', 'technical', 'business'];
@@ -343,7 +344,7 @@ export function registerDocRoutes(r) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename)}`, 'Content-Length': data.length, 'Cache-Control': 'private, no-store' });
       return res.end(data);
     }
-    const base = d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv|pptx|pdf)$/i, '').slice(0, 100) || 'document';
+    const base = d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv|pptx|pdf|docx)$/i, '').slice(0, 100) || 'document';
     if (d.format === 'slides') {
       const want = url.searchParams.get('format') === 'pdf' ? 'pdf' : 'pptx';
       let file;
@@ -353,6 +354,12 @@ export function registerDocRoutes(r) {
       return res.end(file);
     }
     const sheet = d.format === 'sheet';
+    if (!sheet && url.searchParams.get('format') === 'docx') {
+      // Native Word document (headings, lists, tables, links, Urdu right-to-left), built on the server.
+      const file = markdownToDocx({ title: d.title, markdown: d.content || '', updatedAt: d.updated_at });
+      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${base}.docx`)}`, 'Content-Length': file.length, 'Cache-Control': 'private, no-store' });
+      return res.end(file);
+    }
     const body = Buffer.from(sheet ? '\uFEFF' + sheetToCsv(d.content) : `# ${d.title}\n\n${d.content}`, 'utf8');
     const name = (d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv)$/i, '').slice(0, 100) || 'document') + (sheet ? '.csv' : '.md');
     res.writeHead(200, { 'Content-Type': sheet ? 'text/csv; charset=utf-8' : 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'Content-Length': body.length, 'Cache-Control': 'private, no-store' });

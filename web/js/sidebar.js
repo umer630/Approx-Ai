@@ -162,6 +162,8 @@ const EXPLORE = [
     ['#/research', 'research', 'Research', 'Answers with cited sources.'],
     ['#/docs', 'doc', 'Approx Doc', 'Documents you can edit and share.'],
     ['#/scheduled', 'clock', 'Scheduled', 'Tasks that run on a schedule.']]],
+  ['Create', [
+    ['#/social', 'spark', 'Social posts', 'Drafts for X, LinkedIn, Instagram, Facebook and TikTok. You post them yourself.']]],
   ['People and personality', [
     ['#/agents', 'people', 'Agents', 'Assistants with their own instructions and tools.'],
     ['#/messages', 'mail', 'Messages', 'Direct messages with other people.'],
