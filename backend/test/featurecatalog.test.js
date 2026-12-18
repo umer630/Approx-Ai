@@ -26,11 +26,19 @@ test('seeded proposals, search, approve → test → promote gates, dependencies
   const a = await asAdmin(await makeUser());
   const l = await req('GET', '/api/admin/features', { token: a.token });
   assert.equal(l.status, 200); assert.ok(l.data.total >= 183); assert.equal(l.data.counts.proposed, l.data.total);
+  // The code review of 18 Dec 2026: features already in the app are marked built, new proposals added, untouched ones re-planned.
+  const by = (id) => l.data.features.find((f) => f.id === id);
+  assert.equal(by('f_d7').impl_status, 'done'); assert.equal(by('f_d7').approval, 'proposed');
+  assert.equal(by('f_d74').impl_status, 'in_progress');
+  assert.equal(by('f_r1').priority, 'critical'); assert.ok(l.data.total >= 192);
+  const untouched = l.data.features.filter((f) => f.impl_status === 'not_started' && f.planned_date).map((f) => f.planned_date).sort();
+  assert.equal(by('f_r1').planned_date, untouched[0]);
+  assert.ok(by('f_r2').planned_date < by('f_d1').planned_date);
   assert.equal(l.data.program.total_releases, 1253);
-  const d1 = l.data.features.find((f) => f.release_id === 'D1');
-  assert.equal(d1.planned_date, '2026-12-15'); assert.equal(d1.approval, 'proposed');
-  const s = await req('GET', '/api/admin/features?q=D2', { token: a.token });
-  assert.ok(s.data.features.some((f) => f.release_id === 'D2'));
+  const d1 = l.data.features.find((f) => f.id === 'f_d1');
+  assert.ok(d1.planned_date > new Date().toISOString().slice(0, 10)); assert.equal(d1.approval, 'proposed');
+  const s = await req('GET', `/api/admin/features?q=${d1.release_id}`, { token: a.token });
+  assert.ok(s.data.features.some((f) => f.id === 'f_d1'));
   // Promotion refused before approval and passing staging tests.
   let r = await req('PATCH', `/api/admin/features/${d1.id}`, { token: a.token, body: { promotion: 'approved_for_production' } });
   assert.equal(r.status, 400);

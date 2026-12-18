@@ -10,6 +10,7 @@
 import { one, all, run, now } from './db.js';
 import { bad, notFound } from './http.js';
 import SEED from './data/roadmap-seed.js';
+import * as REV from './data/roadmap-rev-2026-12-18.js';
 
 export const PROGRAM_START = '2026-12-15';   // first Tuesday after the programme was set (Sat 12 Dec 2026)
 export const PROGRAM_YEARS = 12;
@@ -58,7 +59,47 @@ async function ensureSeed() {
       'pending', f.acceptance.join('\n'), '', JSON.stringify([{ at: t, by: 'system', change: 'Imported from the roadmap as a proposal' }]), t, t);
     }
   }
+  await applyRevision();
   seeded = true;
+}
+
+// The code review of 18 Dec 2026 (data/roadmap-rev-2026-12-18.js), applied once. It never changes an owner's
+// approval, tests or production decision, and only re-plans proposals nobody has touched yet.
+async function applyRevision() {
+  const marker = `f_${REV.added[0].id.toLowerCase()}`;
+  if (await one('SELECT 1 x FROM feature_catalog WHERE id = ?', marker)) return;
+  const t = now(); const by = `roadmap review ${REV.REVISION}`;
+  const note = async (id, change, sets = {}) => {
+    const f = await one('SELECT * FROM feature_catalog WHERE id = ?', id); if (!f) return;
+    const history = [...JSON.parse(f.history || '[]'), { at: t, by, change }].slice(-100);
+    const keys = Object.keys(sets);
+    await run(`UPDATE feature_catalog SET ${keys.map((k) => `${k} = ?, `).join('')}history = ?, updated_at = ? WHERE id = ?`, ...keys.map((k) => sets[k]), JSON.stringify(history), t, id);
+  };
+  for (const [sid, why] of Object.entries(REV.done)) {
+    const f = await one('SELECT impl_status FROM feature_catalog WHERE id = ?', `f_${sid.toLowerCase()}`);
+    if (f && f.impl_status !== 'done') await note(`f_${sid.toLowerCase()}`, `Already in the app: ${why}`, { impl_status: 'done' });
+  }
+  for (const [sid, why] of Object.entries(REV.started)) {
+    const f = await one('SELECT impl_status FROM feature_catalog WHERE id = ?', `f_${sid.toLowerCase()}`);
+    if (f && f.impl_status === 'not_started') await note(`f_${sid.toLowerCase()}`, `Partly built: ${why}`, { impl_status: 'in_progress' });
+  }
+  for (const a of REV.added) {
+    await run(`INSERT OR IGNORE INTO feature_catalog (id, name, description, category, priority, release_id, dependencies, approval, impl_status, test_status,
+      promotion, test_requirements, release_notes, history, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `f_${a.id.toLowerCase()}`, a.name, a.description, a.category, a.priority, null, '[]', 'proposed', 'not_started', 'not_tested', 'pending',
+    a.acceptance.join('\n'), '', JSON.stringify([{ at: t, by, change: 'Proposed in the code review' }]), t, t);
+  }
+  // Re-plan untouched proposals from the first release slot after today.
+  const today = new Date(t).toISOString().slice(0, 10);
+  const slots = releaseSlots(); let k = slots.findIndex((x) => x.date > today); if (k < 0) return;
+  const free = await all("SELECT id, release_id FROM feature_catalog WHERE approval = 'proposed' AND impl_status = 'not_started' AND promotion = 'pending'");
+  const num = (r) => (r ? Number(String(r).slice(1)) : 1e9);
+  const pos = new Map(REV.order.map((x, i) => [`f_${x.toLowerCase()}`, i]));
+  free.sort((a, b) => (pos.get(a.id) ?? 1e6) - (pos.get(b.id) ?? 1e6) || num(a.release_id) - num(b.release_id) || a.id.localeCompare(b.id));
+  for (const f of free) {
+    const slot = slots[k++]; if (!slot) break;
+    if (f.release_id !== slot.id) await note(f.id, `Release: ${f.release_id ?? '—'} → ${slot.id} (${slot.date})`, { release_id: slot.id });
+  }
 }
 
 const view = (r) => ({ id: r.id, name: r.name, description: r.description, category: r.category, priority: r.priority,
