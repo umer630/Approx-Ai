@@ -7,6 +7,8 @@ import { modelsForUser, getModel, canUseModel, MODES } from '../models.js';
 import { backendStatus } from '../providers/index.js';
 import { modeList, DEFAULT_MODE } from '../catalog.js';
 import { complete } from '../engine.js';
+import { maybeSummarize } from '../contextsummary.js';
+import { afterResponse } from '../maintenance.js';
 import { usageSummary } from '../quota.js';
 import crypto from 'node:crypto';
 import * as storage from '../storage.js';
@@ -387,6 +389,10 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [], task_id: asstId,
       token_usage: tokenUsage, token_usage_status: tokenUsage ? 'reported' : 'unavailable' });
     sse.end();
+    // After the answer is sent: summarise older turns that no longer fit the context budget (real model call, counted in usage).
+    if (kind === 'chat' && !result.refused && !chat.temporary && !agent && r2?.model?.id) {
+      afterResponse(maybeSummarize({ user, chatId: chat.id, modelId: r2.model.id, mode: r2.mode }));
+    }
   } catch (e) {
     if (!streamed) await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});   // no answer started → roll the question back
     if (!sse) throw e;   // nothing sent yet → normal JSON error response

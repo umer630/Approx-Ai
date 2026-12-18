@@ -221,6 +221,9 @@ function usageExtras(d) {
     h('h2', { class: 'section' }, 'By app (this cycle)'),
     d.by_source.length ? h('div', { class: 'list' }, d.by_source.map((x) => h('div', { class: 'list-item static model-row' }, h('span', { class: 'grow' }, APP_NAME[x.app] || x.app), h('span', { class: 'small' }, `${x.requests}`), meter((x.requests / srcTotal) * 100))))
       : h('p', { class: 'muted' }, 'No requests yet this cycle.'),
+    d.background && (d.background.context_summaries || d.background.tool_planning)
+      ? h('p', { class: 'small muted' }, `Included above: ${d.background.context_summaries} summar${d.background.context_summaries === 1 ? 'y' : 'ies'} of older messages in long chats and ${d.background.tool_planning} tool-planning request${d.background.tool_planning === 1 ? '' : 's'}. You can switch summaries off in Settings, under Memory.`)
+      : null,
     h('h2', { class: 'section' }, 'Model that answered (this cycle)'),
     d.by_served_model.length ? h('div', { class: 'list' }, d.by_served_model.map((x) => h('div', { class: 'list-item static' }, h('span', { class: 'grow' }, modelName(x.model_id)), h('span', { class: 'small muted' }, `${x.requests} requests${tok(x)}`))))
       : h('p', { class: 'muted' }, 'No requests yet this cycle.'),

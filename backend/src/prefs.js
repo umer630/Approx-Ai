@@ -18,7 +18,7 @@ export const PREFS = {
   // Connectors (screen 22)
   connector_discovery: B(true),
   // Memory ("Your Approx": search and reference past chats; keep sensitive topics out of saved memory when off)
-  memory_search_chats: B(true), memory_sensitive: B(true),
+  memory_search_chats: B(true), summarize_old_turns: B(true), memory_sensitive: B(true),
   // Projects intro (shown once, then remembered on the server for every device)
   projects_intro_seen: B(false),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)

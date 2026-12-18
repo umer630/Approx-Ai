@@ -971,6 +971,7 @@ async function personalization() {
     h('p', { class: 'st-help' }, 'Your instructions apply to every new reply, in all chats.'),
     label('Memory'),
     group(row({ ic: 'brain', title: 'Use memory', sub: 'Approx remembers details you ask it to and uses them in replies', right: toggle(!!st.memory_enabled, (v) => saveSettings({ memory_enabled: v }), 'Use memory') }),
+      row({ ic: 'list', title: 'Summarise older messages', sub: 'In long chats, older messages that no longer fit are kept as a short summary written by the model. Each summary counts as one request in your usage.', right: toggle(prefs().summarize_old_turns !== false, (v) => savePrefs({ summarize_old_turns: v }), 'Summarise older messages') }),
       row({ ic: 'search', title: 'Search and reference chats', sub: 'Allow Approx to look in your own earlier chats for relevant details. Works while memory is on.', right: toggle(prefs().memory_search_chats !== false, (v) => savePrefs({ memory_search_chats: v }), 'Search and reference chats') }),
       row({ ic: 'lock', title: 'Include sensitive topics in memory', sub: 'Allow Approx to save details about sensitive topics, like health or religious beliefs, when you ask it to remember them.', right: toggle(prefs().memory_sensitive !== false, (v) => savePrefs({ memory_sensitive: v }), 'Include sensitive topics in memory') })),
     label('Saved memories'),

@@ -9,6 +9,7 @@ import { catalogModel } from './catalog.js';
 import { servingVersion } from './providers/index.js';
 import { consumeQuota, recordUsageResult } from './quota.js';
 import { streamCompletion } from './providers/index.js';
+import { splitHistory, validSummary, budgetWithSummary, summaryBlock, SUMMARY_MAX_CHARS } from './contextsummary.js';
 
 
 async function settingsOf(userId) { return await one('SELECT * FROM settings WHERE user_id = ?', userId) || {}; }
@@ -140,15 +141,20 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
   if (chat?.session_id) { const { sessionContext } = await import('./routes/worksessions.js'); system += await sessionContext(user.id, chat.session_id, text, selectPassages); }
 
   if (systemExtra) system += `\n\n${systemExtra}`;
-  const history = given ? given : chat ? await all("SELECT role, content FROM messages WHERE chat_id = ? AND user_id = ? AND status = 'complete' ORDER BY created_at", chat.id, user.id) : [];
+  const history = given ? given : chat ? await all("SELECT role, content, created_at FROM messages WHERE chat_id = ? AND user_id = ? AND status = 'complete' ORDER BY created_at", chat.id, user.id) : [];
   const maxContext = modeParams(model.id, mode).context_chars; // efficiency mode sets the context budget
-  const trimmed = [];
-  let size = 0;
-  for (let i = history.length - 1; i >= 0; i--) {
-    size += history[i].content.length;
-    if (size > maxContext) break;
-    trimmed.unshift({ role: history[i].role, content: history[i].content });
+  let split = splitHistory(history, maxContext);
+  // Older turns that no longer fit come back as a short summary (contextsummary.js), never silently lost when one exists.
+  if (split.dropped.length && chat?.id && !given) {
+    const sum = await validSummary(chat.id, user.id).catch(() => null);
+    if (sum) {
+      split = splitHistory(history, budgetWithSummary(maxContext, Math.min(sum.summary.length, SUMMARY_MAX_CHARS)));
+      const firstKept = split.kept[0]?.created_at;
+      const gap = split.dropped.some((m) => m.created_at > sum.upto_created_at && (firstKept == null || m.created_at < firstKept));
+      system += summaryBlock(sum.summary, gap);
+    }
   }
+  const trimmed = split.kept.map((m) => ({ role: m.role, content: m.content }));
   // Images go to an image-capable model as real image content (pixels), not as a filename.
   const parts = images?.length && seesImages(model) ? await imageParts(user.id, images) : [];
   const last = parts.length ? [{ type: 'text', text: text + (attachText || '') }, ...parts]

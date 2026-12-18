@@ -1159,6 +1159,12 @@ async function migrate(c) {
   await c.execute('CREATE INDEX IF NOT EXISTS idx_chat_sections_user ON chat_sections(user_id, position)');
   if (!(await hasColumn(c, 'chats', 'section_id'))) await c.execute('ALTER TABLE chats ADD COLUMN section_id TEXT');
   await c.execute('CREATE INDEX IF NOT EXISTS idx_chats_section ON chats(user_id, section_id) WHERE section_id IS NOT NULL');
+  // Context summary: a model-written summary of the older turns of a chat that no longer fit the context budget.
+  // upto_created_at / upto_count let a reader check that the summarised messages still exist (an edit or regenerate
+  // deletes later messages; a stale summary is then ignored and rewritten).
+  await c.execute(`CREATE TABLE IF NOT EXISTS chat_summaries (chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, summary TEXT NOT NULL DEFAULT '', upto_created_at INTEGER,
+    upto_count INTEGER NOT NULL DEFAULT 0, model_id TEXT, lease_until INTEGER, updated_at INTEGER NOT NULL)`);
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

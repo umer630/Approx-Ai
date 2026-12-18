@@ -178,8 +178,10 @@ export function registerMeRoutes(r) {
     const byChat = await all(`SELECT e.chat_id, c.title, COUNT(*) requests, COALESCE(SUM(e.tokens_in),0) tokens_in, COALESCE(SUM(e.tokens_out),0) tokens_out, MAX(e.created_at) last_at
       FROM usage_events e JOIN chats c ON c.id = e.chat_id AND c.user_id = e.user_id AND c.deleted_at IS NULL
       WHERE e.user_id = ? AND e.created_at >= ? GROUP BY e.chat_id ORDER BY requests DESC LIMIT 10`, u.id, since);
+    // Requests Approx made on the person's behalf around an answer (also counted above): summaries of older turns, tool planning.
+    const bg = await one("SELECT SUM(source = 'context-summary') context_summaries, SUM(source = 'tool-planner') tool_planning FROM usage_events WHERE user_id = ? AND created_at >= ?", u.id, since);
     const controls = await usageControls(u.id);
-    sendJson(res, 200, { ...summary, by_model: byModel, tokens, daily: days, all_time_requests: totals.requests,
+    sendJson(res, 200, { ...summary, background: { context_summaries: Number(bg?.context_summaries) || 0, tool_planning: Number(bg?.tool_planning) || 0 }, by_model: byModel, tokens, daily: days, all_time_requests: totals.requests,
       periods: { today: periods.today || 0, last_7_days: periods.week || 0 }, by_source: bySource, by_served_model: byServed, by_status: byStatus,
       by_session: byChat, controls,
       cost: { available: false, note: 'Cost is not shown: Approx has no model prices and no provider billing data connected, so any figure would be a guess.' },
