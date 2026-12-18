@@ -25,6 +25,9 @@ No live attacks were run against production.
 - **Secrets**: no keys found in `web/`. Connector logs record the error reason and status, never the token.
 - **Dependencies**: `npm audit --omit=dev` reports 0 known vulnerabilities in both the root and backend packages.
 
+- **Helpers (Approx Bot)**: link keys are stored as SHA-256 hashes and work only on `/api/helpers/v1`. Every task waits for the person's approval, may touch only the project and clean files the link allows (max 10), runs a limited set of capabilities, and is rate limited (120 per hour per link). Revoking a link cancels its waiting tasks. Being connected grants nothing by itself.
+- **Usage keys**: a reused Idempotency-Key cannot be used to get free requests; only a retry after a server failure reuses the counted row.
+
 ## Remaining risks (not fixed here)
 
 | # | Risk | Severity | What it needs |
@@ -32,7 +35,7 @@ No live attacks were run against production.
 | R1 | Preview deployments use the same database as production. A preview build with a bug could change real data. | High | A separate free preview database (for example a second Turso database) and `APPROX_DB_URL` set only for the Preview environment. Needs Umer's yes to change Vercel env vars. |
 | R2 | No real antivirus engine. `CLAMDSCAN_PATH` is empty in production, so only the heuristic scan runs. | Medium | A ClamAV host or a paid scanning service. Needs Umer's yes (cost). |
 | R3 | No `/.well-known/security.txt`, so researchers have no reporting address. | Low | Umer chooses the public contact address. |
-| R4 | No database backup before migrations. This branch adds new tables (`characters`) with CREATE IF NOT EXISTS only, which is additive. | Medium | A Turso backup before this branch is deployed. |
+| R4 | No database backup before migrations. This branch adds new tables (`characters`, `helper_links`, `helper_tasks`, `helper_task_logs`, `usage_controls`) and new nullable columns on `usage_events`. All are additive, but `usage_events` is large in production. | Medium | A Turso backup before this branch is deployed. |
 | R5 | Android app does not yet render the new character. Not a security issue; noted for completeness. | Info | Native work in a later step. |
 
 ## Not done

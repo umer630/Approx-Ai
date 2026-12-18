@@ -2,7 +2,7 @@
 
 Production runs commit `1ac9b23`. This audit reads the code at that commit plus the branch
 `feature/master-upgrade-2026-12-18`, the database migrations in `backend/src/db.js`, the routes in
-`backend/src/routes`, the web modules in `web/js`, and the backend test suite (447 tests).
+`backend/src/routes`, the web modules in `web/js`, and the backend test suite (453 tests after this branch: 450 pass, 0 fail, 3 skipped).
 
 **How to read the grades**
 
@@ -35,7 +35,7 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | Model router and capability selection | A | `modelrouter.js`, model registry, router tests |
 | Conversation management (archive, trash, projects, retention) | A | `/api/chats` views and filters |
 | Branches | A | `POST /api/chats/:id/branch` |
-| Chat search | B | Title/content search via `?q=`; no filters by date or model |
+| Chat search | New | `?q=` plus filters by model, time window and titles only (1e8ae99, `search.test.js`) |
 | Export | A | `GET /api/chats/:id/export` |
 | Memory controls | A | `/api/memory` CRUD |
 | Context management | B | History trimmed to a per-mode character budget; no summarising of older turns |
@@ -86,8 +86,8 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 | AI tutor, subject material | A | Education work sessions with teacher prompt |
 | Quiz generation and attempts | A | `/api/work-sessions/:id/quiz` |
 | Flashcards, study plan, exam prep | A | Work-session endpoints |
-| Question paper generation | E | Not found |
-| Teacher workspace, lesson planning | E | Not found |
+| Question paper generation | New | Education sessions: paper with marking scheme saved as an artifact (8977bce, `worksessions.test.js`) |
+| Teacher workspace, lesson planning | New | Teacher tab with lesson plans (8977bce) |
 | Student progress | B | Quiz attempts are stored; no progress view |
 | Multilingual, voice-based learning | B | Model follows the learner's language; voice uses the general speech path |
 
@@ -109,14 +109,15 @@ Production runs commit `1ac9b23`. This audit reads the code at that commit plus 
 
 | Feature | Grade | Evidence / gap |
 |---|---|---|
-| Helpers task API (task, parent, helper identity, capability, permissions, logs, approvals, retries, artifacts) | E | Not found; planned on this branch |
+| Helpers task API (task, parent, helper identity, capability, permissions, logs, approvals, retries, artifacts) | New | `/api/helpers/v1`, approval by the person, scoped links, logs, retries, artifacts (393f9be, `helpers-api.test.js`). Code, testing and deployment capabilities refused for now |
 | Connectors show Connected only after a passing check | A | OAuth saved as connected only after a verified API call (`routes/connectors.js`) |
 | GitHub, Google Drive, Gmail, Calendar, Slack connectors | A | Connector catalog with OAuth; each needs its app credentials set by the admin |
 | Vercel, Supabase connectors | B | Through custom MCP servers; no built-in connector |
 | Usage: daily (14 days), per model, cycle quota | A | `/api/usage`, `/api/usage/details` |
-| Usage: weekly, per session, Approx Bot attribution | E | Planned on this branch |
-| Duplicate usage for retried requests | E | `usage_events` has no idempotency key; planned on this branch |
-| Actual vs estimated cost, spending controls | E | No cost columns; planned on this branch |
+| Usage: weekly, per session, Approx Bot attribution | New | Today, 7 days, cycle, by app, by answering model, by session (e26ccbf, `usage.test.js`) |
+| Duplicate usage for retried requests | New | Idempotency-Key per send; retry after failure counted once, other repeats refused with 409 (e26ccbf) |
+| Spending controls | New | Daily, 7-day and Approx Bot daily caps (e26ccbf) |
+| Actual vs estimated cost | F | No model prices and no provider billing data; the Usage page says so instead of guessing |
 | Subscriptions, credits, billing history | F | No payment provider is connected; needs a provider choice and account |
 
 ## Security
