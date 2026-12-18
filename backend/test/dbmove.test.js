@@ -59,3 +59,16 @@ test('it refuses a target that holds tables the app never had', async () => {
   dst.close();
   assert.equal((await move({ action: 'create_tables' })).status, 409);
 });
+
+test('Vercel Preview never uses the production database', async () => {
+  const { chooseDatabase } = await import('../src/db.js');
+  const prod = { APPROX_DB_URL: 'libsql://live.example', APPROX_DB_AUTH_TOKEN: 'a', TURSO_DATABASE_URL: 'libsql://new.example', TURSO_AUTH_TOKEN: 'b' };
+  assert.equal(chooseDatabase({ ...prod, VERCEL_ENV: 'production' }).url, 'libsql://live.example');
+  assert.equal(chooseDatabase({ ...prod, VERCEL_ENV: 'production' }, 'turso').url, 'libsql://new.example');
+  for (const primary of ['source', 'turso']) {
+    assert.throws(() => chooseDatabase({ ...prod, VERCEL_ENV: 'preview' }, primary), (e) => e.code === 'preview_database_not_configured');
+    assert.throws(() => chooseDatabase({ ...prod, VERCEL_ENV: 'preview', APPROX_PREVIEW_DB_URL: 'libsql://new.example' }, primary), (e) => e.code === 'preview_database_not_configured');
+    const pv = chooseDatabase({ ...prod, VERCEL_ENV: 'preview', APPROX_PREVIEW_DB_URL: 'libsql://preview.example', APPROX_PREVIEW_DB_AUTH_TOKEN: 'p' }, primary);
+    assert.deepEqual(pv, { url: 'libsql://preview.example', authToken: 'p', preview: true });
+  }
+});

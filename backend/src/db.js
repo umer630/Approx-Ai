@@ -1181,6 +1181,27 @@ async function syncCatalog(c) {
   })), 'write');
 }
 
+/**
+ * Which database this deployment uses. Vercel Preview deployments (VERCEL_ENV=preview) never use the production
+ * database, whatever APPROX_DB_URL / TURSO_DATABASE_URL say: they use APPROX_PREVIEW_DB_URL (+ _AUTH_TOKEN) when it is
+ * set to a different database, and otherwise refuse to start rather than write customer data.
+ */
+export function chooseDatabase(env, filePrimary = 'source') {
+  const useTurso = (env.APPROX_DB_PRIMARY || filePrimary) === 'turso' && !!env.TURSO_DATABASE_URL;
+  const prodUrl = useTurso ? env.TURSO_DATABASE_URL : env.APPROX_DB_URL;
+  const prodToken = (useTurso ? env.TURSO_AUTH_TOKEN : env.APPROX_DB_AUTH_TOKEN) || undefined;
+  if (env.VERCEL_ENV === 'preview') {
+    const url = env.APPROX_PREVIEW_DB_URL;
+    const production = [env.APPROX_DB_URL, env.TURSO_DATABASE_URL].filter(Boolean);
+    if (!url || production.includes(url)) {
+      throw new HttpError(503, 'preview_database_not_configured',
+        'Preview deployments do not use the production database. Set APPROX_PREVIEW_DB_URL (and APPROX_PREVIEW_DB_AUTH_TOKEN) to a separate database for Preview.');
+    }
+    return { url, authToken: env.APPROX_PREVIEW_DB_AUTH_TOKEN || undefined, preview: true };
+  }
+  return { url: prodUrl, authToken: prodToken, preview: false };
+}
+
 let _client;
 let _initPromise;
 let _local = false;
@@ -1190,9 +1211,7 @@ function rawClient() {
   // one-time copy in routes/dbmove.js. The old APPROX_DB_URL stays set, untouched, as the backup and rollback.
   let filePrimary = 'source';
   try { filePrimary = JSON.parse(fs.readFileSync(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../config/db-primary.json'), 'utf8')).primary; } catch { /* default */ }
-  const useTurso = (process.env.APPROX_DB_PRIMARY || filePrimary) === 'turso' && !!process.env.TURSO_DATABASE_URL;
-  let url = useTurso ? process.env.TURSO_DATABASE_URL : process.env.APPROX_DB_URL;
-  const authToken = (useTurso ? process.env.TURSO_AUTH_TOKEN : process.env.APPROX_DB_AUTH_TOKEN) || undefined;
+  let { url, authToken } = chooseDatabase(process.env, filePrimary);
   // APPROX_TEST_EPHEMERAL_DB lets the serverless test suite run against a scratch file; it is ignored in production.
   const testHatch = process.env.APPROX_TEST_EPHEMERAL_DB === '1' && config.env !== 'production' && url?.startsWith('file:');
   if (config.serverless && !testHatch && (!url || url.startsWith('file:'))) {
