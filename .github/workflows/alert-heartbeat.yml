@@ -1,0 +1,46 @@
+# Alert heartbeat. GitHub runs scheduled workflows late on busy days (the */5 and */10 crons were starting only every
+# 4 to 6 hours), so the incident monitor and the mail pump looked "not running". This one job stays alive for almost
+# six hours and starts them itself on time: the incident monitor every 5 minutes, the mail pump every 10. Before it
+# ends it starts the next heartbeat, and its own cron restarts it if a run is ever lost. Free on a public repository.
+# It only starts the two existing workflows (with their default, no-email inputs); it reads and changes nothing else.
+name: alert-heartbeat
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write   # start the incident monitor and the mail pump (workflow_dispatch)
+
+concurrency:
+  group: alert-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REF: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Start the monitor every 5 minutes and the mail pump every 10
+        shell: bash
+        run: |
+          set -u
+          end=$(( $(date +%s) + 345 * 60 ))
+          i=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            gh workflow run incident-monitor.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" \
+              || echo "::warning::could not start incident-monitor"
+            if [ $(( i % 2 )) -eq 0 ]; then
+              gh workflow run maintenance-mail-pump.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" -f check_mail=false \
+                || echo "::warning::could not start maintenance-mail-pump"
+            fi
+            i=$(( i + 1 ))
+            sleep 300
+          done
+      - name: Hand over to the next heartbeat
+        if: ${{ !cancelled() }}
+        run: gh workflow run alert-heartbeat.yml --repo "$GITHUB_REPOSITORY" --ref "$REF" || echo "::warning::next heartbeat not started; the cron will start it"
