@@ -2121,3 +2121,5 @@ a.cx-card.cx-plan { cursor: pointer; }
 .vm-model-opt svg { width: 16px; height: 16px; color: var(--green); }
 .vm-hello { margin: 0 0 6px; font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif; font-weight: 400; font-size: clamp(26px, 7vw, 38px); letter-spacing: -.01em; }
 .vm-controls .vm-speaker.off { background: var(--surface-3); color: var(--muted); }
+/* A selected option's check mark is not a chevron: never rotate it (the rule above turned ✓ into ›). */
+.sheet .list > .list-item[aria-checked] > svg:last-child, .sheet .list > .list-item[role="menuitemradio"] > svg:last-child { transform: none; color: var(--green); }

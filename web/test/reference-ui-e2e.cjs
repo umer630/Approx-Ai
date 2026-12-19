@@ -72,7 +72,7 @@ const S = process.env.S || fs.mkdtempSync(path.join(os.tmpdir(), 'approx-ref-sho
     } else {
       ok(`[${label}] desktop: sidebar always visible, no bottom tab bar`, await p.locator('.drawer').isVisible() && !(await p.locator('.tabbar').isVisible()));
     }
-    await shot(p, label, 'home');
+    await p.waitForTimeout(500); await shot(p, label, 'home');
 
     // ---- Recents filter menu (real data: pinned, a turn being answered, a pending confirmation card, archived)
     const mk = async (title) => { const c = (await api('POST', '/api/chats', {})).data.chat; await api('PATCH', `/api/chats/${c.id}`, { title }); return c.id; };
@@ -89,6 +89,8 @@ const S = process.env.S || fs.mkdtempSync(path.join(os.tmpdir(), 'approx-ref-sho
     await p.locator('.filter-btn').click(); await p.waitForTimeout(250);
     const menu = await p.locator('.sheet [role=menuitemradio]').allInnerTexts();
     ok(`[${label}] filter menu: All / Pinned / Working / Needs input / Archived / Scheduled (+ Background tasks, Trash)`, ['All', 'Pinned', 'Working', 'Needs input', 'Archived', 'Scheduled'].every((x) => menu.map((m) => m.trim()).includes(x)), JSON.stringify(menu));
+    ok(`[${label}] selected filter shows an upright check mark (not rotated into a chevron)`,
+      await p.locator('.sheet [role=menuitemradio][aria-checked="true"] > svg:last-child').evaluate((e) => getComputedStyle(e).transform === 'none'));
     await shot(p, label, 'recents-menu');
     await p.keyboard.press('Escape'); await p.locator('.scrim').click({ position: { x: 5, y: 5 } }).catch(() => {}); await p.waitForTimeout(200);
     for (const [name, want] of [['Pinned', ['Pinned plan']], ['Working', ['Writing the report']], ['Needs input', ['Create a project?']], ['Archived', ['Old notes']], ['All', ['Create a project?', 'Pinned plan', 'Plain chat', 'Writing the report']]]) {

@@ -218,7 +218,8 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     ok('returning user lands in the chat workspace', await p.locator('#prompt').count() === 1 && !p.url().includes('login'));
     const welcome = await p.locator('.welcome').innerText().catch(() => '');
     const h1 = await p.locator('.welcome h1').innerText().catch(() => '');
-    ok('welcome: neutral time-of-day greeting with the first name, under the Approx mark', /^(Good (morning|afternoon|evening)|Hello), Owner$/.test(h1) && await p.locator('.welcome .welcome-mark').count() === 1, h1);
+    // Owner requirement (19 Dec 2026): the home greeting is exactly "Peace be upon you, <first name>" — no time of day.
+    ok('welcome: owner-approved greeting with the first name, under the Approx mark', h1 === 'Peace be upon you, Owner' && await p.locator('.welcome .welcome-mark').count() === 1, h1); // greeting-guard: rule
     await p.locator('[aria-label="Add files and tools"]').click(); await p.waitForTimeout(250);
     const chip0 = await p.locator('#model-chip .sub').innerText().catch(() => ''); await p.keyboard.press('Escape'); await p.waitForTimeout(150);
     const set0 = JSON.stringify((await p.evaluate(async () => (await (await fetch('/api/settings')).json()).settings)));
