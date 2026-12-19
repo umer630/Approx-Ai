@@ -1361,6 +1361,8 @@ function renderComposer() {
   // Composer (reference screen 1): the message on top, then one row — + · model · (space) · mic · send. The active tool
   // (Research / Image / Video) sits above the text as a removable chip; tools are chosen from +.
   const ta = h('textarea', { id: 'prompt', rows: '1', placeholder: 'Type a message', 'aria-label': 'Message', dir: 'auto', maxlength: '100000', enterkeyhint: 'send' });
+  // A suggested thread (project screen) opens a new thread with its prompt ready to edit or send.
+  if (state.draftPrompt) { ta.value = state.draftPrompt; state.draftPrompt = null; }
   const send = h('button', { class: 'round send', 'aria-label': 'Send', disabled: true }, icon('send'));
   const chips = h('div', { class: 'att-chips', id: 'att-chips' });
   const toolChip = h('div', { class: 'tool-chips' });

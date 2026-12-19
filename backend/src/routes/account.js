@@ -137,6 +137,18 @@ export function registerAccountRoutes(r) {
     chat_count: (await one('SELECT COUNT(*) c FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL', p.id, p.user_id)).c,
     file_count: (await one('SELECT COUNT(*) c FROM files WHERE project_id = ? AND user_id = ?', p.id, p.user_id)).c,
     user_id: undefined });
+  const projectSuggestions = async (uid, pr) => {
+    const out = [];
+    const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
+    const goal = String(pr.description || '').replace(/\s+/g, ' ').trim();
+    if (goal) out.push({ kind: 'goal', title: `Plan next steps: ${clip(goal, 60)}`, prompt: `Help me plan the next steps for this project. The goal is: ${goal}` });
+    const files = await all("SELECT id, filename FROM files WHERE project_id = ? AND user_id = ? AND scan_status = 'clean' ORDER BY created_at DESC LIMIT 2", pr.id, uid);
+    for (const f of files) out.push({ kind: 'file', file_id: f.id, title: `Summarise ${clip(f.filename, 50)}`, prompt: `Summarise the key points of the project file "${f.filename}" and list anything I should act on.` });
+    for (const repo of (pr.context_repos || []).slice(0, 1)) out.push({ kind: 'repo', repo, title: `What to work on next in ${repo}`, prompt: `Look at the linked repository ${repo} and suggest what to work on next in this project.` });
+    const stale = await one("SELECT id, title FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL AND COALESCE(archived,0) = 0 AND temporary = 0 AND updated_at < ? ORDER BY updated_at DESC LIMIT 1", pr.id, uid, now() - 3 * 86_400_000);
+    if (stale) out.push({ kind: 'continue', chat_id: stale.id, title: `Pick up “${clip(stale.title || 'Untitled', 50)}”`, prompt: null });
+    return out.slice(0, 4);
+  };
   const ownProject = async (uid, id) => { const p = await one('SELECT * FROM projects WHERE id = ? AND user_id = ?', id, uid); if (!p) throw notFound('Project not found'); return p; };
 
   r.get('/api/projects', async (req, res, ctx, p, url) => {
@@ -166,6 +178,13 @@ export function registerAccountRoutes(r) {
       for (const fid of new Set(b.file_ids)) await run('UPDATE files SET project_id = ? WHERE id = ? AND user_id = ? AND project_id IS NULL', id, fid, u.id);
     }
     sendJson(res, 201, { project: await projView(await ownProject(u.id, id)) });
+  });
+  // Suggested threads (reference project screen): built only from this project's own data — its goal, its newest
+  // scanned files, its linked repositories and its own threads left untouched for 3+ days. No model call, no credits.
+  r.get('/api/projects/:id/suggestions', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const pr = await projView(await ownProject(u.id, p.id));
+    sendJson(res, 200, { suggestions: await projectSuggestions(u.id, pr) });
   });
   r.get('/api/projects/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);

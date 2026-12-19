@@ -379,6 +379,16 @@ export async function projectView(id, tab = 'threads') {
     body = live.length || arch.length ? h('div', {}, h('div', { class: 'list' }, live.map(trow)),
       arch.length ? h('details', { class: 'proj-arch' }, h('summary', {}, `Archived (${arch.length})`), h('div', { class: 'list' }, arch.map(trow))) : null)
       : empty('chat', 'No threads yet. Start one and it stays with this project.');
+    // Suggested threads: from this project's own goal, files, linked repositories and older threads (server-side).
+    const sugg = h('section', { class: 'proj-sugg hidden', 'aria-label': 'Suggested threads' });
+    api(`/api/projects/${id}/suggestions`).then((x) => {
+      if (!x.suggestions?.length || !sugg.isConnected) return;
+      sugg.replaceChildren(h('h3', { class: 'proj-sugg-h' }, 'Suggested threads'), h('div', { class: 'list' }, x.suggestions.map((g) => h('button', { class: 'list-item sugg-item', type: 'button',
+        onclick: () => { if (g.chat_id) { location.hash = `#/c/${g.chat_id}`; return; } state.draftPrompt = g.prompt; newThread(); } },
+        icon({ goal: 'spark', file: 'file', repo: 'codebr', continue: 'chat' }[g.kind] || 'spark'), h('span', { class: 'grow title' }, g.title), icon('chevron')))));
+      sugg.classList.remove('hidden');
+    }).catch(() => {});
+    body = h('div', {}, sugg, body);
   }
   setMain(h('div', { class: 'page proj-page' }, back('#/projects', 'Projects'),
     h('div', { class: 'proj-head' }, h('h2', {}, p.name), p.description ? h('p', { class: 'muted' }, p.description) : null),
