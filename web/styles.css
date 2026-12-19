@@ -2088,3 +2088,21 @@ a.cx-card.cx-plan { cursor: pointer; }
 .state-dot.needs_input { background: #d4a017; }
 @keyframes dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .state-dot.working { animation: none; } }
+
+/* New project sheet: Context chips and the "+ Add context" menu (reference New project sheet). */
+.np-ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.np-chips { display: contents; }
+.np-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 6px 5px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13.5px; }
+.np-chip svg { width: 15px; height: 15px; flex: none; }
+.np-chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
+.np-chip-x { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.np-chip-x:hover { background: var(--surface-3); color: var(--text); }
+.np-add { border-style: dashed; }
+.np-panel { margin-top: 8px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); animation: np-in .16s var(--ease, ease); }
+.np-panel-body { max-height: 240px; overflow-y: auto; }
+.np-panel-body:not(:empty) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.np-hint { margin: -2px 0 6px; }
+.np-more { margin-top: 10px; }
+.np-more summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+@keyframes np-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .np-panel { animation: none; } }

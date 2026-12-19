@@ -1168,6 +1168,9 @@ async function migrate(c) {
   // Approx Bot launch analytics: daily counts per event and platform only. No user id, IP or device detail is kept.
   await c.execute(`CREATE TABLE IF NOT EXISTS approx_bot_events (day TEXT NOT NULL, event TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '',
     count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, event, platform))`);
+  // New project sheet (19 Dec 2026): GitHub repositories added as project context (JSON array of "owner/name").
+  // Nullable, additive: existing projects and readers are unchanged.
+  if (!(await hasColumn(c, 'projects', 'context_repos'))) await c.execute('ALTER TABLE projects ADD COLUMN context_repos TEXT');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

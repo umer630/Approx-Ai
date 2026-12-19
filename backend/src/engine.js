@@ -18,7 +18,9 @@ async function projectContext(userId, projectId, query) {
   if (!projectId) return '';
   const p = await one('SELECT * FROM projects WHERE id = ? AND user_id = ?', projectId, userId);
   if (!p) return '';
-  let out = `\n\n# Project: ${p.name}\n${p.instructions ? 'Project instructions:\n' + p.instructions + '\n' : ''}`;
+  let out = `\n\n# Project: ${p.name}\n${p.description ? 'What the person wants to work on in this project: ' + p.description + '\n' : ''}${p.instructions ? 'Project instructions:\n' + p.instructions + '\n' : ''}`;
+  // Linked GitHub repositories are context names only; their contents are not fetched into the prompt here.
+  try { const repos = JSON.parse(p.context_repos || '[]'); if (repos.length) out += `Linked GitHub repositories: ${repos.join(', ')}\n`; } catch { /* ignore bad JSON */ }
   // Keyword retrieval over project knowledge files (same-user, same-project only), passage by passage so that the
   // whole document is reachable — not just its first pages. Education sessions get a larger budget.
   const files = await all("SELECT filename, extracted_text FROM files WHERE user_id = ? AND project_id = ? AND extracted_text IS NOT NULL AND scan_status = 'clean'", userId, projectId);
@@ -26,6 +28,9 @@ async function projectContext(userId, projectId, query) {
   for (const [filename, parts] of passages) out += `\n## ${p.purpose === 'education' ? 'Study material' : 'Knowledge file'}: ${filename}\n${parts.join('\n…\n')}\n`;
   return out;
 }
+
+/** For tests: the project block a chat in this project gets. */
+export const projectContextForTest = (userId, projectId, query) => projectContext(userId, projectId, query);
 
 const PASSAGE = 1500;
 /** Splits each file into ~1.5k-character passages and picks the ones that best match the query, in document order.

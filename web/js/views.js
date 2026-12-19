@@ -258,20 +258,77 @@ export function projectsIntro() {
   }, { onClose: () => { off?.(); remember(); } });
 }
 
-/** New project: name, optional description and instructions. Nothing is created until Create succeeds. */
+/** New project (reference sheet): Name · What do you want to work on? · Context (+ Add context: upload files, your
+ *  existing files, GitHub repositories) · Instructions (optional). Nothing is created until Create succeeds; chosen
+ *  uploads are sent into the new project right after it is created. */
 export function newProjectSheet() {
   sheet('New project', (s, close) => {
     const name = h('input', { class: 'input', maxlength: '100', placeholder: 'Project name', 'aria-label': 'Project name', autocomplete: 'off' });
-    const desc = h('input', { class: 'input', maxlength: '1000', placeholder: 'What is it about? (optional)', 'aria-label': 'Description (optional)' });
+    const desc = h('textarea', { class: 'input np-goal', rows: '3', maxlength: '1000', placeholder: 'Describe what you want to achieve…', 'aria-label': 'What do you want to work on? (optional)' });
     const ins = h('textarea', { class: 'input', rows: '4', maxlength: '8000', placeholder: 'Instructions for every chat in this project (optional)', 'aria-label': 'Instructions (optional)' });
+    const ctx = { uploads: [], files: [], repos: [] };   // uploads: File objects; files: {id, filename}; repos: "owner/name"
+    const chips = h('div', { class: 'np-chips' });
+    const drawChips = () => chips.replaceChildren(
+      ...ctx.uploads.map((f, i) => chip('file', f.name, () => { ctx.uploads.splice(i, 1); drawChips(); })),
+      ...ctx.files.map((f, i) => chip('file', f.filename, () => { ctx.files.splice(i, 1); drawChips(); })),
+      ...ctx.repos.map((r, i) => chip('code', r, () => { ctx.repos.splice(i, 1); drawChips(); })));
+    const chip = (ic, label, remove) => h('span', { class: 'np-chip' }, icon(ic), h('span', { class: 'np-chip-t' }, label),
+      h('button', { class: 'np-chip-x', type: 'button', 'aria-label': `Remove ${label}`, onclick: remove }, icon('close')));
+    const fileIn = h('input', { type: 'file', class: 'hidden', multiple: true });
+    fileIn.addEventListener('change', () => { for (const f of fileIn.files) if (ctx.uploads.length + ctx.files.length < 50) ctx.uploads.push(f); fileIn.value = ''; panel.classList.add('hidden'); drawChips(); });
+    const panelBody = h('div', { class: 'np-panel-body' });
+    const panel = h('div', { class: 'np-panel hidden', role: 'menu' },
+      h('button', { class: 'list-item', role: 'menuitem', type: 'button', onclick: () => fileIn.click() }, icon('upload'), h('span', { class: 'grow' }, 'Upload files')),
+      h('button', { class: 'list-item', role: 'menuitem', type: 'button', onclick: () => pickFiles() }, icon('file'), h('span', { class: 'grow' }, 'Choose from your files')),
+      h('button', { class: 'list-item', role: 'menuitem', type: 'button', onclick: () => pickRepos() }, icon('code'), h('span', { class: 'grow' }, 'GitHub repository')),
+      panelBody);
+    const pickFiles = async () => {
+      panelBody.replaceChildren(h('div', { class: 'skeleton line' }));
+      try {
+        const r = await api('/api/files');
+        const free = (r.files || []).filter((f) => !f.project_id && !ctx.files.some((x) => x.id === f.id)).slice(0, 50);
+        panelBody.replaceChildren(...(free.length ? free.map((f) => h('button', { class: 'list-item np-pick', type: 'button', onclick: () => { ctx.files.push({ id: f.id, filename: f.filename }); panel.classList.add('hidden'); drawChips(); } },
+          icon(f.kind === 'image' ? 'image' : 'file'), h('span', { class: 'grow' }, h('span', { class: 'title' }, f.filename), h('span', { class: 'sub' }, `${fmtBytes(f.size)} · ${fmtTime(f.created_at)}`))))
+          : [h('p', { class: 'small muted' }, 'No files outside a project yet. Use Upload files instead.')]));
+      } catch (e) { panelBody.replaceChildren(h('p', { class: 'alert error' }, e.message)); }
+    };
+    const pickRepos = async () => {
+      panelBody.replaceChildren(h('div', { class: 'skeleton line' }));
+      try {
+        const r = await api('/api/code/github/repos');
+        if (r.status !== 'connected') {
+          panelBody.replaceChildren(h('p', { class: 'small muted' }, r.status === 'setup_required' ? 'GitHub is not set up on this server yet.' : r.status === 'not_connected' ? 'Connect GitHub in Settings → Connectors to add a repository.' : 'GitHub could not be reached. Try again later.'),
+            r.status === 'not_connected' ? h('a', { class: 'btn sm', href: '#/settings/connectors', onclick: () => close() }, 'Open Connectors') : null);
+          return;
+        }
+        const left = r.repos.filter((x) => !ctx.repos.includes(x.full_name));
+        panelBody.replaceChildren(...(left.length ? left.map((x) => h('button', { class: 'list-item np-pick', type: 'button', onclick: () => { if (ctx.repos.length < 10) ctx.repos.push(x.full_name); panel.classList.add('hidden'); drawChips(); } },
+          icon('code'), h('span', { class: 'grow' }, h('span', { class: 'title' }, x.full_name), x.description ? h('span', { class: 'sub' }, x.description) : null)))
+          : [h('p', { class: 'small muted' }, 'No more repositories to add.')]));
+      } catch (e) { panelBody.replaceChildren(h('p', { class: 'alert error' }, e.message)); }
+    };
+    const addCtx = h('button', { class: 'btn sm np-add', type: 'button', 'aria-expanded': 'false', onclick: () => {
+      const open = panel.classList.toggle('hidden') === false; addCtx.setAttribute('aria-expanded', String(open)); if (open) panelBody.replaceChildren();
+    } }, icon('plus'), 'Add context');
+    const insWrap = h('details', { class: 'np-more' }, h('summary', {}, 'Instructions (optional)'), ins);
     const err = h('p', { class: 'alert error hidden', role: 'alert' });
     const btn = h('button', { class: 'btn primary block np-create', onclick: async () => {
       if (!name.value.trim()) { err.textContent = 'Give the project a name.'; err.classList.remove('hidden'); name.focus(); return; }
-      btn.disabled = true;
-      try { const p = await api('/api/projects', { method: 'POST', body: { name: name.value.trim(), description: desc.value.trim(), instructions: ins.value.trim() } }); close(); go(`#/projects/${p.project.id}`); }
-      catch (e) { err.textContent = e.message || 'Could not create the project.'; err.classList.remove('hidden'); btn.disabled = false; }
+      btn.disabled = true; btn.classList.add('loading');
+      try {
+        const p = await api('/api/projects', { method: 'POST', body: { name: name.value.trim(), description: desc.value.trim(), instructions: ins.value.trim(),
+          context_repos: ctx.repos, file_ids: ctx.files.map((f) => f.id) } });
+        const failed = [];
+        for (const f of ctx.uploads) { try { await upload(f, p.project.id); } catch (e) { failed.push(`${f.name}: ${e.message}`); } }
+        close(); if (failed.length) toast(`Project created. Not uploaded: ${failed.join('; ')}`); go(`#/projects/${p.project.id}`);
+      } catch (e) { err.textContent = e.message || 'Could not create the project.'; err.classList.remove('hidden'); btn.disabled = false; btn.classList.remove('loading'); }
     } }, 'Create project');
-    s.append(h('div', { class: 'np-form' }, h('label', { class: 'np-l' }, 'Name'), name, h('label', { class: 'np-l' }, 'Description'), desc, h('label', { class: 'np-l' }, 'Instructions'), ins, err, btn));
+    s.append(h('div', { class: 'np-form' },
+      h('label', { class: 'np-l' }, 'Name'), name,
+      h('label', { class: 'np-l' }, 'What do you want to work on? ', h('span', { class: 'muted' }, '(optional)')), desc,
+      h('label', { class: 'np-l' }, 'Context ', h('span', { class: 'muted' }, '(optional)')),
+      h('p', { class: 'small muted np-hint' }, 'Files and repositories every chat in this project can use.'),
+      h('div', { class: 'np-ctx' }, chips, addCtx), panel, fileIn, insWrap, err, btn));
     setTimeout(() => name.focus(), 50);
   });
 }

@@ -125,7 +125,15 @@ export function registerAccountRoutes(r) {
   });
 
   // ---------- projects / knowledge spaces (spec §16) ----------
-  const projView = async (p) => ({ ...p,
+  // Context repositories: up to 10 "owner/name" strings (validated; never fetched here).
+  const reposIn = (v) => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v) || v.length > 10) throw bad('context_repos must be a list of at most 10 repositories');
+    const out = [...new Set(v.map((x) => String(x || '').trim()))];
+    for (const x of out) if (!/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(x)) throw bad('Repository must look like owner/name');
+    return out;
+  };
+  const projView = async (p) => ({ ...p, context_repos: (() => { try { return JSON.parse(p.context_repos || '[]'); } catch { return []; } })(),
     chat_count: (await one('SELECT COUNT(*) c FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL', p.id, p.user_id)).c,
     file_count: (await one('SELECT COUNT(*) c FROM files WHERE project_id = ? AND user_id = ?', p.id, p.user_id)).c,
     user_id: undefined });
@@ -147,9 +155,16 @@ export function registerAccountRoutes(r) {
     const b = await readJson(req);
     if ((await one('SELECT COUNT(*) c FROM projects WHERE user_id = ?', u.id)).c >= 100) throw bad('Project limit reached');
     const id = newId('prj_');
-    await run('INSERT INTO projects (id,user_id,name,description,instructions,kind,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    const repos = reposIn(b.context_repos);
+    await run('INSERT INTO projects (id,user_id,name,description,instructions,kind,context_repos,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
       id, u.id, str(b.name, 'name', { min: 1, max: 100 }), str(b.description, 'description', { max: 1000, required: false }) || '',
-      str(b.instructions, 'instructions', { max: 8000, required: false }) || '', oneOf(b.kind, 'kind', ['knowledge', 'fabbox', 'coeprox'], 'knowledge'), now(), now());
+      str(b.instructions, 'instructions', { max: 8000, required: false }) || '', oneOf(b.kind, 'kind', ['knowledge', 'fabbox', 'coeprox'], 'knowledge'),
+      repos?.length ? JSON.stringify(repos) : null, now(), now());
+    // Existing files chosen as context move into the project (only the person's own files, not already in another project).
+    if (b.file_ids !== undefined) {
+      if (!Array.isArray(b.file_ids) || b.file_ids.length > 50 || b.file_ids.some((x) => typeof x !== 'string')) throw bad('file_ids must be a list of at most 50 file ids');
+      for (const fid of new Set(b.file_ids)) await run('UPDATE files SET project_id = ? WHERE id = ? AND user_id = ? AND project_id IS NULL', id, fid, u.id);
+    }
     sendJson(res, 201, { project: await projView(await ownProject(u.id, id)) });
   });
   r.get('/api/projects/:id', async (req, res, ctx, p) => {
@@ -172,6 +187,8 @@ export function registerAccountRoutes(r) {
     const u = requireUser(ctx);
     const pr = await ownProject(u.id, p.id);
     const b = await readJson(req);
+    const repos = reposIn(b.context_repos);
+    if (repos !== undefined) await run('UPDATE projects SET context_repos = ? WHERE id = ?', repos.length ? JSON.stringify(repos) : null, pr.id);
     await run('UPDATE projects SET name = ?, description = ?, instructions = ?, updated_at = ? WHERE id = ?',
       b.name !== undefined ? str(b.name, 'name', { min: 1, max: 100 }) : pr.name,
       b.description !== undefined ? str(b.description, 'description', { max: 1000, required: false }) || '' : pr.description,
