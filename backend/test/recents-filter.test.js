@@ -48,3 +48,11 @@ test('recents filters: pinned, working, needs input, archived; ownership; valida
   await req('PATCH', '/api/settings', { token: a.token, body: { prefs: { pinned_chats: [] } } });
   assert.deepEqual(ids(await list('view=active&filter=pinned')), []);
 });
+
+test('Code screen Group by is saved per person and validated', async () => {
+  const a = await makeUser();
+  assert.equal((await req('GET', '/api/settings', { token: a.token })).data.settings.prefs.code_group_by, 'none', 'default keeps the old ungrouped list');
+  const r = await req('PATCH', '/api/settings', { token: a.token, body: { prefs: { code_group_by: 'folder' } } });
+  assert.equal(r.status, 200); assert.equal(r.data.settings.prefs.code_group_by, 'folder');
+  assert.equal((await req('PATCH', '/api/settings', { token: a.token, body: { prefs: { code_group_by: 'colour' } } })).status, 400);
+});

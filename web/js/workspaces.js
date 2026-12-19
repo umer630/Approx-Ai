@@ -3,7 +3,8 @@
 // → tasks · files · outputs · logs; Code adds changes / commit / branches / runner, Education adds quiz / progress.
 import { api } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
-import { go, setMain, setHeaderTitle, setHeaderActions } from './app.js';
+import { go, setMain, setHeaderTitle, setHeaderActions, state } from './app.js';
+import { groupSessions as groupBySessions } from './codegroup.js';
 
 const TITLE = { work: 'Tasks & activity', code: 'Approx Code', education: 'Education' };   // Work = Basic Chat's background tasks
 const NEW = { work: 'New session', code: 'New session', education: 'New study session' };
@@ -435,12 +436,15 @@ export async function codePage(filter = 'all') {
   nsText.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); startNew(); } });
   const searchBar = h('div', { class: 'search-bar hidden' }, q);
   const FILTERS = [['all', 'All sessions'], ['active', 'Active'], ['archived', 'Archived']];
+  const GROUPS = [['date', 'Date'], ['status', 'Status'], ['folder', 'Folder'], ['none', 'None']];
+  const groupBy = () => state.settings?.prefs?.code_group_by || 'none';
   const load = guard(list, 3, async () => {
     const view = filter === 'all' ? 'recent' : filter;
     const r = await api(`/api/session-history?workspace=code&view=${view}${q.value.trim() ? `&q=${encodeURIComponent(q.value.trim())}` : ''}`);
     const pins = r.sessions.filter((x) => x.pinned), rest = r.sessions.filter((x) => !x.pinned);
     pinned.replaceChildren(...(pins.length ? pins.map((x) => sessionRow(x, load)) : [h('div', { class: 'pin-empty' }, 'Pin sessions you use often. They’ll show here.')]));
-    list.replaceChildren(...(rest.length ? rest.map((x) => sessionRow(x, load)) : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one below.')]));
+    list.replaceChildren(...(rest.length ? groupBySessions(rest, groupBy(), (x) => sessionState(x)[0]).flatMap(([g, items]) => [g ? h('div', { class: 'date-group sr-group' }, g) : null, ...items.map((x) => sessionRow(x, load))]).filter(Boolean)
+      : [h('p', { class: 'empty-line' }, q.value.trim() ? `No session matches “${q.value.trim()}”.` : filter === 'archived' ? 'No archived sessions' : 'No sessions yet — start one below.')]));
   });
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
   const perm = h('span', { class: 'badge' }, '…');
@@ -450,8 +454,18 @@ export async function codePage(filter = 'all') {
     h('button', { class: 'pill-btn add-device', onclick: (e) => { e.currentTarget.classList.add('busy'); addDevice().finally(() => document.querySelector('.add-device')?.classList.remove('busy')); } }, icon('plus'), 'Add device'),
     filter === 'all' ? h('div', { class: 'sec-label' }, 'Pinned') : null, filter === 'all' ? pinned : null,
     h('div', { class: 'sec-head' }, h('span', { class: 'sec-label' }, filter === 'all' ? 'Recent sessions' : `Sessions · ${FILTERS.find((f) => f[0] === filter)[1]}`),
-      h('button', { class: 'icon-btn', 'aria-label': 'Filter sessions', title: 'Filter sessions', onclick: () => sheet('Show', (s2, close) => s2.append(h('div', { class: 'list' },
-        FILTERS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === filter), onclick: () => { close(); codePage(k); } }, h('span', { class: 'grow' }, l), k === filter ? icon('check') : null))))) }, icon('filter'))),
+      // ⋮ menu (reference Code screen): Scheduled tasks · Show All / Active / Archived · Group by Date / Status / Folder / None.
+      h('button', { class: 'icon-btn code-more', 'aria-label': 'Session options', title: 'Session options', 'aria-haspopup': 'menu', onclick: () => sheet('Sessions', (s2, close) => s2.append(h('div', { class: 'list', role: 'menu' },
+        h('a', { class: 'list-item', role: 'menuitem', href: '#/scheduled', onclick: () => close() }, icon('clock'), h('span', { class: 'grow' }, 'Scheduled tasks')),
+        h('div', { class: 'menu-label' }, 'Show'),
+        FILTERS.map(([k, l]) => h('button', { class: 'list-item', role: 'menuitemradio', 'aria-checked': String(k === filter), onclick: () => { close(); codePage(k); } }, h('span', { class: 'grow' }, l), k === filter ? icon('check') : null)),
+        h('div', { class: 'menu-label' }, 'Group by'),
+        GROUPS.map(([k, l]) => h('button', { class: 'list-item', role: 'menuitemradio', 'aria-checked': String(k === groupBy()), onclick: async () => {
+          close();
+          try { const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { code_group_by: k } } }); if (state.settings) state.settings.prefs = r.settings.prefs; else state.settings = r.settings; }
+          catch (e) { toast(e.message || 'Could not save'); }
+          load();
+        } }, h('span', { class: 'grow' }, l), k === groupBy() ? icon('check') : null))))) }, icon('more'))),
     searchBar, list,
     h('details', { class: 'code-setup' }, h('summary', {}, 'Setup — repositories, permissions, Claude'),
       h('div', { class: 'code-topbar' }, h('button', { class: 'btn', onclick: connectClaude }, icon('link'), 'Connect with Claude'), h('a', { class: 'btn', href: '#/code' }, icon('folder'), 'Repositories'), perm)),

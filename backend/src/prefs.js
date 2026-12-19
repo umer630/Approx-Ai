@@ -28,6 +28,8 @@ export const PREFS = {
   // Sidebar layout: 'new' (Chat/Code switch, pinned, sections, short Recents, Library, Explore) or 'classic'. The
   // welcome tour is shown once per account; how far Recents reaches in the new sidebar.
   ui_layout: E('new', 'classic'), layout_tour_seen: B(false), recents_span: E('day', 'week'),
+  // Code screen ⋮ menu: how the session list is grouped (reference Code screen: Date / Status / Folder / None).
+  code_group_by: E('none', 'date', 'status', 'folder'),
   // Approx Bot launch popup: the id of the last announcement the person dismissed ('none' until then). A future major
   // release uses a new id (APPROX_BOT_ANNOUNCEMENT_ID), so it is shown once more and never again after that.
   approx_bot_seen: I('none'),
