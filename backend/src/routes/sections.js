@@ -37,7 +37,10 @@ export function registerSectionRoutes(r) {
     const recents = unpinned.filter((c, i) => i < 3 || c.updated_at >= since).slice(0, 20);
     const total = (await one(`SELECT COUNT(*) n FROM chats WHERE ${live} AND archived = 0`, u.id)).n;
     const scheduled = (await one('SELECT COUNT(*) n FROM scheduled_tasks WHERE user_id = ?', u.id)).n;
-    sendJson(res, 200, { pinned, sections, recents, recents_span: prefs.recents_span, more_chats: Math.max(0, total - pinned.length - recents.length - inSec.length),
+    const pp = prefs.pinned_projects || [];
+    const projRows = pp.length ? await all(`SELECT id, name FROM projects WHERE user_id = ? AND id IN (${pp.map(() => '?').join(',')})`, u.id, ...pp) : [];
+    const pinned_projects = pp.map((id) => projRows.find((x) => x.id === id)).filter(Boolean);
+    sendJson(res, 200, { pinned, pinned_projects, sections, recents, recents_span: prefs.recents_span, more_chats: Math.max(0, total - pinned.length - recents.length - inSec.length),
       has_scheduled: scheduled > 0, suggested_sections: SUGGESTED_SECTIONS.filter((n) => !secs.some((s) => s.name.toLowerCase() === n.toLowerCase())) });
   });
 

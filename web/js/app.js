@@ -602,7 +602,8 @@ const DRAWER_LINKS = [
 
 const TABS = [['#/', 'chat', 'Chat'], ['#/projects', 'projects', 'Projects'], ['#/w/code', 'code', 'Code'], ['#/artifacts', 'layers', 'Artifacts']];
 let tabbarEl = null;
-const BOTTOM_TABS = false;
+// Bottom tab bar on phones and tablets (owner, 19 Dec 2026: sidebar drawer AND bottom tabs). Desktop uses the sidebar.
+const BOTTOM_TABS = true;
 /** Which bottom tab a route belongs to (null: the tab bar is hidden there). */
 function tabFor(route) {
   if (route === '#/' || route === '') return '#/';
@@ -624,7 +625,6 @@ function syncTabbar() {
   // In an open conversation the composer needs the room; the tabs return on the new-chat screen.
   // Settings → App → "Always full screen in chats": the tab bar also steps aside on the new-chat screen.
   const full = state.settings?.prefs?.full_screen_chats && (raw === '#/' || raw === '' || raw.startsWith('#/c'));
-  // The bottom tab bar is switched off for good (the owner rejected bottom navigation); the sidebar carries every link.
   const t = full || !BOTTOM_TABS ? null : tabFor(raw.startsWith('#/c/') ? '#/c' : raw);
   tabbarEl.classList.toggle('hidden', !t);
   shellEl?.classList.toggle('has-tabbar', !!t);
@@ -661,7 +661,7 @@ function buildShell() {
   // Bottom tabs (reference screen 1, phones and tablets): Chat · Projects · Code · Artifacts; the selected tab sits on a
   // grey pill. Shown only on these four destinations; on desktop the sidebar carries the same links.
   tabbarEl = h('nav', { class: 'tabbar', 'aria-label': 'Main' }, TABS.map(([href, ic, label]) =>
-    h('a', { href, class: 'tab', 'data-tab': href, onclick: href === '#/' ? () => { if (location.hash.startsWith('#/c/')) newChat(); } : undefined }, icon(ic), h('span', {}, label))));
+    h('a', { href, class: 'tab', 'data-tab': href, 'aria-label': label, title: label, onclick: href === '#/' ? () => { if (location.hash.startsWith('#/c/')) newChat(); } : undefined }, icon(ic), h('span', {}, label))));
   shellEl = h('div', { class: 'shell' }, drawerEl, scrim, h('div', { class: 'workspace' }, top, mainEl, composerEl, tabbarEl));
   app.replaceChildren(shellEl);
   refreshRecent();
@@ -681,7 +681,7 @@ function fillDrawer() {
   if (useNewSidebar()) {
     const sb = newDrawer();
     sidebarRefresh = sb.refresh;
-    recentEl = null; avatarEl = sb.el.querySelector('.drawer-user .avatar');
+    recentEl = null; avatarEl = sb.el.querySelector('.sb-settings');   // unread count shows on the Settings button
     drawerEl.replaceChildren(sb.el);
     return;
   }
@@ -763,7 +763,9 @@ function chatHeaderActions() {
   } else if (state.temporary) {
     setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Close incognito chat', title: 'Close incognito chat', onclick: () => { state.temporary = false; chatHeaderActions(); renderMessages(); renderComposer(); } }, icon('close')));
   } else {
-    setHeaderActions(h('button', { class: 'icon-btn ghost-btn', 'aria-label': 'Incognito chat', title: 'Incognito chat — not saved to history or memory',
+    // Home (design system §4.1): Search and Incognito, nothing else.
+    setHeaderActions(h('a', { class: 'icon-btn', href: '#/history?search', 'aria-label': 'Search chats', title: 'Search chats' }, icon('search')),
+      h('button', { class: 'icon-btn ghost-btn', 'aria-label': 'Incognito chat', title: 'Incognito chat — not saved to history or memory',
       onclick: () => { state.temporary = true; chatHeaderActions(); renderMessages(); renderComposer(); } }, icon('ghost')));
   }
   shellEl?.classList.toggle('incognito', !!(state.temporary || state.chat?.temporary));
@@ -1134,6 +1136,31 @@ function activityPanel(initial) {
     summary() { return { label: label.textContent.replace(/…$/, ''), stage: el.dataset.stage, pages, failed, html: list.innerHTML }; },
     finish() { el.classList.remove('running'); if (!el.classList.contains('done')) el.classList.add('done'); },
   };
+}
+function localTz() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } }
+const WS_LABEL = { create_project: 'New project', create_thread: 'New thread', add_to_thread: 'Add to thread', create_schedule: 'New schedule', reschedule: 'Move schedule', pause_schedule: 'Pause schedule' };
+const WS_ICON = { create_project: 'projects', create_thread: 'chat', add_to_thread: 'chat', create_schedule: 'clock', reschedule: 'clock', pause_schedule: 'clock' };
+/** AI workspace action: nothing has happened yet. Confirm runs it once on the server; Cancel drops it. */
+export function workspaceActionCard(a) {
+  const note = h('p', { class: 'wsa-note', role: 'status' });
+  const yes = h('button', { class: 'btn small primary', onclick: () => decide('confirm') }, 'Confirm');
+  const no = h('button', { class: 'btn small', onclick: () => decide('cancel') }, 'Cancel');
+  const btns = h('div', { class: 'wsa-btns' }, no, yes);
+  const card = h('div', { class: 'wsa-card', role: 'group', 'aria-label': WS_LABEL[a.action] || 'Workspace action' },
+    h('div', { class: 'wsa-head' }, h('span', { class: 'wsa-ic', 'aria-hidden': 'true' }, icon(WS_ICON[a.action] || 'spark')), h('b', {}, WS_LABEL[a.action] || 'Workspace action')),
+    h('p', { class: 'wsa-sum' }, a.summary || ''), btns, note);
+  async function decide(kind) {
+    yes.disabled = true; no.disabled = true;
+    try {
+      const r = await api(`/api/workspace-actions/${encodeURIComponent(a.id)}/${kind}`, { method: 'POST', body: {} });
+      btns.remove(); card.classList.add(kind === 'confirm' ? 'done' : 'cancelled');
+      if (kind === 'cancel') { note.textContent = 'Cancelled. Nothing was changed.'; return; }
+      note.textContent = typeof r.result === 'string' ? r.result : 'Done.';
+      if (typeof r.link === 'string' && r.link.startsWith('#/')) note.append(' ', h('a', { href: r.link }, 'Open'));
+      refreshRecent(true);
+    } catch (e) { note.textContent = e.message || 'That did not work. Nothing was changed.'; yes.disabled = false; no.disabled = false; }
+  }
+  return card;
 }
 async function decideTool(id, decision, box) {
   try {
@@ -1823,7 +1850,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
       return;
     }
   }
-  let acc = ''; let routeInfo = null; let pending = false; let finished = false; let stalled = false; let approval = null;
+  let acc = ''; let routeInfo = null; let pending = false; let finished = false; let stalled = false; let approval = null; let wsAction = null;
   // Watchdog: if nothing arrives for 75 s the request is stopped with a clear message (the server's own limits end
   // earlier; this only guards against a dead connection — never an endless "typing" indicator).
   let idle;
@@ -1832,10 +1859,11 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
   const paint = () => { pending = false; body.innerHTML = markdown(acc); scrollDown(); };
   let imgFig = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}), ...(approvalId ? { approval_id: approvalId } : {}) }, {
+    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}), ...(approvalId ? { approval_id: approvalId } : {}), ws_cards: true, timezone: localTz() }, {
       route: (r) => { touch(); routeInfo = r; },
       activity: (e) => { touch(); mon.event(e); },
       approval: (d) => { touch(); approval = d; },
+      workspace_action: (d) => { touch(); wsAction = d; },
       status: (d) => { touch(); showAct(); act.status(d); scrollDown(); },
       source: (d) => { touch(); showAct(); act.source(d); scrollDown(); },
       tool: (d) => { touch(); showAct(); act.tool(d); scrollDown(); },
@@ -1853,7 +1881,8 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
         mon.finish('completed', d.token_usage, d.token_usage_status);
         const msg = { id: d.message_id, role: 'assistant', content: d.content ?? acc, attachments: d.attachments || [], model_id: routeInfo?.model_id, mode: routeInfo?.mode, route_reason: routeInfo?.reason, created_at: Date.now(),
           activity: act.el.isConnected ? act.summary() : null, usage: d.token_usage || { unavailable: true, model: routeInfo?.model_name || null } };
-        state.messages.push(msg); live.replaceWith(messageEl(msg));
+        state.messages.push(msg); const done_el = messageEl(msg); live.replaceWith(done_el);
+        if (wsAction?.id) { done_el.after(workspaceActionCard(wsAction)); scrollDown(true); }
         if (state.speakNext) { state.speakNext = false; speak(msg.content, { onEnd: () => window.dispatchEvent(new CustomEvent('approx:spoken')) }); }
       },
       error: (e) => { throw new ApiError(500, { error: e }); },

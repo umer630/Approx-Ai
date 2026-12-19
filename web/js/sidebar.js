@@ -100,6 +100,8 @@ export function newDrawer() {
     const draw = (d) => {
       const nodes = [];
       const pins = d.pinned.map(chatItem);
+      // Pinned projects sit with pinned chats (pins are kept in the person's preferences).
+      for (const p of (d.pinned_projects || [])) pins.push(h('a', { href: `#/projects/${p.id}`, class: 'recent-item', onclick: () => closeDrawer() }, icon('projects'), h('span', { class: 'recent-title' }, p.name)));
       if (d.has_scheduled) pins.push(h('a', { href: '#/scheduled', class: 'recent-item', onclick: () => closeDrawer() }, icon('clock'), h('span', { class: 'recent-title' }, 'Scheduled')));
       if (pins.length) nodes.push(group('pinned', 'Pinned', pins));
       for (const sec of d.sections) {
@@ -114,7 +116,7 @@ export function newDrawer() {
             close(); try { const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { recents_span: v } } }); if (state.settings) state.settings.prefs = r.settings.prefs; invalidate('/api/sidebar'); refresh(); } catch (e) { toast(e.message); }
           } }, icon(d.recents_span === v ? 'check' : 'clock'), h('span', { class: 'grow' }, l)))))) }, icon('more'));
       const recentItems = d.recents.map(chatItem);
-      recentItems.push(h('a', { href: '#/library', class: 'sb-show-all small', onclick: () => closeDrawer() }, d.more_chats ? `Show all (${d.more_chats} more)` : 'Show all'));
+      recentItems.push(h('a', { href: '#/library', class: 'sb-show-all small', onclick: () => closeDrawer() }, 'Show more'));
       nodes.push(group('recents', 'Recents', recentItems, { menu: spanBtn, sectionId: null }));
       body.replaceChildren(...nodes);
     };
@@ -123,24 +125,24 @@ export function newDrawer() {
   }
 
   const route = () => location.hash || '#/';
-  const modeBtn = (href, ic, label) => h('a', { href, class: 'sb-mode', 'data-route': href, onclick: () => closeDrawer() }, icon(ic), h('span', {}, label));
-  const foot = (href, ic, label) => h('a', { href, class: 'drawer-link sb-foot-link', 'data-route': href, onclick: () => closeDrawer() }, icon(ic), h('span', {}, label));
+  const moreLink = (href, ic, label) => h('a', { href, class: 'drawer-link sb-foot-link', 'data-route': href, onclick: () => closeDrawer() }, icon(ic), h('span', {}, label));
+  // More (design system §4.3): every destination in one quiet list; nothing removed, nothing on the home screen.
+  const more = group('more', 'More', [
+    moreLink('#/projects', 'projects', 'Projects'), moreLink('#/scheduled', 'clock', 'Scheduled'), moreLink('#/settings/connectors', 'blocks', 'Connectors'),
+    botNavLink('drawer-link sb-foot-link', closeDrawer),
+    moreLink('#/history', 'chat', 'History'), moreLink('#/w/education', 'school', 'Education'), moreLink('#/w/code', 'code', 'Approx Code'), moreLink('#/w/work', 'spark', 'Approx Work'),
+    moreLink('#/library', 'layers', 'Library'), moreLink('#/explore', 'globe', 'Explore')]);
+  const startNew = () => { closeDrawer(); if (route().startsWith('#/w/code') || route().startsWith('#/code')) go('#/code/new'); else newChat(); };
   const el = h('div', { class: 'sb' },
     h('div', { class: 'drawer-head' },
       h('a', { class: 'drawer-brand', href: '#/', onclick: () => { closeDrawer(); newChat(); } }, h('img', { src: '/assets/logo-mark-64.png', alt: '' }), h('span', {}, 'Approx')),
       h('button', { class: 'icon-btn drawer-close', 'aria-label': 'Close menu', onclick: closeDrawer }, icon('close'))),
-    h('div', { class: 'sb-modes', role: 'group', 'aria-label': 'Workspace' }, modeBtn('#/', 'chat', 'Chat'), modeBtn('#/w/code', 'code', 'Code')),
-    h('button', { class: 'pill-fab drawer-new', onclick: () => { closeDrawer(); if (route().startsWith('#/w/code') || route().startsWith('#/code')) go('#/code/new'); else newChat(); } }, icon('plus'), 'New chat'),
-    // Main destinations: each keeps its own history (Chat history, Education, Approx Code sessions, Approx Work tasks).
-    h('nav', { class: 'sb-main', 'aria-label': 'Main' },
-      foot('#/history', 'clock', 'History'), foot('#/w/education', 'doc', 'Education'), foot('#/w/code', 'code', 'Approx Code'), foot('#/w/work', 'spark', 'Approx Work')),
-    body,
-    h('nav', { class: 'sb-foot', 'aria-label': 'More' },
-      foot('#/projects', 'projects', 'Projects'), foot('#/library', 'layers', 'Library'), foot('#/explore', 'spark', 'Explore'), foot('#/history?search', 'search', 'Search'),
-      botNavLink('drawer-link sb-foot-link', closeDrawer)),
-    h('a', { class: 'drawer-user', href: '#/settings', onclick: () => closeDrawer() }, h('span', { class: 'avatar' }, avatarContent()),
-      h('span', { class: 'grow' }, h('b', {}, state.user?.display_name || state.user?.email || 'You'), h('span', { class: 'small muted' }, `${(state.user?.plan || 'free').replace(/^./, (x) => x.toUpperCase())} plan`)),
-      icon('settings')));
+    h('div', { class: 'sb-scroll' }, body, more),
+    // Bottom row (reference): Settings · Search · New chat.
+    h('div', { class: 'sb-bottom' },
+      h('a', { class: 'icon-btn sb-settings', href: '#/settings', 'aria-label': 'Settings', title: 'Settings', onclick: () => closeDrawer() }, icon('settings')),
+      h('a', { class: 'sb-search', href: '#/history?search', onclick: () => closeDrawer() }, icon('search'), h('span', {}, 'Search')),
+      h('button', { class: 'sb-new', 'aria-label': 'New chat', title: 'New chat', onclick: startNew }, icon('edit'))));
   return { el, refresh };
 }
 

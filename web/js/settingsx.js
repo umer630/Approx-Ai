@@ -72,7 +72,6 @@ const skel = (n = 3) => h('div', { class: 'st-group' }, Array.from({ length: n }
 const errLine = (e) => h('div', { class: 'alert error' }, e.message);
 
 // ------------------------------------------------------------------ Settings home (screens 9, 10, 11, 31, 32, 33)
-const PLAN_TOP = ['max', 'team', 'enterprise', 'unlimited'];
 export function settingsHome() {
   setHeaderTitle('Settings');
   setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'About Approx', title: 'About Approx', onclick: (e) => infoMenu(e.currentTarget) }, icon('info')));
@@ -98,22 +97,25 @@ export function settingsHome() {
   setMain(page('st-home',
     h('button', { class: 'st-account', onclick: (e) => popover(e.currentTarget, [{ static: true, label: u.email }, '-', { ic: 'user', label: 'Profile', href: '#/settings/profile' }, { ic: 'logout', label: 'Sign out', onclick: signOut }], { align: 'right' }) },
       h('span', { class: 'grow st-email' }, u.email), h('span', { class: 'plan-pill' }, planName), icon('chevron')),
-    PLAN_TOP.includes(u.plan) ? null : h('div', { class: 'st-upgrade' }, h('b', {}, 'Want more Approx?'), h('p', {}, 'Upgrade for more usage and capabilities.'),
-      h('a', { class: 'pill-dark', href: '#/settings/billing' }, 'Upgrade')),
-    label('Account'),
-    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Personalization', sub: 'Instructions and memory', href: '#/settings/personalization' }), row({ ic: 'bot', title: 'Character', sub: 'Your assistant’s look, name, voice and personality', href: '#/settings/character' }), row({ ic: 'card', title: 'Billing', right: h('span', { class: 'st-value' }, planName), href: '#/settings/billing' }),
-      row({ ic: 'gauge', title: 'Usage', href: '#/settings/usage' }), row({ ic: 'bell', title: 'Notifications', href: '#/settings/notifications' }),
-      row({ ic: 'sunrise', title: 'Reflect', href: '#/settings/reflect' }), row({ ic: 'moonclock', title: 'Time and focus', href: '#/settings/time' }),
+    // Grouped like the reference (design system §4.5): every earlier setting kept, secondary ones inside their group.
+    // No Upgrade card or billing row until a payment provider is configured (owner, 19 Dec 2026).
+    group(row({ ic: 'gauge', title: 'Usage', sub: 'Requests and limits', href: '#/settings/usage' })),
+    label('Your Approx'),
+    group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Instructions and memory', href: '#/settings/personalization' }),
+      row({ ic: 'bot', title: 'Character', sub: 'Your assistant’s look, name, voice and personality', href: '#/settings/character' })),
+    label('Capabilities'),
+    group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'bell', title: 'Notifications', href: '#/settings/notifications' }),
       row({ ic: 'shield', title: 'Privacy', href: '#/settings/privacy' }), row({ ic: 'upload', title: 'Sharing', href: '#/settings/sharing' })),
+    label('Connectors and code'),
+    group(row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
+      row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' }),
+      row({ ic: 'bot', title: 'Helpers', sub: 'Approx Bot tasks waiting for your approval', href: '#/settings/helpers' }), row({ ic: 'meet', title: 'Google Meet', sub: 'Meeting details, participants and transcripts', href: '#/settings/meet' })),
+    label('Wellbeing'),
+    group(row({ ic: 'sunrise', title: 'Reflect', href: '#/settings/reflect' }), row({ ic: 'moonclock', title: 'Time and focus', href: '#/settings/time' })),
     label('App'),
-    group(row({ ic: 'sliders', title: 'Capabilities', href: '#/settings/capabilities' }), row({ ic: 'codebr', title: 'Approx Code', href: '#/settings/code' }),
-      row({ ic: 'blocks', title: 'Connectors', href: '#/settings/connectors' }), row({ ic: 'bot', title: 'Helpers', sub: 'Approx Bot tasks waiting for your approval', href: '#/settings/helpers' }), row({ ic: 'layers', title: 'Plugins', href: '#/settings/plugins' }), row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
-      layoutRow, tabRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
-      row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') })),
-    label('Agents'),
-    group(row({ ic: 'bot', title: 'Agents', sub: 'Create and manage your agents', href: '#/settings/agents' })),
-    label('Integrations'),
-    group(row({ ic: 'meet', title: 'Google Meet', sub: 'Meeting details, participants and transcripts', href: '#/settings/meet' })),
+    group(tabRow, layoutRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
+      row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') }),
+      row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' })),
     label('Appearance'),
     group(h('div', { class: 'st-row st-row-col' }, h('span', { class: 'st-ic' }, icon('moon')), h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Color mode'))), tiles, fontRow),
     group(row({ ic: 'logout', title: 'Sign out', danger: true, onclick: signOut }))));

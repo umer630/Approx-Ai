@@ -184,12 +184,28 @@ function meterFill(pct) { const i = h('i'); i.style.width = `${Math.min(100, pct
 
 // ================= PROJECTS =================
 /** Projects (reference screen 4): search, list, sort, empty state, New project — drawn at once, filled when loaded. */
+/** Pin or unpin an item; pins live in the person's preferences, so they follow them to every device. */
+const PIN_MAX = { pinned_projects: 30, pinned_threads: 50, pinned_scheduled: 30 };
+export async function togglePin(key, id) {
+  const cur = state.settings?.prefs?.[key] || [];
+  const on = !cur.includes(id);
+  const next = on ? [id, ...cur].slice(0, PIN_MAX[key] || 30) : cur.filter((x) => x !== id);
+  const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { [key]: next } } });
+  state.settings = { ...state.settings, ...(r.settings || {}), prefs: { ...(state.settings?.prefs || {}), ...(r.settings?.prefs || {}), [key]: next } };
+  toast(on ? 'Pinned' : 'Unpinned');
+  return on;
+}
+function pinButton(key, id, pinned, after) {
+  return h('button', { class: `icon-btn pin-btn${pinned ? ' on' : ''}`, 'aria-pressed': String(!!pinned), 'aria-label': pinned ? 'Unpin' : 'Pin', title: pinned ? 'Unpin' : 'Pin',
+    onclick: async (e) => { e.preventDefault(); e.stopPropagation(); try { await togglePin(key, id); after(); } catch (err) { toast(err.message); } } }, icon('pin'));
+}
+
 export async function projectsView(sort = 'recent') {
   hideComposer();
   const { setHeaderTitle, setHeaderActions } = await import('./app.js');
   setHeaderTitle('Projects');
   const SORTS = [['recent', 'Recently updated'], ['name', 'Name A–Z']];
-  setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Sort projects', onclick: () => sheet('Sort by', (s2, close) => s2.append(h('div', { class: 'list' },
+  setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Sort projects', title: 'Sort', onclick: () => sheet('Sort by', (s2, close) => s2.append(h('div', { class: 'list' },
     SORTS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === sort), onclick: () => { close(); projectsView(k); } }, h('span', { class: 'grow' }, l), k === sort ? icon('check') : null))))) }, icon('filter')));
   const q = h('input', { class: 'st-search', type: 'search', placeholder: 'Search projects', 'aria-label': 'Search projects' });
   const list = h('div', { class: 'proj-list' }, h('div', { class: 'skeleton line' }), h('div', { class: 'skeleton line' }));
@@ -197,12 +213,18 @@ export async function projectsView(sort = 'recent') {
   setMain(h('div', { class: 'page proj-page' }, h('div', { class: 'st-search-wrap' }, icon('search'), q), list,
     h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: create }, icon('plus'), 'New project'))));
   let all = [];
+  const row = (p) => h('a', { class: 'proj-row', href: `#/projects/${p.id}` }, h('span', { class: 'proj-ic' }, icon('projects')),
+    h('span', { class: 'grow' }, h('span', { class: 'proj-title' }, p.name), h('span', { class: 'proj-sub' }, `${p.chat_count} thread${p.chat_count === 1 ? '' : 's'} · ${p.file_count} file${p.file_count === 1 ? '' : 's'} · ${fmtTime(p.updated_at)}`)),
+    pinButton('pinned_projects', p.id, p.pinned, () => { p.pinned = !p.pinned; draw(); }));
   const draw = () => {
     const t = q.value.trim().toLowerCase();
     const items = all.filter((p) => !t || `${p.name} ${p.description || ''}`.toLowerCase().includes(t))
       .sort(sort === 'name' ? (a2, b2) => a2.name.localeCompare(b2.name) : (a2, b2) => b2.updated_at - a2.updated_at);
-    list.replaceChildren(...(items.length ? items.map((p) => h('a', { class: 'proj-row', href: `#/projects/${p.id}` }, h('span', { class: 'proj-ic' }, icon('projects')),
-      h('span', { class: 'grow' }, h('span', { class: 'proj-title' }, p.name), h('span', { class: 'proj-sub' }, `${p.chat_count} chat${p.chat_count === 1 ? '' : 's'} · ${p.file_count} file${p.file_count === 1 ? '' : 's'} · ${fmtTime(p.updated_at)}`))))
+    const pinned = items.filter((p) => p.pinned); const rest = items.filter((p) => !p.pinned);
+    list.replaceChildren(...(items.length ? [
+      ...(pinned.length ? [h('h3', { class: 'proj-group' }, 'Pinned'), ...pinned.map(row)] : []),
+      ...(rest.length ? [pinned.length ? h('h3', { class: 'proj-group' }, 'All projects') : null, ...rest.map(row)] : []),
+    ].filter(Boolean)
       : [h('div', { class: 'proj-empty' }, h('span', { class: 'proj-empty-ic', 'aria-hidden': 'true' }, icon('projects')),
         h('p', {}, t ? `No project matches “${q.value.trim()}”.` : 'Create a project to organize sessions with Approx around a topic or set of documents.'))]));
   };
@@ -254,25 +276,57 @@ export function newProjectSheet() {
   });
 }
 
-export async function projectView(id) {
+export async function projectView(id, tab = 'threads') {
   hideComposer();
+  const { setHeaderTitle, setHeaderActions } = await import('./app.js');
   const r = await api(`/api/projects/${id}`);
   const p = r.project;
-  const instr = h('textarea', { class: 'input', rows: '5', maxlength: '8000', placeholder: 'Instructions every chat in this project follows…' }); instr.value = p.instructions;
-  const desc = h('input', { class: 'input', value: p.description, maxlength: '1000', placeholder: 'Description' });
+  setHeaderTitle(p.name);
+  const pins = state.settings?.prefs || {};
+  const projPinned = (pins.pinned_projects || []).includes(p.id);
+  const reload = (t = tab) => projectView(id, t);
+  const editSheet = () => sheet('Project details', (s, close) => {
+    const name = h('input', { class: 'input', value: p.name, maxlength: '100', 'aria-label': 'Name' });
+    const desc = h('input', { class: 'input', value: p.description, maxlength: '1000', placeholder: 'What is it about?', 'aria-label': 'Description' });
+    const instr = h('textarea', { class: 'input', rows: '5', maxlength: '8000', placeholder: 'Instructions every thread in this project follows…', 'aria-label': 'Instructions' }); instr.value = p.instructions;
+    s.append(h('div', { class: 'np-form' }, h('label', { class: 'np-l' }, 'Name'), name, h('label', { class: 'np-l' }, 'Description'), desc, h('label', { class: 'np-l' }, 'Instructions'), instr,
+      h('button', { class: 'btn primary block', onclick: async () => { try { await api(`/api/projects/${id}`, { method: 'PATCH', body: { name: name.value.trim() || p.name, instructions: instr.value, description: desc.value } }); close(); toast('Saved'); reload(); } catch (e) { toast(e.message); } } }, 'Save'),
+      h('button', { class: 'btn danger block', onclick: async () => { if (await confirmDialog('Delete project?', 'Deletes the project and its knowledge files. Threads are kept in your history.', 'Delete', true)) { await api(`/api/projects/${id}`, { method: 'DELETE' }); close(); go('#/projects'); } } }, 'Delete project')));
+  });
+  setHeaderActions(
+    h('button', { class: `icon-btn pin-btn${projPinned ? ' on' : ''}`, 'aria-pressed': String(projPinned), 'aria-label': projPinned ? 'Unpin project' : 'Pin project', title: projPinned ? 'Unpin' : 'Pin', onclick: async () => { try { await togglePin('pinned_projects', p.id); reload(); } catch (e) { toast(e.message); } } }, icon('pin')),
+    h('button', { class: 'icon-btn', 'aria-label': 'Project details', title: 'Details', onclick: editSheet }, icon('settings')));
   const fileInput = h('input', { type: 'file', class: 'hidden', multiple: true });
-  fileInput.addEventListener('change', async () => { for (const f of fileInput.files) { try { await upload(f, p.id); } catch (e) { toast(`${f.name}: ${e.message}`); } } projectView(id); });
-  setMain(h('div', { class: 'page' }, back('#/projects', 'Projects'),
-    h('div', { class: 'row' }, h('h2', { class: 'grow' }, p.name), h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog('Delete project?', 'Deletes the project and its knowledge files. Chats are kept in history.', 'Delete', true)) { await api(`/api/projects/${id}`, { method: 'DELETE' }); go('#/projects'); } } }, icon('trash'))),
-    h('div', { class: 'field' }, h('label', {}, 'Description'), desc),
-    h('div', { class: 'field' }, h('label', {}, 'Instructions'), instr),
-    h('button', { class: 'btn', onclick: async () => { await api(`/api/projects/${id}`, { method: 'PATCH', body: { instructions: instr.value, description: desc.value } }); toast('Saved'); } }, 'Save'),
-    h('h3', {}, 'Knowledge files'), h('div', { class: 'list' }, r.files.map((f) => h('div', { class: 'list-item' }, icon('file'), h('div', { class: 'grow' }, h('div', { class: 'title' }, f.filename), h('div', { class: 'sub' }, `${fmtBytes(f.size)} · scan: ${f.scan_status}`)),
-      h('button', { class: 'icon-btn', 'aria-label': 'Delete file', onclick: async () => { await api(`/api/files/${f.id}`, { method: 'DELETE' }); projectView(id); } }, icon('trash'))))),
-    h('button', { class: 'btn', onclick: () => fileInput.click() }, icon('plus'), 'Add files'), fileInput,
-    h('h3', {}, 'Chats'), h('div', { class: 'list' }, r.chats.map((c) => h('a', { class: 'list-item', href: `#/c/${c.id}` }, icon('chat'), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.title), h('div', { class: 'sub' }, fmtTime(c.updated_at)))))),
-    h('button', { class: 'btn primary', onclick: () => { state.chat = null; state.messages = []; state.projectId = id; location.hash = '#/'; } }, icon('chat'), 'New chat in project')));
-  // keep projectId when the new chat route renders
+  fileInput.addEventListener('change', async () => { for (const f of fileInput.files) { try { await upload(f, p.id); } catch (e) { toast(`${f.name}: ${e.message}`); } } reload('library'); });
+  const TABS = [['threads', 'Threads', r.chats.filter((c) => !c.archived).length], ['library', 'Library', r.files.length], ['scheduled', 'Scheduled', r.scheduled.length]];
+  const tabs = h('div', { class: 'tabs proj-tabs', role: 'tablist' }, TABS.map(([k, l, n]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => reload(k) }, l, n ? h('span', { class: 'tab-n' }, String(n)) : null)));
+  const empty = (ic, text, action) => h('div', { class: 'proj-empty' }, h('span', { class: 'proj-empty-ic', 'aria-hidden': 'true' }, icon(ic)), h('p', {}, text), action || null);
+  const newThread = () => { state.chat = null; state.messages = []; state.projectId = id; location.hash = '#/'; };
+  let body;
+  if (tab === 'library') {
+    body = r.files.length ? h('div', { class: 'list' }, r.files.map((f) => h('div', { class: 'list-item' }, icon('file'), h('div', { class: 'grow' }, h('div', { class: 'title' }, f.filename), h('div', { class: 'sub' }, `${fmtBytes(f.size)} · ${fmtTime(f.created_at)}`)),
+      h('button', { class: 'icon-btn', 'aria-label': `Delete ${f.filename}`, onclick: async () => { if (await confirmDialog('Delete file?', f.filename, 'Delete', true)) { await api(`/api/files/${f.id}`, { method: 'DELETE' }); reload('library'); } } }, icon('trash')))))
+      : empty('file', 'Files you add here are available to every thread in this project.');
+    body = h('div', {}, body, h('button', { class: 'btn', onclick: () => fileInput.click() }, icon('plus'), 'Add files'), fileInput);
+  } else if (tab === 'scheduled') {
+    const sp = pins.pinned_scheduled || [];
+    const items = [...r.scheduled.filter((t) => sp.includes(t.id)), ...r.scheduled.filter((t) => !sp.includes(t.id))];
+    body = items.length ? h('div', { class: 'list' }, items.map((t) => h('a', { class: 'list-item', href: '#/scheduled' }, icon('clock'),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, t.name), h('div', { class: 'sub' }, `${t.frequency}${t.enabled ? '' : ' · paused'}${t.next_run_at ? ` · next ${new Date(t.next_run_at).toLocaleString()}` : ''}`)),
+      pinButton('pinned_scheduled', t.id, sp.includes(t.id), () => reload('scheduled')))))
+      : empty('clock', 'Nothing scheduled in this project yet. Ask Approx in a thread, for example “remind me every Monday at 9 to check stock”.', h('a', { class: 'btn', href: '#/scheduled' }, 'Open Scheduled'));
+  } else {
+    const live = r.chats.filter((c) => !c.archived); const arch = r.chats.filter((c) => c.archived);
+    const trow = (c) => h('a', { class: 'list-item', href: `#/c/${c.id}` }, icon('chat'), h('div', { class: 'grow' }, h('div', { class: 'title' }, c.title), h('div', { class: 'sub' }, fmtTime(c.updated_at))),
+      pinButton('pinned_threads', c.id, c.pinned, () => reload('threads')));
+    body = live.length || arch.length ? h('div', {}, h('div', { class: 'list' }, live.map(trow)),
+      arch.length ? h('details', { class: 'proj-arch' }, h('summary', {}, `Archived (${arch.length})`), h('div', { class: 'list' }, arch.map(trow))) : null)
+      : empty('chat', 'No threads yet. Start one and it stays with this project.');
+  }
+  setMain(h('div', { class: 'page proj-page' }, back('#/projects', 'Projects'),
+    h('div', { class: 'proj-head' }, h('h2', {}, p.name), p.description ? h('p', { class: 'muted' }, p.description) : null),
+    tabs, h('div', { class: 'proj-body', role: 'tabpanel' }, body),
+    h('div', { class: 'float-bar end' }, h('button', { class: 'pill-fab', onclick: newThread }, icon('plus'), 'New thread'))));
 }
 
 // ================= WORKSPACE =================

@@ -19,6 +19,20 @@ const dayGroup = (ts) => {
   const diff = Math.floor((t0 - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86_400_000);
   return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? 'Previous 7 days' : diff < 30 ? 'Previous 30 days' : d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 };
+/** Pin or unpin a chat (kept in preferences.pinned_chats; pinned chats show first in the sidebar). */
+function pinBtn(c) {
+  const pins = () => state.settings?.prefs?.pinned_chats || [];
+  const b = h('button', { class: 'icon-btn', type: 'button' }, icon('pin'));
+  const paint = () => { const on = pins().includes(c.id); b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Unpin' : 'Pin'; b.setAttribute('aria-label', on ? `Unpin ${c.title}` : `Pin ${c.title}`); b.classList.toggle('on', on); };
+  b.onclick = async () => {
+    const on = pins().includes(c.id);
+    const next = on ? pins().filter((x) => x !== c.id) : [c.id, ...pins()].slice(0, 20);
+    try { const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { pinned_chats: next } } }); if (state.settings) state.settings.prefs = r.settings.prefs; invalidate('/api/sidebar'); paint(); toast(on ? 'Unpinned' : 'Pinned'); }
+    catch (e) { toast(e.message); }
+  };
+  paint();
+  return b;
+}
 export async function historyPage({ focusSearch = false } = {}) {
   let view = 'active'; let before = null; let loading = false; let more = true; let token = 0; let lastGroup = null;
   const q = h('input', { class: 'input search', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search conversations' });
@@ -39,7 +53,8 @@ export async function historyPage({ focusSearch = false } = {}) {
     view === 'trash'
       ? [h('button', { class: 'icon-btn', title: 'Restore', 'aria-label': 'Restore', onclick: async () => { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { restore: true } }); toast('Restored'); refreshRecent(true); reload(); } }, icon('restore')),
         h('button', { class: 'icon-btn', title: 'Delete forever', 'aria-label': 'Delete forever', onclick: async () => { if (await confirmDialog('Delete forever?', 'This permanently deletes the session.', 'Delete', true)) { await api(`/api/chats/${c.id}?purge=1`, { method: 'DELETE' }); reload(); } } }, icon('trash'))]
-      : [h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': 'Rename', onclick: async () => { const t = await promptDialog('Rename session', 'Title', c.title); if (t) { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t } }); refreshRecent(true); reload(); } } }, icon('edit')),
+      : [pinBtn(c),
+        h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': 'Rename', onclick: async () => { const t = await promptDialog('Rename session', 'Title', c.title); if (t) { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { title: t } }); refreshRecent(true); reload(); } } }, icon('edit')),
         h('button', { class: 'icon-btn', title: view === 'archived' ? 'Unarchive' : 'Archive', 'aria-label': view === 'archived' ? 'Unarchive' : 'Archive', onclick: async () => { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { archived: view !== 'archived' } }); toast(view === 'archived' ? 'Unarchived' : 'Archived'); refreshRecent(true); reload(); } }, icon('archive')),
         h('button', { class: 'icon-btn', title: 'Move to trash', 'aria-label': 'Delete', onclick: async () => { await api(`/api/chats/${c.id}`, { method: 'DELETE' }); if (state.chat?.id === c.id) state.chat = null; toast('Moved to trash'); refreshRecent(true); reload(); } }, icon('trash'))]);
   const loadMore = async () => {
@@ -47,7 +62,9 @@ export async function historyPage({ focusSearch = false } = {}) {
     if (view === 'tasks') { more = false; loading = false; return renderTasks(list); }
     if (!before) list.replaceChildren(skel());
     try {
-      const r = await api(`/api/chats?view=${view}&limit=30&q=${encodeURIComponent(q.value)}${filterQuery()}${before ? `&before=${before}` : ''}`);
+      const r = view === 'pinned'
+        ? { chats: (await api('/api/sidebar')).pinned.filter((c) => !q.value || c.title.toLowerCase().includes(q.value.toLowerCase())), has_more: false }
+        : await api(`/api/chats?view=${view}&limit=30&q=${encodeURIComponent(q.value)}${filterQuery()}${before ? `&before=${before}` : ''}`);
       if (my !== token) return;
       if (!before) list.replaceChildren();
       if (!before && !r.chats.length) list.append(h('p', { class: 'muted empty' }, (q.value || filterQuery()) ? 'No sessions match your search.' : view === 'trash' ? 'Trash is empty.' : view === 'archived' ? 'No archived sessions.' : 'No sessions yet — start one from Chat.'));
@@ -60,9 +77,16 @@ export async function historyPage({ focusSearch = false } = {}) {
     } catch (e) { list.replaceChildren(errBox(e)); } finally { loading = false; }
   };
   const reload = () => { token++; before = null; more = true; loading = false; lastGroup = null; loadMore(); };
-  for (const [k, label] of [['active', 'Recent'], ['tasks', 'Background tasks'], ['archived', 'Archived'], ['trash', 'Trash']]) {
-    tabs.append(h('button', { role: 'tab', 'aria-selected': String(k === view), onclick: (e) => { view = k; for (const b of tabs.children) b.setAttribute('aria-selected', String(b === e.currentTarget)); q.classList.toggle('hidden', k === 'tasks'); filters.classList.toggle('hidden', k === 'tasks'); reload(); } }, label));
-  }
+  // Filter menu (reference: All · Pinned · Working · Archived · Scheduled), one place instead of a row of tabs.
+  const VIEWS = [['active', 'All', 'chat'], ['pinned', 'Pinned', 'pin'], ['tasks', 'Working', 'spark'], ['archived', 'Archived', 'archive'], ['scheduled', 'Scheduled', 'clock'], ['trash', 'Trash', 'trash']];
+  const filterLabel = h('span', {}, 'All');
+  const filterBtn = h('button', { class: 'btn sm filter-btn', type: 'button', 'aria-haspopup': 'menu', onclick: () => sheet('Show', (sh, close) => sh.append(h('div', { class: 'list', role: 'menu' },
+    VIEWS.map(([k, label, ic]) => h('button', { class: 'list-item', role: 'menuitemradio', 'aria-checked': String(k === view), onclick: () => {
+      close();
+      if (k === 'scheduled') { go('#/scheduled'); return; }
+      view = k; filterLabel.textContent = label; q.placeholder = k === 'trash' ? 'Search trash' : 'Search sessions'; reload();
+    } }, icon(ic), h('span', { class: 'grow' }, label), k === view ? icon('check') : null))))) }, icon('filter'), filterLabel);
+  tabs.replaceChildren(filterBtn);
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(reload, 250); });
   for (const f of [fDays, fModel, fTitles]) f.addEventListener('change', reload);
   setMain(h('div', { class: 'page' }, pageHead('History', 'Your sessions, background tasks and archive.'), q, filters, tabs, list, sentinel));

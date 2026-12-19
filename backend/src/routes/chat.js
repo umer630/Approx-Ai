@@ -239,7 +239,7 @@ export function registerChatRoutes(r) {
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
-      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, timezone: validTz(b.timezone), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, timezone: validTz(b.timezone), wsCards: b.ws_cards === true, tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
 
   // Regenerate the last assistant reply.
@@ -296,7 +296,7 @@ async function replaceFrom(chatId, userId, fromCreatedAt) {
 
 /** A time zone the client reported (Intl / Java id), only when the runtime knows it. */
 function validTz(z) { if (typeof z !== 'string' || z.length > 64) return null; try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch { return null; } }
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null, timezone = null }) {
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null, timezone = null, wsCards = false }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
@@ -406,7 +406,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       const tools = !allowTools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
       // Workspace actions (create a project, a thread, a schedule…): proposed as a card, done only after Confirm.
-      const wsNote = kind === 'chat' && !chat.temporary && !agent ? await proposeWorkspaceAction({ user, chat, text, emit, timezone,
+      const wsNote = wsCards && kind === 'chat' && !chat.temporary && !agent ? await proposeWorkspaceAction({ user, chat, text, emit, timezone,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'workspace-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text }).catch(() => '') : '';
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       // A /command from an enabled plugin: its prompt template guides this one answer (shown as a status, never hidden).

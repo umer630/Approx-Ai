@@ -469,7 +469,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     const set = await p.locator('#main').innerText();
     for (const n of ['Profile', 'Billing', 'Usage', 'Notifications', 'Reflect', 'Time and focus', 'Privacy', 'Sharing', 'Capabilities', 'Approx Code', 'Connectors', 'Voice and dictation', 'Default tab', 'Haptic feedback', 'Color mode', 'Font style', 'Sign out'])
       ok(`settings (screens 9–11): ${n}`, set.includes(n));
-    ok('settings: account card with email + plan pill, Upgrade card', set.includes('owner@example.com') && await p.locator('.st-account .plan-pill').count() === 1 && /Want more Approx\?/.test(set));
+    ok('settings: account card with email + plan pill, no Upgrade card until billing exists', set.includes('owner@example.com') && await p.locator('.st-account .plan-pill').count() === 1 && !/Want more Approx\?/.test(set));
     ok('client settings have no Admin entry', !/admin/i.test(set));
     await p.screenshot({ path: path.join(S, 'v-06-settings.png') });
     await p.locator('.topbar [aria-label="About Approx"]').click(); await p.waitForTimeout(600);
