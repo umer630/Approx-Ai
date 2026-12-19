@@ -387,6 +387,43 @@ export function registerHubRoutes(r) {
     sendJson(res, 200, { tasks: await Promise.all(tasks.map(async (t) => taskView(t, await one('SELECT id, status, session_id, started_at, finished_at FROM scheduled_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1', t.id)))),
       tools: TOOLS, frequencies: FREQ });
   });
+  // ---------------------------------------------------------------- AI workspace actions (confirm / cancel)
+  // A proposal made in chat (workspaceactions.js) runs only here, after the person presses Confirm, once, within 24 h.
+  const ownAction = async (uid, id) => {
+    const a = await one("SELECT * FROM tool_approvals WHERE id = ? AND user_id = ? AND connector_key = 'workspace'", String(id), uid);
+    if (!a) throw notFound('Action not found');
+    return a;
+  };
+  const actionView = (a) => { let x = {}; try { x = JSON.parse(a.args || '{}'); } catch { x = {}; }
+    return { id: a.id, action: a.tool, summary: x.summary || '', status: a.status === 'used' ? 'done' : a.status === 'rejected' ? 'cancelled' : a.created_at < ts() - 86_400_000 ? 'expired' : a.status, created_at: a.created_at }; };
+  r.get('/api/workspace-actions/:id', async (req, res, ctx, p) => sendJson(res, 200, { action: actionView(await ownAction(requireUser(ctx).id, p.id)) }));
+  r.post('/api/workspace-actions/:id/confirm', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    await rateLimit(`wsa:${u.id}`, 60, 3600_000);
+    const a = await ownAction(u.id, p.id);
+    if (actionView(a).status !== 'pending') throw bad(`This action is ${actionView(a).status}`);
+    // Claim it first so a double tap cannot run it twice.
+    const claim = await run("UPDATE tool_approvals SET status = 'approved', decided_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'", ts(), a.id, u.id);
+    if (!claim.changes) throw bad('This action was already handled');
+    try {
+      const { executeWorkspaceAction } = await import('../workspaceactions.js');
+      const out = await executeWorkspaceAction(u, a, { createScheduled, ownTask, validTask, nextRun, newId });
+      await run("UPDATE tool_approvals SET status = 'used' WHERE id = ?", a.id);
+      await audit(u.id, u.id, `workspace_action.${a.tool}`, a.id, clientIp(req)).catch(() => {});
+      sendJson(res, 200, { action: { ...actionView({ ...a, status: 'used' }) }, ...out });
+    } catch (e) {
+      await run("UPDATE tool_approvals SET status = 'pending', decided_at = NULL WHERE id = ?", a.id);   // nothing was done: it can be tried again
+      throw e;
+    }
+  });
+  r.post('/api/workspace-actions/:id/cancel', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    const a = await ownAction(u.id, p.id);
+    await run("UPDATE tool_approvals SET status = 'rejected', decided_at = ? WHERE id = ? AND status = 'pending'", ts(), a.id);
+    sendJson(res, 200, { action: actionView({ ...a, status: a.status === 'pending' ? 'rejected' : a.status }) });
+  });
+
   r.post('/api/scheduled', async (req, res, ctx) => {
     const u = requireUser(ctx);
     sendJson(res, 201, { task: taskView(await createScheduled(u, await readJson(req))) });

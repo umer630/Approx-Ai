@@ -19,6 +19,7 @@ import { videoBackend, startVideo, checkVideo, downloadVideo, probeVideoModel } 
 import { recordCheck, claimCheck } from '../capchecks.js';
 import { mediaRoute, onlineWorkers, jobProgressView } from '../mediaworker.js';
 import { runChatTools } from '../chattools.js';
+import { proposeWorkspaceAction } from '../workspaceactions.js';
 import { readPrefs } from '../prefs.js';
 import { activity, bridge, normalizeUsage, providerLabel } from '../activity.js';
 import { describeTask } from '../taskcontext.js';
@@ -238,7 +239,7 @@ export function registerChatRoutes(r) {
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
     await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
-      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, timezone: validTz(b.timezone), tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
   });
 
   // Regenerate the last assistant reply.
@@ -293,7 +294,9 @@ async function replaceFrom(chatId, userId, fromCreatedAt) {
   };
 }
 
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null }) {
+/** A time zone the client reported (Intl / Java id), only when the runtime knows it. */
+function validTz(z) { if (typeof z !== 'string' || z.length > 64) return null; try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch { return null; } }
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null, timezone = null }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
@@ -402,13 +405,16 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       // Connector tools enabled for this chat run first (real calls with the person's own credentials).
       const tools = !allowTools ? { calls: [], context: '' } : await runChatTools({ userId: user.id, chatId: chat.id, text, emit,
         ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'tool-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text });
+      // Workspace actions (create a project, a thread, a schedule…): proposed as a card, done only after Confirm.
+      const wsNote = kind === 'chat' && !chat.temporary && !agent ? await proposeWorkspaceAction({ user, chat, text, emit, timezone,
+        ask: async (prompt) => (await complete({ user, chat: null, text: prompt, requestedModel: model, requestedMode: 'low', source: 'workspace-planner', requestId: ctx.requestId, history: [], skipMemoryCapture: true, signal: abort.signal })).text }).catch(() => '') : '';
       if (tools.calls.length || tools.context) emit('status', { stage: 'writing', label: 'Writing the answer' });
       // A /command from an enabled plugin: its prompt template guides this one answer (shown as a status, never hidden).
       const cmd = await pluginCommand(user.id, text);
       if (cmd) emit('status', { stage: 'command', label: `Running /${cmd.name} from ${cmd.plugin}` });
       const cmdSystem = cmd ? `The person ran the plugin command /${cmd.name} (from the plugin "${cmd.plugin}"). Follow these command instructions for this answer only:\n${cmd.prompt}${cmd.input ? '' : '\n(The person gave no extra input.)'}` : '';
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: [agent ? agentSystem(agent) : '', cmdSystem, tools.context || ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
+        systemExtra: [agent ? agentSystem(agent) : '', cmdSystem, tools.context || '', wsNote].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
         onSkills: (sk) => { if (sk.loaded.length) emit('status', { stage: 'skills', label: `Using skill${sk.loaded.length > 1 ? 's' : ''}: ${sk.loaded.join(', ')}`, skills: sk.loaded }); }, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
     }
