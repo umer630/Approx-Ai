@@ -23,6 +23,8 @@ export const PREFS = {
   projects_intro_seen: B(false),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)
   pinned_chats: L(20),
+  // Pins for projects, project threads and scheduled items (kept here, so pinning needs no database change).
+  pinned_projects: L(30), pinned_threads: L(50), pinned_scheduled: L(30),
   // Sidebar layout: 'new' (Chat/Code switch, pinned, sections, short Recents, Library, Explore) or 'classic'. The
   // welcome tour is shown once per account; how far Recents reaches in the new sidebar.
   ui_layout: E('new', 'classic'), layout_tour_seen: B(false), recents_span: E('day', 'week'),

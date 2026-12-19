@@ -137,7 +137,10 @@ export function registerAccountRoutes(r) {
     // FAB 500X workspace projects are listed by /api/fab500x/projects (grant-checked), not here.
     const rows = kind ? await all("SELECT * FROM projects WHERE user_id = ? AND kind = ? AND (workspace IS NULL OR workspace != 'fab500x') ORDER BY updated_at DESC", u.id, kind)
       : await all("SELECT * FROM projects WHERE user_id = ? AND (workspace IS NULL OR workspace != 'fab500x') ORDER BY updated_at DESC", u.id);
-    sendJson(res, 200, { projects: await Promise.all(rows.map(projView)) });
+    // Pinned projects first (pins are kept in the person's preferences), then the most recently updated.
+    const pins = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', u.id))?.prefs).pinned_projects || [];
+    const ordered = [...pins.map((id) => rows.find((x) => x.id === id)).filter(Boolean), ...rows.filter((x) => !pins.includes(x.id))];
+    sendJson(res, 200, { projects: await Promise.all(ordered.map(async (x) => ({ ...(await projView(x)), pinned: pins.includes(x.id) }))) });
   });
   r.post('/api/projects', async (req, res, ctx) => {
     const u = requireUser(ctx);
@@ -154,7 +157,14 @@ export function registerAccountRoutes(r) {
     const pr = await ownProject(u.id, p.id);
     sendJson(res, 200, {
       project: await projView(pr),
-      chats: await all('SELECT id, title, model_id, updated_at FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL AND temporary = 0 ORDER BY updated_at DESC', pr.id, u.id),
+      // Threads of the project: pinned first (pins in preferences), each with its archived state.
+      chats: await (async () => {
+        const pins = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', u.id))?.prefs).pinned_threads || [];
+        const rows = await all('SELECT id, title, model_id, archived, updated_at FROM chats WHERE project_id = ? AND user_id = ? AND deleted_at IS NULL AND temporary = 0 ORDER BY updated_at DESC', pr.id, u.id);
+        return [...pins.map((id) => rows.find((x) => x.id === id)).filter(Boolean), ...rows.filter((x) => !pins.includes(x.id))]
+          .map((x) => ({ ...x, archived: !!x.archived, pinned: pins.includes(x.id) }));
+      })(),
+      scheduled: await all('SELECT id, name, frequency, start_at, timezone, enabled, next_run_at FROM scheduled_tasks WHERE project_id = ? AND user_id = ? ORDER BY created_at DESC', pr.id, u.id),
       files: await all('SELECT id, filename, kind, size, scan_status, created_at FROM files WHERE project_id = ? AND user_id = ?', pr.id, u.id),
     });
   });

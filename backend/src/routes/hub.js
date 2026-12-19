@@ -148,8 +148,8 @@ export async function createScheduled(u, body) {
   const id = newId('sch_');
   const enabled = v.enabled === undefined ? 1 : v.enabled;
   const nxt = enabled ? nextRun({ ...v, last_run_at: null }, Date.now()) : null;
-  await run('INSERT INTO scheduled_tasks (id,user_id,workspace,project_id,name,instructions,frequency,start_at,timezone,enabled,tools,next_run_at,pinned_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    id, u.id, v.workspace, v.project_id || null, v.name, v.instructions, v.frequency, v.start_at, v.timezone, enabled, v.tools || '[]', nxt, v.pinned_at || null, Date.now(), Date.now());
+  await run('INSERT INTO scheduled_tasks (id,user_id,workspace,project_id,name,instructions,frequency,start_at,timezone,enabled,tools,next_run_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, u.id, v.workspace, v.project_id || null, v.name, v.instructions, v.frequency, v.start_at, v.timezone, enabled, v.tools || '[]', nxt, Date.now(), Date.now());
   return ownTask(u.id, id);
 }
 
@@ -379,8 +379,11 @@ export function registerHubRoutes(r) {
     const u = requireUser(ctx);
     await runDue({ limit: 2, userId: u.id }).catch(() => []);
     const pid = new URL(req.url, 'http://x').searchParams.get('project_id');
-    const tasks = pid ? await all('SELECT * FROM scheduled_tasks WHERE user_id = ? AND project_id = ? ORDER BY (pinned_at IS NULL), created_at DESC', u.id, pid)
-      : await all('SELECT * FROM scheduled_tasks WHERE user_id = ? ORDER BY (pinned_at IS NULL), created_at DESC', u.id);
+    // Pins live in the person's preferences (no schema change): pinned items first, in the order they were pinned.
+    const pins = readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', u.id))?.prefs).pinned_scheduled || [];
+    const rows = pid ? await all('SELECT * FROM scheduled_tasks WHERE user_id = ? AND project_id = ? ORDER BY created_at DESC', u.id, pid)
+      : await all('SELECT * FROM scheduled_tasks WHERE user_id = ? ORDER BY created_at DESC', u.id);
+    const tasks = [...pins.map((id) => rows.find((t) => t.id === id)).filter(Boolean).map((t) => ({ ...t, pinned_at: 1 })), ...rows.filter((t) => !pins.includes(t.id))];
     sendJson(res, 200, { tasks: await Promise.all(tasks.map(async (t) => taskView(t, await one('SELECT id, status, session_id, started_at, finished_at FROM scheduled_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1', t.id)))),
       tools: TOOLS, frequencies: FREQ });
   });
@@ -393,8 +396,8 @@ export function registerHubRoutes(r) {
     const cur = await ownTask(u.id, p.id);
     const v = await validTask(u, await readJson(req), cur);
     const nxt = v.enabled ? nextRun(v, ts()) : null;
-    await run('UPDATE scheduled_tasks SET workspace=?, project_id=?, name=?, instructions=?, frequency=?, start_at=?, timezone=?, enabled=?, tools=?, next_run_at=?, pinned_at=?, updated_at=? WHERE id = ?',
-      v.workspace, v.project_id, v.name, v.instructions, v.frequency, v.start_at, v.timezone, v.enabled, v.tools, nxt, v.pinned_at ?? null, ts(), cur.id);
+    await run('UPDATE scheduled_tasks SET workspace=?, project_id=?, name=?, instructions=?, frequency=?, start_at=?, timezone=?, enabled=?, tools=?, next_run_at=?, updated_at=? WHERE id = ?',
+      v.workspace, v.project_id, v.name, v.instructions, v.frequency, v.start_at, v.timezone, v.enabled, v.tools, nxt, ts(), cur.id);
     sendJson(res, 200, { task: taskView(await ownTask(u.id, cur.id)) });
   });
   r.delete('/api/scheduled/:id', async (req, res, ctx, p) => {
