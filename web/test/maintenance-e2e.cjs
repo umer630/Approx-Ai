@@ -47,11 +47,35 @@ const BAD = /peace be upon|assalam|salaam|\bsalam\b|allah hafiz|khuda hafiz|nama
   await a.waitForSelector('#adm-maint-banner');
   ok('admin dashboard shows the status (OFF)', (await a.locator('#adm-maint-banner').innerText()).includes('OFF'));
   await a.click('a[href="/admin/maintenance"]'); await a.waitForSelector('#mt-on');
+  // Default: "Notify users by email" is unchecked → ON and OFF queue and send nothing.
+  const mails0 = mails.length;   // mail sent before this point (not maintenance notices)
+  ok('"Notify users by email" is present and unchecked by default', await a.locator('#mt-notify').count() === 1 && !(await a.locator('#mt-notify').isChecked()) && /Turn ON \(no emails\)/.test(await a.locator('#mt-on').innerText()));
+  await a.click('#mt-on');
+  const quietDlg = await a.locator('.sheet').last().innerText();
+  await a.getByRole('button', { name: 'Turn ON (no emails)' }).last().click();
+  await a.waitForSelector('#mt-off', { timeout: 30000 });
+  await a.waitForTimeout(3500);   // one delivery tick of the admin page
+  const evQuiet = (await db.one('SELECT COUNT(*) n FROM maintenance_events')).n; const dlQuiet = (await db.one('SELECT COUNT(*) n FROM maintenance_deliveries')).n;
+  ok('unchecked: confirmation says no emails; ON with zero events, zero deliveries, zero emails', /No emails will be sent or queued/.test(quietDlg) && evQuiet === 0 && dlQuiet === 0 && mails.length === mails0, JSON.stringify({ evQuiet, dlQuiet, mails: mails.length - mails0 }));
+  ok('unchecked: the gate still works (503 to the user API)', (await u.evaluate(async () => (await fetch('/api/chats', { credentials: 'same-origin' })).status)) === 503);
+  await a.click('#mt-off'); await a.getByRole('button', { name: 'Turn OFF (reopen) (no emails)' }).last().click();
+  await a.waitForSelector('#mt-on', { timeout: 30000 }); await a.waitForTimeout(3500);
+  ok('unchecked: OFF also queues and sends nothing', (await db.one('SELECT COUNT(*) n FROM maintenance_events')).n === 0 && mails.length === mails0);
+  await u.reload({ waitUntil: 'networkidle' });
+  // Checked: the confirmation names the server's recipient count before anything is queued.
   await a.fill('#mt-return', 'about 2 hours');
-  await a.click('#mt-on'); await a.getByRole('button', { name: 'Turn ON and notify users' }).last().click();
+  await a.check('#mt-notify');
+  ok('checked: button reads "Turn ON and notify users"', /Turn ON and notify users/.test(await a.locator('#mt-on').innerText()));
+  await a.click('#mt-on'); await a.waitForSelector('.sheet');
+  const dlg = await a.locator('.sheet').last().innerText();
+  ok(`checked: confirmation shows the recipient count (${N + 1}) before sending`, dlg.includes(`email ${N + 1} users`) && /1 account is skipped/.test(dlg) && mails.length === mails0, dlg);
+  await a.getByRole('button', { name: 'Cancel' }).last().click(); await a.waitForTimeout(500);
+  ok('checked + Cancel: still OFF, nothing queued', (await a.locator('#mt-state').innerText()) === 'OFF' && (await db.one('SELECT COUNT(*) n FROM maintenance_events')).n === 0);
+  await a.check('#mt-notify'); await a.click('#mt-on');
+  await a.getByRole('button', { name: `Turn ON and email ${N + 1} users` }).last().click();
   await a.waitForSelector('#mt-off', { timeout: 30000 });
   ok('admin switched Maintenance Mode ON (state pill ON)', (await a.locator('#mt-state').innerText()) === 'ON');
-  await until(() => mails.length >= N + 1, 30000);
+  await until(() => mails.length >= mails0 + N + 1, 30000);
   await a.waitForTimeout(500);
   const notice = mails.filter((m) => m.subject === 'Approx AI is temporarily unavailable for maintenance');
   ok(`every eligible user got exactly one maintenance email (${N + 1} of ${registered} registered; unverified skipped)`, notice.length === N + 1 && new Set(notice.map((m) => m.to[0])).size === N + 1 && !notice.some((m) => m.to[0].startsWith('notverified')), String(notice.length));
@@ -90,7 +114,7 @@ const BAD = /peace be upon|assalam|salaam|\bsalam\b|allah hafiz|khuda hafiz|nama
   // reopen
   await a.click('a[href="/admin/maintenance"]'); await a.waitForSelector('#mt-off');
   await a.fill('#mt-updates', '- Multi-agent meeting panel with voice');
-  await a.click('#mt-off'); await a.getByRole('button', { name: 'Turn OFF and notify users' }).last().click();
+  await a.check('#mt-notify'); await a.click('#mt-off'); await a.getByRole('button', { name: `Turn OFF and email ${N + 1} users` }).last().click();
   await a.waitForSelector('#mt-on', { timeout: 30000 });
   await until(() => mails.filter((m) => m.subject === 'Approx AI is live again').length >= N + 1, 30000);
   const live = mails.filter((m) => m.subject === 'Approx AI is live again');

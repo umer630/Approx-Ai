@@ -6,7 +6,7 @@ import { readJson, sendJson, bad, notFound, clientIp } from '../http.js';
 import crypto from 'node:crypto';
 import { requireRole, rateLimit } from '../security.js';
 import { verifyGithubOidc } from '../ghoidc.js';
-import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary } from '../maintenance.js';
+import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary, recipientCount } from '../maintenance.js';
 import { HttpError } from '../http.js';
 import { verifyMailProvider } from '../mail.js';
 import { featureConfigStatus } from '../featurestatus.js';
@@ -101,15 +101,35 @@ export function registerMaintenanceRoutes(r) {
   });
 
   r.get('/api/admin/maintenance', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); sendJson(res, 200, await adminView()); });
+  // Recipient count for the confirmation shown before a notice is sent (numbers only, never addresses).
+  r.get('/api/admin/maintenance/recipients', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); sendJson(res, 200, await recipientCount()); });
 
   // Switch ON/OFF. ON → one 'start' notice to every eligible user; OFF after ON → one 'end' ("live again") notice.
   r.put('/api/admin/maintenance', async (req, res, ctx) => {
     const a = requireRole(ctx, ...ADMIN);
     const b = await readJson(req);
     if (typeof b.on !== 'boolean') throw bad('on must be true or false');
-    const out = await setMaintenance({ on: b.on, message: text(b.message, 'message', 2000), return_window: text(b.return_window, 'return_window', 120), updates: text(b.updates, 'updates', 1500) }, a);
-    await audit(null, `admin:${a.id}`, b.on ? 'admin.maintenance_on' : 'admin.maintenance_off', 'maintenance', clientIp(req), { changed: out.changed, event: out.event_id });
-    sendJson(res, 200, { ...(await adminView()), changed: out.changed, event_id: out.event_id });
+    if (b.notify !== undefined && typeof b.notify !== 'boolean') throw bad('notify must be true or false');
+    // Email notice only when the admin ticked "Notify users by email" AND confirmed the exact recipient count shown to
+    // them. Missing / false → no event, nothing queued.
+    const notify = b.notify === true;
+    if (notify && (!Number.isInteger(b.confirm_recipients) || b.confirm_recipients < 0)) {
+      const n = (await recipientCount()).eligible;
+      throw new HttpError(409, 'confirm_recipients', `Confirm the number of recipients: ${n} user${n === 1 ? '' : 's'} would be emailed.`);
+    }
+    const out = await setMaintenance({ on: b.on, notify, confirm_recipients: notify ? b.confirm_recipients : undefined,
+      message: text(b.message, 'message', 2000), return_window: text(b.return_window, 'return_window', 120), updates: text(b.updates, 'updates', 1500) }, a);
+    // Every request is audited with its outcome: notified / silent / no_change / rejected_count / rejected_concurrent.
+    await audit(null, `admin:${a.id}`, b.on ? 'admin.maintenance_on' : 'admin.maintenance_off', 'maintenance', clientIp(req), {
+      outcome: out.outcome, changed: out.changed, event: out.event_id, notify,
+      confirmed_recipients: notify ? b.confirm_recipients : null, recipients: out.outcome === 'notified' || out.outcome === 'rejected_count' ? out.recipients : null });
+    if (out.outcome === 'rejected_count') {
+      throw new HttpError(409, 'confirm_recipients', `The number of recipients changed: ${out.recipients} user${out.recipients === 1 ? '' : 's'} would be emailed now. Nothing was changed or sent; confirm the new number.`);
+    }
+    if (out.outcome === 'rejected_concurrent') {
+      throw new HttpError(409, 'maintenance_concurrent', `Another request already switched Maintenance Mode ${b.on ? 'ON' : 'OFF'}. This request changed nothing and sent nothing.`);
+    }
+    sendJson(res, 200, { ...(await adminView()), changed: out.changed, event_id: out.event_id, outcome: out.outcome });
     if (out.event_id) afterResponse(pump());
   });
 

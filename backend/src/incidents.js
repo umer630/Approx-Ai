@@ -492,8 +492,8 @@ export async function useEmergency(t, admin, ip) {
   let result;
   if (before.on) result = 'already_on';
   else {
-    await setMaintenance({ on: true, message: null, hold_notice: true }, admin);
-    result = 'maintenance_on';
+    const out = await setMaintenance({ on: true, message: null, hold_notice: true }, admin);
+    result = out.changed ? 'maintenance_on' : 'already_on';   // another request switched it ON first
   }
   await run('UPDATE emergency_tokens SET result = ? WHERE id = ?', result, row.id);
   if (result === 'maintenance_on') await run('UPDATE incidents SET maintenance_activated_at = ?, maintenance_activated_by = ? WHERE id = ?', now(), `admin:${admin.id}`, row.incident_id);
