@@ -1922,7 +1922,7 @@ a.cx-card.cx-plan { cursor: pointer; }
 .botpop h2 { margin: 8px 0 8px; font-size: 24px; line-height: 1.2; }
 .botpop p { margin: 0 0 10px; color: var(--muted); line-height: 1.5; }
 .botpop .botpop-sub { color: var(--green-2); font-weight: 600; }
-.botpop-x { position: absolute; top: 10px; right: 10px; }
+.botpop-x { position: absolute; top: 10px; right: 10px; z-index: 3; }  /* above the (positioned, animated) artwork so Close is always tappable */
 .botpop-art { display: flex; justify-content: center; margin-bottom: 4px; }
 .botpop-tag { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
   color: var(--green-2); background: var(--green-soft); border-radius: 999px; padding: 3px 10px; }
@@ -2108,3 +2108,16 @@ a.cx-card.cx-plan { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .np-panel { animation: none; } }
 .menu-label { padding: 10px 12px 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); text-transform: none; }
 .sr-group { margin-top: 10px; }
+
+/* Voice screen (reference "Let's talk, <name>"): model chip at the top, serif title, three round controls. */
+.vm-model-wrap { position: relative; }
+.vm-model { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 14px; font-weight: 500; cursor: pointer; }
+.vm-model svg { width: 16px; height: 16px; color: var(--muted); }
+.vm-model-list { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); min-width: 220px; max-height: 50dvh; overflow-y: auto; padding: 4px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); z-index: 2; animation: np-in .16s ease; }
+.vm-model-opt { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 15px; text-align: left; cursor: pointer; }
+.vm-model-opt:hover:not(:disabled) { background: var(--surface-2); }
+.vm-model-opt:disabled { opacity: .45; cursor: not-allowed; }
+.vm-model-opt svg { width: 16px; height: 16px; color: var(--green); }
+.vm-hello { margin: 0 0 6px; font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif; font-weight: 400; font-size: clamp(26px, 7vw, 38px); letter-spacing: -.01em; }
+.vm-controls .vm-speaker.off { background: var(--surface-3); color: var(--muted); }

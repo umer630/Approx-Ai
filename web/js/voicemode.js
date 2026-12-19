@@ -9,8 +9,12 @@ let open = null;   // the one voice-mode overlay, if showing
 /**
  * @param {{ mic: HTMLElement, isStreaming: () => boolean, stopReply: () => void }} deps
  *   mic: the composer's microphone button (startVoiceTurn / finishTurn / cancelTurn / voicePhase)
+ * Reference voice screen: "Let's talk, <name>", the model at the top (tap to change), and three controls at the
+ * bottom: microphone (pause / resume listening), speaker (read answers aloud or not) and close.
+ * @param {{ name?: string, models?: {id: string, name: string, usable: boolean}[], model?: string,
+ *           onModel?: (id: string) => void, speaker?: boolean, onSpeaker?: (on: boolean) => void }} deps
  */
-export function openVoiceMode({ mic, isStreaming, stopReply }) {
+export function openVoiceMode({ mic, isStreaming, stopReply, name = '', models = [], model = 'auto', onModel, speaker = true, onSpeaker }) {
   if (open || !mic?.startVoiceTurn) return;
   let muted = false; let ended = false; let raf = 0; let last = '';
   const orb = h('button', { class: 'vm-orb', type: 'button', 'aria-label': 'Talk' }, h('span', { class: 'vm-core' }));
@@ -18,10 +22,26 @@ export function openVoiceMode({ mic, isStreaming, stopReply }) {
   const hint = h('p', { class: 'vm-hint' }, '');
   const muteBtn = h('button', { class: 'round vm-mute', type: 'button', 'aria-label': 'Pause listening', 'aria-pressed': 'false' }, icon('mic'));
   const endBtn = h('button', { class: 'round vm-end', type: 'button', 'aria-label': 'End voice mode' }, icon('close'));
+  let speakerOn = speaker !== false;
+  const spkBtn = h('button', { class: 'round vm-speaker', type: 'button' });
+  const syncSpk = () => { spkBtn.classList.toggle('off', !speakerOn); spkBtn.setAttribute('aria-pressed', String(speakerOn)); spkBtn.setAttribute('aria-label', speakerOn ? 'Turn off reading answers aloud' : 'Read answers aloud');
+    spkBtn.title = speakerOn ? 'Answers are read aloud' : 'Answers are shown, not read aloud'; spkBtn.replaceChildren(icon(speakerOn ? 'speaker' : 'speakeroff')); };
+  syncSpk();
+  spkBtn.addEventListener('click', () => { speakerOn = !speakerOn; syncSpk(); if (!speakerOn && 'speechSynthesis' in window && speechSynthesis.speaking) { speechSynthesis.cancel(); window.dispatchEvent(new CustomEvent('approx:spoken')); } onSpeaker?.(speakerOn); });
+  // Model at the top (reference: the model chip above the title). Only models the server lists as usable are offered.
+  const label = () => (models.find((m) => m.id === model)?.name) || 'Auto';
+  const modelBtn = h('button', { class: 'vm-model', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false' }, h('span', { class: 'vm-model-t' }, label()), icon('chevron'));
+  const modelList = h('div', { class: 'vm-model-list hidden', role: 'listbox', 'aria-label': 'Model' });
+  const drawModels = () => modelList.replaceChildren(...[{ id: 'auto', name: 'Auto', usable: true }, ...models].map((m) => h('button', { class: 'vm-model-opt', type: 'button', role: 'option',
+    'aria-selected': String(m.id === model), disabled: !m.usable, onclick: () => { model = m.id; onModel?.(m.id); modelBtn.firstChild.textContent = label(); toggleModels(false); } },
+    h('span', { class: 'grow' }, m.name), m.id === model ? icon('check') : null)));
+  const toggleModels = (show = modelList.classList.contains('hidden')) => { if (show) drawModels(); modelList.classList.toggle('hidden', !show); modelBtn.setAttribute('aria-expanded', String(show)); };
+  modelBtn.addEventListener('click', () => toggleModels());
+  const title = h('h2', { class: 'vm-hello' }, name ? `Let’s talk, ${name}` : 'Let’s talk');
   const box = h('div', { class: 'vmode', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Voice mode' },
-    h('div', { class: 'vm-top' }, h('span', { class: 'vm-title' }, 'Voice mode')),
-    h('div', { class: 'vm-stage' }, orb, status, hint),
-    h('div', { class: 'vm-controls' }, muteBtn, endBtn));
+    h('div', { class: 'vm-top' }, h('div', { class: 'vm-model-wrap' }, modelBtn, modelList)),
+    h('div', { class: 'vm-stage' }, title, orb, status, hint),
+    h('div', { class: 'vm-controls' }, muteBtn, spkBtn, endBtn));
 
   const phase = () => {
     const p = mic.voicePhase?.() || 'idle';

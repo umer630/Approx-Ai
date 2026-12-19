@@ -690,7 +690,7 @@ const readBody = async (req) => { const c = []; for await (const x of req) c.pus
     await p.evaluate(() => { location.hash = '#/w/code'; }); await p.waitForTimeout(800);
     await p.locator('.code-setup > summary').click(); await p.waitForTimeout(200);
     ok('Approx Code setup: repositories, permissions, Connect with Claude behind one tap', /repositories/i.test(await p.locator('.code-setup').innerText()) && /Connect with Claude/i.test(await p.locator('.code-setup').innerText()));
-    ok('Approx Code (reference screen 4): Devices · Add device · Sessions + filter · search · New session', await p.locator('.code-landing .add-device').isVisible() && await p.locator('.code-landing [aria-label="Filter sessions"]').count() === 1
+    ok('Approx Code (reference screen 4): Devices · Add device · Sessions ⋮ menu (filter + group by) · search · New session', await p.locator('.code-landing .add-device').isVisible() && await p.locator('.code-landing [aria-label="Session options"]').count() === 1
       && await p.locator('.code-landing .round-fab[aria-label="Search sessions"]').count() === 1 && await p.locator('.code-landing .code-composer .code-new').isVisible() && await p.locator('.topbar [aria-label="Session history"]').count() === 1);
     await p.locator('.add-device').click(); await p.waitForTimeout(300);
     await p.locator('.modal input, .sheet input, dialog input').first().fill('Test laptop'); await p.keyboard.press('Enter'); await p.waitForTimeout(900);

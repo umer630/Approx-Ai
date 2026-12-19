@@ -2,7 +2,7 @@ import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache,
 import { maintenancePage } from './maintenance.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
-import { greeting } from './greeting.js';
+import { greeting, firstName } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
@@ -1388,7 +1388,11 @@ function renderComposer() {
     const text = ta.value.trim();
     if (!text) {   // Voice mode: a hands-free conversation with the orb (listen, answer aloud, listen again)
       if (!send.classList.contains('voice')) return;
-      openVoiceMode({ mic: document.querySelector('.composer .mic'), isStreaming: () => !!state.streaming, stopReply: () => state.streaming?.abort() });
+      openVoiceMode({ mic: document.querySelector('.composer .mic'), isStreaming: () => !!state.streaming, stopReply: () => state.streaming?.abort(),
+        name: firstName({ displayName: state.user?.display_name, email: state.user?.email }),
+        models: (state.models || []).filter((m) => m.available && m.in_selector !== false).map((m) => ({ id: m.id, name: m.name, usable: m.selectable !== undefined ? m.selectable : (m.backend !== 'unavailable' && m.backend !== 'no_active_version') })),
+        model: state.model, onModel: (id) => { state.model = id; updateIndicator(); },
+        speaker: !state.voiceSpeakerOff, onSpeaker: (on) => { state.voiceSpeakerOff = !on; } });
       return;
     }
     ta.value = ''; sync(); sendMessage(text, send);
@@ -1883,7 +1887,8 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
           activity: act.el.isConnected ? act.summary() : null, usage: d.token_usage || { unavailable: true, model: routeInfo?.model_name || null } };
         state.messages.push(msg); const done_el = messageEl(msg); live.replaceWith(done_el);
         if (wsAction?.id) { done_el.after(workspaceActionCard(wsAction)); scrollDown(true); }
-        if (state.speakNext) { state.speakNext = false; speak(msg.content, { onEnd: () => window.dispatchEvent(new CustomEvent('approx:spoken')) }); }
+        // Voice screen speaker off: the answer is shown, not read aloud, and listening resumes at once.
+        if (state.speakNext) { state.speakNext = false; if (state.voiceSpeakerOff) window.dispatchEvent(new CustomEvent('approx:spoken')); else speak(msg.content, { onEnd: () => window.dispatchEvent(new CustomEvent('approx:spoken')) }); }
       },
       error: (e) => { throw new ApiError(500, { error: e }); },
     }, ctrl.signal);
