@@ -1,24 +1,30 @@
 # Approx AI — permanent product requirements
 
-## Neutral greetings only (permanent; owner requirement)
-Approx AI must never greet or sign off with a religious, cultural, ethnic or identity-based phrase — for example
-"Peace be upon you", "Assalam o Alaikum", "Salam", "Allah Hafiz", "Khuda Hafiz", "Namaste", "Shalom", "God bless",
-"Insha'Allah", "Eid Mubarak" — in any language, anywhere: web, Android, desktop, onboarding, login, home, sample
-messages, templates, seeds, fallback text, agent or AI-generated replies.
+## Home greeting and greetings policy (permanent; owner requirement, updated 19 Dec 2026)
+**Home screen (web and Android):** exactly "Peace be upon you, <profile first name>", or "Peace be upon you" when the
+profile has no usable name. No time of day: never "Good morning / afternoon / evening" or "Hello" on the home screen.
+The owner confirmed this in their own words on 19 Dec 2026; do not change it back and do not ask them to choose again.
 
-Allowed greetings: **Good morning, Good afternoon, Good evening, Hello, Welcome back**. Do not replace a removed greeting
-with another religious or cultural one, and do not ask the owner to choose one.
+Everywhere else — onboarding, login, sample messages, templates, seeds, fallback text, and every agent or AI-generated
+reply — no religious, cultural, ethnic or identity-based greeting or sign-off in any language (for example "Assalam o
+Alaikum", "Salam", "Allah Hafiz", "Khuda Hafiz", "Namaste", "Shalom", "God bless", "Insha'Allah", "Eid Mubarak", and
+"Peace be upon you" outside the home greeting).
 
 How it is enforced — keep all of these when changing code:
-- `web/js/greeting.js` and `android/src/com/approxtech/ai/Greeting.java`: the home greeting is time of day + the
-  signed-in profile's first name.
+- `web/js/greeting.js` (`HOME_GREETING`) and `android/src/com/approxtech/ai/Greeting.java` (`HOME`): the home greeting.
+  These two constant lines are the ONLY allowed occurrence of the phrase; the test matches them exactly.
 - `backend/src/models.js` `identityPrompt()`: every model is told the rule.
 - `backend/src/greetingguard.js`, applied in `backend/src/providers/index.js` `streamCompletion()`: every model output
   (chat, agents, meetings, voice) has a prohibited opening replaced with "Hello" and a closing farewell replaced with
   "Goodbye", while streaming and in the saved text.
 - Regression tests that must stay green: `backend/test/greetingguard.test.js`, `web/test/greeting.test.mjs`
-  (repository-wide scan), `web/test/greeting-e2e.cjs`, `android/robotest/.../AppScreensTest.java`.
+  (exact home greeting + repository-wide scan), `web/test/greeting-e2e.cjs`, `android/robotest/.../AppScreensTest.java`.
 - Recognising a greeting the USER typed is allowed only on lines marked `// greeting-guard: input`.
+
+## Mobile navigation (permanent; owner requirement, 19 Dec 2026)
+Phones and tablets keep BOTH the bottom tab bar (Chat · Projects · Code · Artifacts, `web/js/app.js` `TABS`,
+`BOTTOM_TABS`) and the side drawer (`web/js/sidebar.js`). Desktop uses the sidebar. Do not remove either.
+Test: `web/test/reference-ui-e2e.cjs`.
 
 ## Maintenance Mode (permanent; owner requirement)
 - State is server-side in `platform_settings('maintenance')` (`backend/src/maintenance.js`). Never make it frontend-only.

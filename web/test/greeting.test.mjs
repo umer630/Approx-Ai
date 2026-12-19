@@ -30,6 +30,7 @@ test('PERMANENT: no religious, cultural or identity-based greeting anywhere user
   // Same list as backend/src/greetingguard.js PROHIBITED_GREETING (kept in sync by the second assertion below).
   const PROHIBITED = /peace be upon|assalam|as-?salaam|\bsalam\b|alaikum|alaykum|khuda hafiz|allah hafiz|bismillah|insha'?allah|masha'?allah|alhamdulillah|jazak|god bless|namaste|namaskar|shalom|sat sri akal|adaab|eid mubarak|ramadan kareem|السلام|سلام علیکم|خدا حافظ|اللہ حافظ/i;
   const hits = [];
+  const APPROVED_HOME = /^(export const HOME_GREETING = 'Peace be upon you';|public static final String HOME = "Peace be upon you";) \/\/ greeting-guard: rule \(owner-approved home greeting[^)]*\)$/; // greeting-guard: rule
   const HOME_FILES = /(web\/js\/greeting\.js|Greeting\.java|MainActivity\.java|web\/js\/app\.js|web\/js\/session\.js)$/;
   const walk = (d) => {
     for (const f of readdirSync(d)) {
@@ -43,6 +44,8 @@ test('PERMANENT: no religious, cultural or identity-based greeting anywhere user
           // Allowed: recognising a greeting the USER typed (never shown back), and the rule text that forbids them.
           // The files that BUILD the home greeting get no exemption at all (19 Dec 2026: a 'rule' marker was once used to
           // slip a religious greeting into greeting.js / Greeting.java).
+          // The ONE exception: the owner-approved home greeting constant itself (owner, 19 Dec 2026), exactly this text.
+          if (APPROVED_HOME.test(line.trim())) return;
           if (HOME_FILES.test(p)) { hits.push(`${p.slice(root.length + 1)}:${i + 1}: ${line.trim().slice(0, 100)}`); return; }
           if (/greeting-guard: (input|rule)\b/.test(line) || (/OfflineBrain\.java$/.test(p) && /l\.matches\(/.test(line))) return;
           hits.push(`${p.slice(root.length + 1)}:${i + 1}: ${line.trim().slice(0, 100)}`);
@@ -58,13 +61,17 @@ test('PERMANENT: no religious, cultural or identity-based greeting anywhere user
   assert.ok(guard.includes(PROHIBITED.source.replace(/\\\\/g, '\\')), 'web and server prohibited lists are the same');
 });
 
-test('PERMANENT: the home greeting can only be one of the five neutral greetings (web and Android)', () => {
+test('PERMANENT (owner, 19 Dec 2026): home greeting is exactly "Peace be upon you, <profile name>" on web and Android', () => { // greeting-guard: rule
   const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  for (let h = 0; h < 24; h++) for (const p of [{ displayName: 'Alex' }, {}]) {
-    assert.match(greeting({ ...p, hour: h }).title, /^(Good morning|Good afternoon|Good evening|Hello|Welcome back)(, Alex)?$/);
+  for (let h = 0; h < 24; h++) {
+    assert.equal(greeting({ displayName: 'Alex Stone', hour: h }).title, `${HOME_GREETING}, Alex`, `hour ${h}`);
+    assert.equal(greeting({ hour: h }).title, HOME_GREETING, `no name, hour ${h}`);
   }
+  const web = readFileSync(join(root, 'web/js/greeting.js'), 'utf8').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
   const java = readFileSync(join(root, 'android/src/com/approxtech/ai/Greeting.java'), 'utf8');
-  const strings = [...java.matchAll(/"([^"\\]*)"/g)].map((m) => m[1]).filter((t) => /^[A-Z][a-z]+( [a-z]+)*$/.test(t));
-  for (const t of strings) assert.ok(!BANNED.test(t), `Greeting.java string "${t}" is not neutral`);
-  assert.ok(/Good morning/.test(java) && /Good afternoon/.test(java) && /Good evening/.test(java), 'Android uses the time-of-day greetings');
+  assert.match(java, /public static final String HOME = "Peace be upon you";/); // greeting-guard: rule
+  assert.match(java, /n\.isEmpty\(\) \? HOME : HOME \+ ", " \+ n/, 'Android: HOME alone, or HOME + ", " + first name');
+  for (const [name, src] of [['web', web], ['Android', java.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')]]) {
+    assert.ok(!/Good (morning|afternoon|evening)|"Hello"|'Hello'/.test(src), `${name} greeting code has no time-of-day or Hello greeting`);
+  }
 });
