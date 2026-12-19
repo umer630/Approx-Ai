@@ -99,7 +99,7 @@ export function settingsHome() {
   const ring = h('span', { class: 'usage-ring', role: 'img', 'aria-label': 'Usage loading', style: '--p:0' }, h('span', { class: 'usage-ring-val' }, '…'));
   const usageSub = h('span', { class: 'st-sub' }, 'Requests and limits');
   const usageRow = h('a', { class: 'st-row', href: '#/settings/usage' }, h('span', { class: 'st-ic' }, icon('gauge')),
-    h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Usage'), usageSub), ring, icon('chevron'));
+    h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Usage'), usageSub), ring);
   api('/api/usage').then((uu) => {
     const top = usageHeadline(uu); if (!top) { ring.remove(); return; }
     ring.style.setProperty('--p', String(top.pct)); ring.firstChild.textContent = `${top.pct}%`;

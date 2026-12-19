@@ -385,7 +385,7 @@ export async function projectView(id, tab = 'threads') {
       if (!x.suggestions?.length || !sugg.isConnected) return;
       sugg.replaceChildren(h('h3', { class: 'proj-sugg-h' }, 'Suggested threads'), h('div', { class: 'list' }, x.suggestions.map((g) => h('button', { class: 'list-item sugg-item', type: 'button',
         onclick: () => { if (g.chat_id) { location.hash = `#/c/${g.chat_id}`; return; } state.draftPrompt = g.prompt; newThread(); } },
-        icon({ goal: 'spark', file: 'file', repo: 'codebr', continue: 'chat' }[g.kind] || 'spark'), h('span', { class: 'grow title' }, g.title), icon('chevron')))));
+        icon({ goal: 'spark', file: 'file', repo: 'codebr', continue: 'chat' }[g.kind] || 'spark'), h('span', { class: 'grow title' }, g.title), icon('chevr')))));
       sugg.classList.remove('hidden');
     }).catch(() => {});
     body = h('div', {}, sugg, body);
