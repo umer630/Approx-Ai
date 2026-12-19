@@ -42,7 +42,7 @@ function download(platform, env = process.env) {
 
 export function botInfo(env = process.env) {
   const landing = safeUrl(env.APPROX_BOT_LANDING_URL);
-  const announcement = clean(env.APPROX_BOT_ANNOUNCEMENT_ID, /^[\w-]{1,64}$/, 64) || 'approx-bot-launch-1';
+  const announcement = clean(env.APPROX_BOT_ANNOUNCEMENT_ID, /^[\w-]{1,64}$/, 64) || 'approx-bot-coming-soon-1';
   return {
     name: 'Approx Bot',
     landing_url: landing.url,                  // null: the app opens its own page, #/approx-bot

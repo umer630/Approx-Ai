@@ -1975,8 +1975,24 @@ a.cx-card.cx-plan { cursor: pointer; }
   .botpop { padding: 24px 18px 18px; }
   .botpop h2 { font-size: 21px; }
 }
+/* Coming Soon popup: rings that breathe around the bot, a pulsing dot, and a soft close. */
+.botpop.closing { animation: botpop-out .16s ease both; }
+@keyframes botpop-out { to { opacity: 0; transform: translateY(10px) scale(.97); } }
+.soon-art { position: relative; height: 140px; align-items: center; }
+.soon-art .bot-art { position: relative; z-index: 1; animation: soon-float 3.2s ease-in-out infinite; }
+.soon-ring { position: absolute; left: 50%; top: 50%; border-radius: 50%; border: 2px solid var(--green); opacity: 0; transform: translate(-50%, -50%) scale(.6); animation: soon-ring 2.8s ease-out infinite; }
+.soon-ring.r1 { width: 150px; height: 150px; }
+.soon-ring.r2 { width: 150px; height: 150px; animation-delay: 1.4s; }
+@keyframes soon-ring { 0% { opacity: .55; transform: translate(-50%, -50%) scale(.6); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.35); } }
+@keyframes soon-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+.soon-tag { display: inline-flex; align-items: center; gap: 6px; }
+.soon-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: soon-dot 1.4s ease-in-out infinite; }
+@keyframes soon-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+.bot-nav { background: linear-gradient(90deg, var(--green-soft), transparent 85%); font-weight: 600; }
+.bot-nav svg { color: var(--green-2); }
 @media (prefers-reduced-motion: reduce) {
-  .botpop[open], .botpop[open]::backdrop { animation: none; }
+  .botpop[open], .botpop[open]::backdrop, .botpop.closing, .soon-ring, .soon-art .bot-art, .soon-dot { animation: none; }
+  .soon-ring { display: none; }
 }
 
 /* Voice mode: a full-screen, calm conversation view with a round orb that follows the real microphone level. */

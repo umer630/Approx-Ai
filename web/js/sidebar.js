@@ -162,7 +162,7 @@ const EXPLORE = [
     ['#/settings/connectors', 'blocks', 'Connectors', 'Gmail, Drive, GitHub and more. Shown as connected only after a real check.'],
     ['#/settings/plugins', 'layers', 'Plugins', 'Skills and add-ons for Approx.'],
     ['#/settings/helpers', 'bot', 'Helpers', 'Let Approx Bot ask for tasks, each one approved by you.'],
-    ['#/approx-bot', 'phone', 'Get Approx Bot', 'Approx Bot for Android and Windows.']]],
+    ['#/approx-bot', 'phone', 'Approx Bot', 'Coming soon: a smarter workspace with intelligent automation.']]],
   ['Workspaces', [
     ['#/w/education', 'school', 'Education', 'Study help, question papers and lesson plans.'],
     ['#/research', 'research', 'Research', 'Answers with cited sources.'],

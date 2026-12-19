@@ -953,6 +953,8 @@ public class MainActivity extends Activity {
         head.addView(text("  Approx", 19, TEXT, true));
         col.addView(head);
         add(col, button("New chat", true, new Runnable() { public void run() { d.dismiss(); showHome(); } }), 16);
+        // Approx Bot: attractive sidebar button; a tap opens the "Coming Soon" popup (no address until one is configured).
+        add(col, ApproxBotSoon.sidebarButton(this, new Runnable() { public void run() { d.dismiss(); } }), 10);
         // The menu is the central navigation: every major area is one tap from here.
         // Approx Work is not a separate destination any more: its tasks run from Basic Chat (+ → Run a task /
         // Background tasks & activity). The work workspace screen itself is kept and opened from there.
@@ -1037,6 +1039,12 @@ public class MainActivity extends Activity {
         row.setClickable(true);
         row.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { r.run(); } });
         return row;
+    }
+
+    /** Count an Approx Bot impression or tap (same events as the web app). Never blocks or bothers the person if it fails. */
+    void track(final String event) {
+        if (api == null || api.getToken() == null) return;
+        pool.execute(new Runnable() { public void run() { try { api.post("/api/approx-bot/events", obj("event", event)); } catch (Exception ignored) { } } });
     }
 
     View divider() { View v = new View(this); v.setBackgroundColor(LINE); v.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(1))); return v; }

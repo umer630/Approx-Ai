@@ -19,7 +19,7 @@ test('missing links show as not available, never as a fake download', async () =
   assert.equal(r.status, 200);
   assert.equal(r.data.landing_url, null);
   for (const p of ['android', 'windows']) { assert.equal(r.data.downloads[p].available, false); assert.equal(r.data.downloads[p].url, null); }
-  assert.equal(r.data.announcement.id, 'approx-bot-launch-1');
+  assert.equal(r.data.announcement.id, 'approx-bot-coming-soon-1');
 });
 
 test('configured links come back with version, size and checksum; a bad one is held back and named only to admins', () => {
