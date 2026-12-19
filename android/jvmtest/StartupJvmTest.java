@@ -28,16 +28,19 @@ public class StartupJvmTest {
         r = ServerConfig.resolve("", "", "");
         eq(r[0], "", "unconfigured build has no server (build.sh refuses to produce one)");
 
-        String[] g = Greeting.of("Umer Khan", "u@x.com");
-        eq(g[0], "Peace be upon you, Umer", "greeting uses the profile first name"); // greeting-guard: rule
+        String[] g = Greeting.of("Umer Khan", "u@x.com", 10);
+        eq(g[0], "Good morning, Umer", "greeting uses the profile first name");
         eq(g[1], "How can I help you today?", "plain subtitle");
-        eq(Greeting.of("Sara Ali", "")[0], "Peace be upon you, Sara", "any name, none hardcoded"); // greeting-guard: rule
-        eq(Greeting.of("", "maria.lopez@example.com")[0], "Peace be upon you, Maria", "name-like email"); // greeting-guard: rule
-        eq(Greeting.of("", "")[0], "Peace be upon you", "no name: no empty comma"); // greeting-guard: rule
-        eq(Greeting.of("", "uq866108@gmail.com")[0], "Peace be upon you", "random handle is not used as a name"); // greeting-guard: rule
+        eq(Greeting.of("Umer", "", 14)[0], "Good afternoon, Umer", "afternoon");
+        eq(Greeting.of("Sara Ali", "", 18)[0], "Good evening, Sara", "evening, any name (none hardcoded)");
+        eq(Greeting.of("Umer", "", 23)[0], "Hello, Umer", "late night: Hello");
+        eq(Greeting.of("Umer", "", 2)[0], "Hello, Umer", "after midnight: Hello");
+        eq(Greeting.of("", "", 5)[0], "Good morning", "05:00 boundary, no name");
+        eq(Greeting.of("", "uq866108@gmail.com", 12)[0], "Good afternoon", "random handle is not used as a name");
+        eq(Greeting.of("", "", 22)[0], "Hello", "22:00 boundary");
         for (int hr = 0; hr < 24; hr++) {
             String t = Greeting.of("Umer", "", hr)[0];
-            if (!t.equals("Peace be upon you, Umer")) throw new AssertionError("greeting changed with the hour " + hr + ": " + t); // greeting-guard: rule
+            if (!t.matches("(Good morning|Good afternoon|Good evening|Hello), Umer")) throw new AssertionError("non-neutral greeting at " + hr + ": " + t);
         }
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILED");
         System.exit(fails == 0 ? 0 : 1);

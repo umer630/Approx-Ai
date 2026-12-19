@@ -12,14 +12,20 @@ export function firstName({ displayName, email } = {}) {
 const cap = (s) => s.charAt(0).toLocaleUpperCase() + s.slice(1);
 
 /**
- * The home greeting, the same at every hour: HOME_GREETING plus ", <first name>", or HOME_GREETING alone when the
- * profile has no usable name. The owner approved this wording on 18 Dec 2026 for the home screen only; what models
- * write is still checked by backend/src/greetingguard.js. Same text as android/src/com/approxtech/ai/Greeting.java.
- * @param {{displayName?: string, email?: string}} o
+ * The home greeting: neutral, based ONLY on the local time, with the signed-in person's own first name.
+ * No religious, cultural or ethnicity-based phrases in any language. The same rules are in
+ * android/src/com/approxtech/ai/Greeting.java — keep both identical.
+ *   05:00–11:59 Good morning · 12:00–16:59 Good afternoon · 17:00–21:59 Good evening · 22:00–04:59 Hello
+ * @param {{displayName?: string, email?: string, hour?: number}} o  hour: local hour 0–23
  * @returns {{ title: string, subtitle: string }}
  */
-export const HOME_GREETING = 'Peace be upon you'; // greeting-guard: rule (owner-approved home greeting, 18 Dec 2026)
-export function greeting({ displayName, email } = {}) {
+export function greeting({ displayName, email, hour = new Date().getHours() } = {}) {
   const n = firstName({ displayName, email });
-  return { title: n ? `${HOME_GREETING}, ${n}` : HOME_GREETING, subtitle: 'How can I help you today?' };
+  return { title: `${timeGreeting(hour)}${n ? `, ${n}` : ''}`, subtitle: 'How can I help you today?' };
+}
+/** The time-of-day word for a local hour (0–23). */
+export function timeGreeting(hour) {
+  const h = ((Math.floor(Number(hour)) % 24) + 24) % 24;
+  if (!Number.isFinite(h)) return 'Hello';
+  return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : h >= 17 && h < 22 ? 'Good evening' : 'Hello';
 }

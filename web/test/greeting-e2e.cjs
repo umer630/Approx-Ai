@@ -17,7 +17,7 @@ const BANNED = /peace be upon|salam|assalam|alaikum|bless|namaste|shalom|insha|b
   const users = [{ email: `ga_${Date.now()}@example.com`, name: 'Sara Ahmed' }, { email: `gb_${Date.now()}@example.com`, name: 'Leo Martin' }];
   for (const u of users) { await fetch(BASE + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: u.email, password: 'Greeting42x' }) }); supabase.confirm(u.email); }
   const browser = await chromium.launch(); const errs = [];
-  const expected = () => 'Peace be upon you'; // greeting-guard: rule (owner-approved home greeting; no time of day)
+  const expected = (h) => (h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : h >= 17 && h < 22 ? 'Good evening' : 'Hello');
   for (const tz of ['Asia/Karachi', 'America/Los_Angeles']) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: tz });
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(String(e)));
@@ -33,7 +33,8 @@ const BANNED = /peace be upon|salam|assalam|alaikum|bless|namaste|shalom|insha|b
     for (const [i, u] of users.entries()) if (i === 0) await p.evaluate(async ([t, n]) => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-csrf-token': t }, body: JSON.stringify({ display_name: n }) }), [csrf, u.name]);
     await p.reload({ waitUntil: 'networkidle' });
     const g1 = await greet(); const want1 = `${expected(await hour())}, Sara`;
-    ok(`[${tz}] greeting = approved wording + profile first name ("${g1}")`, g1 === want1, `want "${want1}"`);
+    ok(`[${tz}] greeting = local time + profile first name ("${g1}")`, g1 === want1, `want "${want1}"`);
+    ok(`[${tz}] greeting is neutral`, !BANNED.test(await p.locator('.welcome').innerText()));
     await p.reload({ waitUntil: 'networkidle' });
     ok(`[${tz}] same after refresh`, await greet() === g1);
     await p.screenshot({ path: path.join(S, `greet-${tz.replace('/', '-')}.png`) });

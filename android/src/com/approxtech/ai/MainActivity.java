@@ -1194,8 +1194,9 @@ public class MainActivity extends Activity {
         w.setPadding(dp(4), dp(36), dp(4), 0);
         w.addView(logo(52));
         store.put("seen", "1");
-        // Greeting.HOME with the signed-in profile's first name (same text as the web app).
-        String[] g = Greeting.of(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"));
+        // Neutral, local-time greeting with the signed-in person's first name (same rules as the web app).
+        String[] g = Greeting.of(user == null ? "" : user.optString("display_name"), user == null ? "" : user.optString("email"),
+            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY));
         g[1] = "";
         TextView h = text(g[0], 26, TEXT, true);
         h.setGravity(Gravity.CENTER);
