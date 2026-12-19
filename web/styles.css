@@ -1854,7 +1854,13 @@ a.cx-card.cx-plan { cursor: pointer; }
 .sb-show-all { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 10px; }
 .sb-show-all:hover { background: var(--surface-2); color: var(--text); }
 .sb-main { display: flex; flex-direction: column; margin: 6px 0 4px; }
-.sb-main .sb-foot-link, .sb-foot .sb-foot-link { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 15px; }
+.sb-main .sb-foot-link, /* "More" list in the drawer (inside .sb-group): same quiet rows as the footer links, never plain underlined links. */
+.sb .sb-group .sb-foot-link { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 15px; }
+.sb .sb-group .sb-foot-link svg { width: 19px; height: 19px; flex: none; }
+.sb .sb-group .sb-foot-link:hover { background: var(--surface-2); }
+.sb .sb-group .sb-foot-link.active { background: var(--surface-2); font-weight: 500; }
+.sb .sb-group .sb-foot-link.active svg { color: var(--green); }
+.sb-foot .sb-foot-link { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 15px; }
 .sb-main .sb-foot-link svg { width: 19px; height: 19px; }
 .sb-main .sb-foot-link:hover { background: var(--surface-2); }
 .sb-main .sb-foot-link.active { background: var(--surface-2); font-weight: 500; }

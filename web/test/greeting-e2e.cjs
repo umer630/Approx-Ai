@@ -24,6 +24,9 @@ const BANNED = /peace be upon|salam|assalam|alaikum|bless|namaste|shalom|insha|b
     const signIn = async (u) => {
       await p.goto(BASE + '/#/login?method=email', { waitUntil: 'networkidle' });
       await p.fill('#email', u.email); await p.fill('#password', 'Greeting42x'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.waitForSelector('#prompt');
+      // The one-time "Welcome to the new look" sheet would cover the menu: mark it seen, as its Close button does.
+      await p.evaluate(async () => { const t = (await (await fetch('/api/auth/me')).json()).csrf_token; await fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json', 'x-csrf-token': t }, body: JSON.stringify({ prefs: { layout_tour_seen: true } }) }); });
+      await p.reload({ waitUntil: 'networkidle' }); await p.waitForSelector('#prompt');
     };
     const greet = async () => { await p.waitForSelector('.welcome h1.greet'); return (await p.locator('.welcome h1.greet').innerText()).trim(); };
     const hour = async () => p.evaluate(() => new Date().getHours());
