@@ -49,8 +49,8 @@ test('silent ON → user blocked, admin keeps access → silent OFF → user res
   assert.equal((await db.one("SELECT COUNT(*) n FROM outbox WHERE subject LIKE '%maintenance%' OR subject LIKE '%live again%'").catch(() => ({ n: 0 }))).n, 0);
   // audit: both switches recorded, with notify false and no recipients
   const onA = (await audits('admin.maintenance_on')).at(-1); const offA = (await audits('admin.maintenance_off')).at(-1);
-  assert.deepEqual(onA, { changed: true, event: null, notify: false, recipients: null });
-  assert.deepEqual(offA, { changed: true, event: null, notify: false, recipients: null });
+  assert.deepEqual(onA, { outcome: 'silent', changed: true, event: null, notify: false, confirmed_recipients: null, recipients: null });
+  assert.deepEqual(offA, { outcome: 'silent', changed: true, event: null, notify: false, confirmed_recipients: null, recipients: null });
 });
 
 test('unauthorized callers cannot see or use maintenance controls or the recipient count', async () => {
@@ -85,7 +85,8 @@ test('recipient count shows numbers only (no addresses)', async () => {
 
 test('race: concurrent silent ON requests create no events', async () => {
   const rs = await Promise.all([1, 2, 3, 4].map(() => req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: false } })));
-  assert.ok(rs.every((r) => r.status === 200));
+  assert.ok(rs.every((r) => r.status === 200 || (r.status === 409 && r.data.error?.code === 'maintenance_concurrent')), rs.map((r) => r.status).join(','));
+  assert.equal(rs.filter((r) => r.data.outcome === 'silent').length, 1, 'exactly one request made the switch');
   assert.deepEqual(await counts(), { events: 0, deliveries: 0 });
   await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, notify: false } });
 });
@@ -97,18 +98,45 @@ test('race: a user who signs up after the count was shown makes the confirmed co
   assert.equal(r.status, 409, JSON.stringify({ shown, data: r.data })); assert.match(JSON.stringify(r.data), new RegExp(`${shown + 1} users would be emailed`));
   assert.equal((await req('GET', '/api/maintenance')).data.on, false);
   assert.deepEqual(await counts(), { events: 0, deliveries: 0 });
+  assert.deepEqual((await audits('admin.maintenance_on')).at(-1), { outcome: 'rejected_count', changed: false, event: null, notify: true, confirmed_recipients: shown, recipients: shown + 1 });
+  // a non-integer / missing confirmation is refused before anything is read or written
+  for (const c of [undefined, '3', -1, 1.5]) assert.equal((await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: true, confirm_recipients: c } })).status, 409);
+  assert.deepEqual(await counts(), { events: 0, deliveries: 0 });
 });
 
-test('race: concurrent confirmed notify-ON requests create at most ONE notification event', async () => {
+test('race: concurrent confirmed notify-ON requests create exactly ONE notification event; the others are rejected and audited', async () => {
   const n = (await req('GET', '/api/admin/maintenance/recipients', { token: ADMIN.token })).data.eligible;
+  const before = (await audits('admin.maintenance_on')).length;
   const rs = await Promise.all([1, 2, 3, 4].map(() => req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: true, confirm_recipients: n } })));
-  assert.ok(rs.every((r) => r.status === 200), rs.map((r) => r.status).join(','));
+  const won = rs.filter((r) => r.status === 200 && r.data.outcome === 'notified');
+  assert.equal(won.length, 1, rs.map((r) => `${r.status}:${r.data.outcome || r.data.error?.code}`).join(','));
+  for (const r of rs) if (r !== won[0]) assert.ok((r.status === 409 && r.data.error?.code === 'maintenance_concurrent') || (r.status === 200 && r.data.outcome === 'no_change'), JSON.stringify(r.data).slice(0, 200));
   const c = await counts();
   assert.equal(c.events, 1, `events created: ${c.events}`);
   const ev = await db.one('SELECT * FROM maintenance_events');
-  assert.equal((await db.one('SELECT COUNT(*) n FROM maintenance_deliveries WHERE event_id = ?', ev.id)).n, c.deliveries);
-  // the audit shows the request that created the event; the others record no event
-  const withEvent = (await audits('admin.maintenance_on')).filter((a) => a.event);
-  assert.equal(withEvent.length, 1);
-  assert.equal(withEvent[0].recipients, n);
+  assert.equal(ev.eligible, n, 'the event holds exactly the confirmed number of recipients');
+  assert.equal((await db.one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE event_id = ? AND status != 'skipped'", ev.id)).n, n);
+  const mine = (await audits('admin.maintenance_on')).slice(before);
+  assert.equal(mine.length, 4, 'every request is audited');
+  assert.equal(mine.filter((a) => a.outcome === 'notified').length, 1);
+  assert.deepEqual(mine.find((a) => a.outcome === 'notified'), { outcome: 'notified', changed: true, event: ev.id, notify: true, confirmed_recipients: n, recipients: n });
+  assert.ok(mine.filter((a) => a.outcome !== 'notified').every((a) => ['rejected_concurrent', 'no_change'].includes(a.outcome) && a.event === null && a.recipients === null));
+});
+
+test('silent ON, then OFF with "Notify users by email": only the "live again" notice, to exactly the confirmed users', async () => {
+  // reset to OFF silently and clear earlier events for a clean count
+  await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, notify: false } });
+  await db.run('DELETE FROM maintenance_deliveries'); await db.run('DELETE FROM maintenance_events');
+  const on = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: false } });
+  assert.equal(on.data.outcome, 'silent'); assert.deepEqual(await counts(), { events: 0, deliveries: 0 });
+  const n = (await req('GET', '/api/admin/maintenance/recipients', { token: ADMIN.token })).data.eligible;
+  assert.ok(n >= 3);
+  const off = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, notify: true, confirm_recipients: n, updates: '- Faster sign-in' } });
+  assert.equal(off.status, 200); assert.equal(off.data.outcome, 'notified'); assert.equal(off.data.maintenance.on, false);
+  assert.equal((await req('GET', '/api/chats', { token: USER.token })).status, 200, 'users are back');
+  const evs = await db.all('SELECT kind, eligible FROM maintenance_events');
+  assert.deepEqual(evs.map((e) => e.kind), ['end'], 'no "maintenance started" notice was ever created');
+  assert.equal(evs[0].eligible, n);
+  assert.equal((await db.one("SELECT COUNT(*) n FROM maintenance_deliveries WHERE status != 'skipped'")).n, n);
+  assert.deepEqual((await audits('admin.maintenance_off')).at(-1), { outcome: 'notified', changed: true, event: off.data.event_id, notify: true, confirmed_recipients: n, recipients: n });
 });

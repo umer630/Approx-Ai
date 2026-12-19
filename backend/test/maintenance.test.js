@@ -309,7 +309,7 @@ test('notify unchecked (default): ON creates no event, queues and sends no email
   assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 503, 'Maintenance Mode really is on');
   assert.equal((await req('GET', '/api/maintenance')).data.on, true);
   const a = await db.one("SELECT detail FROM audit_logs WHERE action = 'admin.maintenance_on' ORDER BY id DESC LIMIT 1");
-  assert.deepEqual(JSON.parse(a.detail), { changed: true, event: null, notify: false, recipients: null }, 'audited with notify=false');
+  assert.deepEqual(JSON.parse(a.detail), { outcome: 'silent', changed: true, event: null, notify: false, confirmed_recipients: null, recipients: null }, 'audited with notify=false');
 });
 
 test('notify: false explicitly, OFF: no "live again" event or email', async () => {

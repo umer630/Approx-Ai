@@ -139,12 +139,14 @@ export async function recipientCount() {
 
 // ------------------------------------------------------------------ events
 /** Creates the event and one delivery row per user (eligible → queued / blocked when no provider; others → skipped). */
-async function createEvent(kind, s, by, { hold = false, id = newId('mev_') } = {}) {
+// snapshot: { users, synced } taken by setMaintenance when the admin confirmed a count, so the delivery rows are exactly
+// the users that were counted (an account created a moment later is not added behind the admin's back).
+async function createEvent(kind, s, by, { hold = false, id = newId('mev_'), snapshot = null } = {}) {
   const t = now(); const ready = mailConfigured();
-  const synced = await syncVerificationFromSupabase();
+  const synced = snapshot ? snapshot.synced : await syncVerificationFromSupabase();
   await run(`INSERT INTO maintenance_events (id,kind,message,return_window,updates,created_by,created_at,provider_ready,verification_synced)
     VALUES (?,?,?,?,?,?,?,?,?)`, id, kind, s.message || null, s.return_window || null, kind === 'end' ? s.updates || null : null, by, t, ready ? 1 : 0, synced);
-  const users = await all('SELECT id, email, status, approval_status, email_verified FROM users ORDER BY created_at');
+  const users = snapshot ? snapshot.users : await all('SELECT id, email, status, approval_status, email_verified FROM users ORDER BY created_at');
   let eligible = 0; let skipped = 0;
   for (let i = 0; i < users.length; i += 50) {
     const chunk = users.slice(i, i + 50);
@@ -289,25 +291,49 @@ export async function eventReport(id) {
     failed: counts.failed || 0, blocked: counts.blocked || 0, skipped: counts.skipped || 0, reasons, recent_failures: recentFailures };
 }
 
-/** Switch maintenance ON/OFF. Creates at most one notification event per real transition. */
-// notify: false switches Maintenance Mode without creating any notification event or delivery row, so no email is
-// queued or sent (Admin → Maintenance "Notify users by email", unchecked by default). The admin API always passes it
-// explicitly; the default true keeps the emergency switch (incidents.js), which records a held notice, unchanged.
-export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false, notify = true }, admin) {
+/** Switch maintenance ON/OFF. Creates at most one notification event per real transition.
+ *
+ * notify: false switches without creating any notification event or delivery row, so no email is queued or sent
+ * (Admin → Maintenance "Notify users by email", unchecked by default). The admin API always passes it explicitly; the
+ * default true keeps the emergency switch (incidents.js), which records a held notice, unchanged.
+ * confirm_recipients: the count the admin confirmed. The recipients are snapshotted, compared with it, and the event
+ * is created from that same snapshot, so the confirmed count and the delivery rows cannot differ.
+ *
+ * Returns { outcome, state, event_id, changed, recipients } where outcome is one of
+ *   'notified'            transition made and one notification event created (recipients = eligible users in it)
+ *   'silent'              transition made, no notification event (notify false)
+ *   'no_change'           already in the requested state; nothing created
+ *   'rejected_count'      confirmed count did not match the snapshot; nothing changed (recipients = actual count)
+ *   'rejected_concurrent' another request made this transition while this one was in flight; nothing created here
+ */
+export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false, notify = true, confirm_recipients }, admin) {
   const by = `admin:${admin.id}`;
+  let lostRace = false;
   for (let attempt = 0; attempt < 5; attempt++) {
     const raw = (await one('SELECT value FROM platform_settings WHERE key = ?', KEY))?.value ?? null;
     let cur = OFF; try { cur = { ...OFF, ...JSON.parse(raw || '{}') }; } catch { cur = OFF; }
     const transition = cur.on !== !!on;
     if (!transition) {
+      resetMaintenanceCache();
+      if (lostRace) return { outcome: 'rejected_concurrent', state: await maintenanceState({ fresh: true }), event_id: null, changed: false, recipients: null };
       // Already in the requested state: ON keeps its note / return time up to date; no event in either case.
       if (on) await setPlatformSetting(KEY, JSON.stringify({ ...cur, message, return_window, by }), admin.id);
       resetMaintenanceCache();
-      return { state: await maintenanceState({ fresh: true }), event_id: null, changed: false };
+      return { outcome: 'no_change', state: await maintenanceState({ fresh: true }), event_id: null, changed: false, recipients: null };
+    }
+    let snapshot = null; let recipients = null;
+    if (notify) {
+      const synced = await syncVerificationFromSupabase();
+      const users = await all('SELECT id, email, status, approval_status, email_verified FROM users ORDER BY created_at');
+      snapshot = { users, synced };
+      recipients = users.filter((u) => !ineligible(u)).length;
+      if (confirm_recipients !== undefined && confirm_recipients !== recipients) {
+        return { outcome: 'rejected_count', state: cur, event_id: null, changed: false, recipients };
+      }
     }
     // A real transition is claimed with a compare-and-set on the stored state, so concurrent requests (two admins,
     // a double click, two server instances) cannot both create a notice: only the request whose write lands creates
-    // the event; the others re-read and see no transition left to make.
+    // the event; the others re-read, find the transition already made and are reported as rejected_concurrent.
     const eventId = notify ? newId('mev_') : null;
     const next = on
       ? { on: true, message, return_window, since: now(), by, event_id: eventId }
@@ -316,13 +342,13 @@ export async function setMaintenance({ on, message = null, return_window = null,
     const claimed = raw === null
       ? await run('INSERT INTO platform_settings (key,value,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO NOTHING', KEY, JSON.stringify(next), admin.id, t)
       : await run('UPDATE platform_settings SET value = ?, updated_by = ?, updated_at = ? WHERE key = ? AND value = ?', JSON.stringify(next), admin.id, t, KEY, raw);
-    if (!claimed.changes) continue;   // another request changed the state first; look again
+    if (!claimed.changes) { lostRace = true; continue; }
     if (eventId) {
-      if (on) await createEvent('start', next, by, { hold: hold_notice, id: eventId });
-      else await createEvent('end', { message, updates, return_window: null }, by, { id: eventId });
+      if (on) await createEvent('start', next, by, { hold: hold_notice, id: eventId, snapshot });
+      else await createEvent('end', { message, updates, return_window: null }, by, { id: eventId, snapshot });
     }
     resetMaintenanceCache();
-    return { state: await maintenanceState({ fresh: true }), event_id: eventId, changed: true };
+    return { outcome: eventId ? 'notified' : 'silent', state: await maintenanceState({ fresh: true }), event_id: eventId, changed: true, recipients };
   }
   throw new HttpError(409, 'maintenance_busy', 'Maintenance Mode is being changed by another request. Reload and try again.');
 }

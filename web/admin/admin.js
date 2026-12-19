@@ -282,7 +282,7 @@ async function maintenanceAdminPage(main) {
       }
       switchBtn.disabled = true;
       try { st = await api('/api/admin/maintenance', { method: 'PUT', body }); toast(st.maintenance.on ? 'Maintenance Mode is ON' : 'Maintenance Mode is OFF'); }
-      catch (e) { toast(e.message); }
+      catch (e) { toast(e.message); st = await api('/api/admin/maintenance').catch(() => st); }   // refused (count changed / another request won): show the real state
       draw(); keepDelivering();
     } }, icon('tool'), h('span', { id: 'mt-switch-label' }, label()));
     notify.onchange = () => { switchBtn.querySelector('#mt-switch-label').textContent = label(); };
