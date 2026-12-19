@@ -81,7 +81,8 @@ export function ineligible(u) {
  * address but has not signed in since is still unverified locally. Needs SUPABASE_SECRET_KEY; otherwise skipped.
  * Returns how many accounts were updated, or null when Supabase could not be read.
  */
-export async function syncVerificationFromSupabase() {
+/** Emails confirmed in Supabase (lower case), or null when Supabase cannot be asked. Reads only. */
+async function supabaseConfirmed() {
   if (!config.supabase.secretKey || !config.supabase.url) return null;
   const confirmed = new Set();
   try {
@@ -92,6 +93,11 @@ export async function syncVerificationFromSupabase() {
       if (users.length < 1000) break;
     }
   } catch { return null; }
+  return confirmed;
+}
+export async function syncVerificationFromSupabase() {
+  const confirmed = await supabaseConfirmed();
+  if (!confirmed) return null;
   let n = 0;
   for (const u of await all('SELECT id, email FROM users WHERE email_verified = 0')) {
     if (confirmed.has(String(u.email).toLowerCase())) { await run('UPDATE users SET email_verified = 1, updated_at = ? WHERE id = ?', now(), u.id); n++; }
@@ -119,6 +125,16 @@ function emailFor(ev) {
       '\nYour account, chats and files are as you left them.',
       '\nYou are receiving this service notice because you have an Approx AI account.',
       '\n— The Approx AI team'].filter(Boolean).join('\n') };
+}
+
+/** How many users a notice would go to right now (same rule as createEvent). */
+// Read-only: a user confirmed in Supabase counts as verified (createEvent writes that refresh when a notice is created).
+export async function recipientCount() {
+  const confirmed = await supabaseConfirmed();
+  const users = (await all('SELECT id, email, status, approval_status, email_verified FROM users'))
+    .map((u) => (!u.email_verified && confirmed?.has(String(u.email).toLowerCase()) ? { ...u, email_verified: 1 } : u));
+  const eligible = users.filter((u) => !ineligible(u)).length;
+  return { eligible, skipped: users.length - eligible, total: users.length, mail_configured: mailConfigured() };
 }
 
 // ------------------------------------------------------------------ events
@@ -274,17 +290,20 @@ export async function eventReport(id) {
 }
 
 /** Switch maintenance ON/OFF. Creates at most one notification event per real transition. */
-export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false }, admin) {
+// notify: false switches Maintenance Mode without creating any notification event or delivery row, so no email is
+// queued or sent (Admin → Maintenance "Notify users by email", unchecked by default). The admin API always passes it
+// explicitly; the default true keeps the emergency switch (incidents.js), which records a held notice, unchanged.
+export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false, notify = true }, admin) {
   const cur = await maintenanceState({ fresh: true });
   const by = `admin:${admin.id}`;
   let eventId = null;
   if (on) {
     const next = { on: true, message, return_window, since: cur.on ? cur.since : now(), by, event_id: cur.on ? cur.event_id : null };
-    if (!cur.on) next.event_id = await createEvent('start', next, by, { hold: hold_notice });
+    if (!cur.on && notify) next.event_id = await createEvent('start', next, by, { hold: hold_notice });
     await setPlatformSetting(KEY, JSON.stringify(next), admin.id);
     eventId = cur.on ? null : next.event_id;
   } else {
-    if (cur.on) eventId = await createEvent('end', { message, updates, return_window: null }, by);
+    if (cur.on && notify) eventId = await createEvent('end', { message, updates, return_window: null }, by);
     await setPlatformSetting(KEY, JSON.stringify({ on: false, ended_at: cur.on ? now() : cur.ended_at || null, by, last_event_id: eventId || cur.last_event_id || null }), admin.id);
   }
   resetMaintenanceCache();

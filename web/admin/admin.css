@@ -302,3 +302,7 @@ table.adm-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .fc-field { display: grid; gap: 4px; margin-bottom: 8px; font-size: 13px; } .fc-field > span { color: var(--muted); }
 .fc-actions { justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .fc-hist ul { padding-left: 16px; }
+
+/* Maintenance: "Notify users by email" checkbox row */
+.field.mt-notify-row { display: flex; flex-direction: row; gap: 8px; align-items: center; flex-wrap: wrap; }
+.field.mt-notify-row input[type=checkbox] { width: 18px; height: 18px; margin: 0; }

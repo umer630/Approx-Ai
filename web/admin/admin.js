@@ -250,7 +250,7 @@ async function approvalSetting() {
 
 // ---------------- maintenance ----------------
 // Server-controlled: the switch calls PUT /api/admin/maintenance; the server stores the state, gates the client API with
-// 503 and queues one email per eligible user per ON/OFF event. Counts shown are the server's delivery records.
+// 503 and, only when "Notify users by email" is ticked and the recipient count confirmed, queues one email per eligible user per ON/OFF event. Counts shown are the server's delivery records.
 let maintTimer = null;
 async function maintenanceAdminPage(main) {
   clearTimeout(maintTimer);
@@ -260,17 +260,34 @@ async function maintenanceAdminPage(main) {
     const msg = h('textarea', { class: 'input', id: 'mt-message', rows: 3, maxlength: 2000, placeholder: 'Optional note for users (shown on the page and in the email)' }, on ? m.message || '' : '');
     const ret = h('input', { class: 'input', id: 'mt-return', maxlength: 120, placeholder: 'Optional, e.g. "about 2 hours" or "by 18:00 PKT"', value: on ? m.return_window || '' : '' });
     const upd = h('textarea', { class: 'input', id: 'mt-updates', rows: 4, maxlength: 1500, placeholder: 'Only updates that are deployed and verified, one per line' });
+    // "Notify users by email" is OFF by default: switching without it queues no notice at all. With it, the server's own
+    // recipient count is shown and must be confirmed (the PUT carries that count; the server rejects a stale one).
+    const notify = h('input', { type: 'checkbox', id: 'mt-notify' });
+    const label = () => (on ? 'Turn OFF (reopen)' : 'Turn ON') + (notify.checked ? ' and notify users' : ' (no emails)');
     const switchBtn = h('button', { class: `btn ${on ? 'primary' : 'danger'}`, id: on ? 'mt-off' : 'mt-on', onclick: async () => {
-      const ok = await confirmDialog(on ? 'Turn Maintenance Mode OFF?' : 'Turn Maintenance Mode ON?',
-        on ? 'The app opens to everyone immediately, and every eligible user is emailed that Approx AI is live again.'
-          : 'Users will see the maintenance page and the app API answers 503 (admins keep access). Every eligible user is emailed once about the maintenance.',
-        on ? 'Turn OFF and notify users' : 'Turn ON and notify users', !on);
-      if (!ok) return;
+      const what = on ? 'The app opens to everyone immediately.' : 'Users will see the maintenance page and the app API answers 503 (admins keep access).';
+      let body = on ? { on: false, message: msg.value, updates: upd.value } : { on: true, message: msg.value, return_window: ret.value };
+      if (notify.checked) {
+        let rc; try { rc = await api('/api/admin/maintenance/recipients'); } catch (e) { toast(e.message); return; }
+        const n = rc.eligible;
+        const ok = await confirmDialog(`${on ? 'Turn OFF' : 'Turn ON'} and email ${n} user${n === 1 ? '' : 's'}?`,
+          `${what} ${n} user${n === 1 ? '' : 's'} will each be emailed once ${on ? 'that Approx AI is live again' : 'about the maintenance'}. ${rc.skipped} account${rc.skipped === 1 ? ' is' : 's are'} skipped (unverified, suspended or pending).${rc.mail_configured ? '' : ' No email provider is configured, so the notices will be recorded as blocked.'}`,
+          `${on ? 'Turn OFF' : 'Turn ON'} and email ${n} user${n === 1 ? '' : 's'}`, !on);
+        if (!ok) return;
+        body = { ...body, notify: true, confirm_recipients: n };
+      } else {
+        const ok = await confirmDialog(on ? 'Turn Maintenance Mode OFF?' : 'Turn Maintenance Mode ON?', `${what} No emails will be sent or queued.`, label(), !on);
+        if (!ok) return;
+        body = { ...body, notify: false };
+      }
       switchBtn.disabled = true;
-      try { st = await api('/api/admin/maintenance', { method: 'PUT', body: on ? { on: false, message: msg.value, updates: upd.value } : { on: true, message: msg.value, return_window: ret.value } }); toast(st.maintenance.on ? 'Maintenance Mode is ON' : 'Maintenance Mode is OFF'); }
+      try { st = await api('/api/admin/maintenance', { method: 'PUT', body }); toast(st.maintenance.on ? 'Maintenance Mode is ON' : 'Maintenance Mode is OFF'); }
       catch (e) { toast(e.message); }
       draw(); keepDelivering();
-    } }, icon('tool'), on ? 'Turn OFF (reopen) and notify users' : 'Turn ON and notify users');
+    } }, icon('tool'), h('span', { id: 'mt-switch-label' }, label()));
+    notify.onchange = () => { switchBtn.querySelector('#mt-switch-label').textContent = label(); };
+    const notifyRow = h('label', { class: 'field mt-notify-row' }, notify,
+      h('span', {}, 'Notify users by email'), h('span', { class: 'small muted' }, '(off: no emails are sent or queued)'));
     main.replaceChildren(
       head('Maintenance', h('span', { class: `pill ${on ? 'suspended' : 'approved'}`, id: 'mt-state' }, on ? 'ON' : 'OFF')),
       card(['Maintenance Mode'],
@@ -280,6 +297,7 @@ async function maintenanceAdminPage(main) {
         on ? null : h('label', { class: 'field' }, h('span', {}, 'Expected return (optional)'), ret),
         h('label', { class: 'field' }, h('span', {}, 'Note for users (optional)'), msg),
         on ? h('label', { class: 'field' }, h('span', {}, 'What is new (for the “live again” email, optional)'), upd) : null,
+        notifyRow,
         switchBtn),
       card(['Notification reports'], h('p', { class: 'small muted' }, '“Accepted” means the mail provider accepted the message and returned a message id. It is not proof of inbox delivery — SMTP gives no delivery confirmation, so “Delivered” is not tracked.'),
         st.events.length ? h('div', { class: 'mt-events' }, st.events.map(eventCard)) : empty('No maintenance notices yet.')),

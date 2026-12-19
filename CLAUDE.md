@@ -24,7 +24,11 @@ How it is enforced — keep all of these when changing code:
 - State is server-side in `platform_settings('maintenance')` (`backend/src/maintenance.js`). Never make it frontend-only.
 - `enforceMaintenance()` in `backend/src/server.js` returns 503 `maintenance` to every client API call except health,
   `/api/maintenance`, sign-out, the admin API and signed-in admins. The web app shows `web/js/maintenance.js`.
-- Switching ON or OFF in Admin → Maintenance creates ONE notification event. Each event has one delivery row per user
+- "Notify users by email" in Admin → Maintenance is OFF by default: switching ON or OFF without it creates no
+  notification event, no delivery rows and sends no email. When it is ticked, the admin must confirm the server's
+  recipient count (`GET /api/admin/maintenance/recipients`; the PUT carries `notify: true, confirm_recipients: N` and
+  is refused with 409 if N does not match).
+- With notify ticked, switching ON or OFF creates ONE notification event. Each event has one delivery row per user
   (primary key, so no duplicates), retries, and an admin report. Count "sent" only on provider acceptance. Never send
   to a hardcoded list.
 - Tests that must stay green: `backend/test/maintenance.test.js`, `web/test/maintenance-e2e.cjs`.

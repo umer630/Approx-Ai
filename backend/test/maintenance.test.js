@@ -78,7 +78,7 @@ test('off by default: app works; public status says off; only admins can switch'
 
 test('ON without an email provider: nothing is claimed as sent', async () => {
   noProvider();
-  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, return_window: 'about 2 hours' } });
+  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: true, confirm_recipients: 6, return_window: 'about 2 hours' } });
   assert.equal(r.status, 200); assert.equal(r.data.maintenance.on, true); assert.equal(r.data.mail.configured, false);
   const ev = r.data.events[0];
   assert.equal(ev.kind, 'start'); assert.equal(ev.provider_ready, false);
@@ -272,7 +272,7 @@ test('duplicate prevention: switching ON again or delivering again sends nothing
 });
 
 test('OFF: app restored immediately and one "live again" notice per eligible user', async () => {
-  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, updates: '- Multi-agent meeting panel\n- Voice rooms' } });
+  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, notify: true, confirm_recipients: 6, updates: '- Multi-agent meeting panel\n- Voice rooms' } });
   assert.equal(r.data.maintenance.on, false); assert.ok(r.data.event_id);
   assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 200);
   assert.equal((await req('GET', '/api/auth/me', { token: ADMIN.token })).status, 200);
@@ -285,4 +285,68 @@ test('OFF: app restored immediately and one "live again" notice per eligible use
   // OFF again: no new event, no new mail.
   const again = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false } });
   assert.equal(again.data.event_id, null); assert.equal(got.filter((x) => x.subject === 'Approx AI is live again').length, 5);
+});
+
+// ---- "Notify users by email" (Admin → Maintenance, unchecked by default): unchecked = zero notification emails.
+const counts = async () => ({
+  events: (await db.one('SELECT COUNT(*) c FROM maintenance_events')).c,
+  deliveries: (await db.one('SELECT COUNT(*) c FROM maintenance_deliveries')).c,
+  queued: (await db.one("SELECT COUNT(*) c FROM maintenance_deliveries WHERE status IN ('queued','retry')")).c,
+});
+
+test('notify unchecked (default): ON creates no event, queues and sends no email, and the gate still works', async () => {
+  useProvider();
+  const before = await counts(); const mails = got.length;
+  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, return_window: 'about 1 hour' } });
+  assert.equal(r.status, 200); assert.equal(r.data.maintenance.on, true); assert.equal(r.data.changed, true);
+  assert.equal(r.data.event_id, null, 'no notification event');
+  assert.deepEqual(await counts(), before, 'no event row, no delivery row, nothing queued');
+  // Deliver and pump find nothing to send.
+  await req('POST', '/api/admin/maintenance/deliver', { token: ADMIN.token });
+  await new Promise((x) => setTimeout(x, 300));
+  assert.equal(got.length, mails, 'zero emails sent');
+  resetMaintenanceCache();
+  assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 503, 'Maintenance Mode really is on');
+  assert.equal((await req('GET', '/api/maintenance')).data.on, true);
+  const a = await db.one("SELECT detail FROM audit_logs WHERE action = 'admin.maintenance_on' ORDER BY id DESC LIMIT 1");
+  assert.deepEqual(JSON.parse(a.detail), { changed: true, event: null, notify: false, recipients: null }, 'audited with notify=false');
+});
+
+test('notify: false explicitly, OFF: no "live again" event or email', async () => {
+  const before = await counts(); const mails = got.length;
+  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false, notify: false } });
+  assert.equal(r.status, 200); assert.equal(r.data.maintenance.on, false); assert.equal(r.data.event_id, null);
+  await req('POST', '/api/admin/maintenance/deliver', { token: ADMIN.token });
+  assert.deepEqual(await counts(), before); assert.equal(got.length, mails);
+  resetMaintenanceCache();
+  assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 200);
+});
+
+test('notify checked: needs the exact confirmed recipient count; nothing happens until it matches', async () => {
+  const rc = await req('GET', '/api/admin/maintenance/recipients', { token: ADMIN.token });
+  assert.equal(rc.status, 200);
+  assert.deepEqual(Object.keys(rc.data).sort(), ['eligible', 'mail_configured', 'skipped', 'total'], 'numbers only, no addresses');
+  const n = rc.data.eligible; assert.equal(n, 6);
+  assert.equal((await req('GET', '/api/admin/maintenance/recipients', { token: USERS[0].token })).status, 401, 'admins only');
+  const before = await counts();
+  for (const body of [{ on: true, notify: true }, { on: true, notify: true, confirm_recipients: n + 1 }, { on: true, notify: true, confirm_recipients: String(n) }]) {
+    const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body });
+    assert.equal(r.status, 409, JSON.stringify(body)); assert.equal(r.data.error.code, 'confirm_recipients');
+    assert.match(r.data.error.message, new RegExp(`${n} users would be emailed`));
+  }
+  assert.equal((await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: 'yes' } })).status, 400);
+  assert.deepEqual(await counts(), before, 'refused requests create nothing');
+  resetMaintenanceCache();
+  assert.equal((await req('GET', '/api/maintenance')).data.on, false, 'and do not switch Maintenance Mode on');
+  // Confirmed: exactly one event with one delivery row per eligible user.
+  const r = await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: true, notify: true, confirm_recipients: n } });
+  assert.equal(r.status, 200); assert.ok(r.data.event_id);
+  const after = await counts();
+  assert.equal(after.events, before.events + 1);
+  assert.equal(after.deliveries - before.deliveries, 10, 'one row per registered user (eligible queued, others skipped)');
+  const ev = await settle('start');
+  assert.equal(ev.eligible, n);
+  const a = await db.one("SELECT detail FROM audit_logs WHERE action = 'admin.maintenance_on' ORDER BY id DESC LIMIT 1");
+  assert.equal(JSON.parse(a.detail).notify, true); assert.equal(JSON.parse(a.detail).recipients, n);
+  await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false } });
 });

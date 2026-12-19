@@ -6,7 +6,7 @@ import { readJson, sendJson, bad, notFound, clientIp } from '../http.js';
 import crypto from 'node:crypto';
 import { requireRole, rateLimit } from '../security.js';
 import { verifyGithubOidc } from '../ghoidc.js';
-import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary } from '../maintenance.js';
+import { maintenanceState, publicView, setMaintenance, deliver, pump, afterResponse, pendingCount, eventReport, retryEvent, mailStatus, testEmail, queueSummary, recipientCount } from '../maintenance.js';
 import { HttpError } from '../http.js';
 import { verifyMailProvider } from '../mail.js';
 import { featureConfigStatus } from '../featurestatus.js';
@@ -101,14 +101,27 @@ export function registerMaintenanceRoutes(r) {
   });
 
   r.get('/api/admin/maintenance', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); sendJson(res, 200, await adminView()); });
+  // Recipient count for the confirmation shown before a notice is sent (numbers only, never addresses).
+  r.get('/api/admin/maintenance/recipients', async (req, res, ctx) => { requireRole(ctx, ...ADMIN); sendJson(res, 200, await recipientCount()); });
 
   // Switch ON/OFF. ON → one 'start' notice to every eligible user; OFF after ON → one 'end' ("live again") notice.
   r.put('/api/admin/maintenance', async (req, res, ctx) => {
     const a = requireRole(ctx, ...ADMIN);
     const b = await readJson(req);
     if (typeof b.on !== 'boolean') throw bad('on must be true or false');
-    const out = await setMaintenance({ on: b.on, message: text(b.message, 'message', 2000), return_window: text(b.return_window, 'return_window', 120), updates: text(b.updates, 'updates', 1500) }, a);
-    await audit(null, `admin:${a.id}`, b.on ? 'admin.maintenance_on' : 'admin.maintenance_off', 'maintenance', clientIp(req), { changed: out.changed, event: out.event_id });
+    if (b.notify !== undefined && typeof b.notify !== 'boolean') throw bad('notify must be true or false');
+    // Email notice only when the admin ticked "Notify users by email" AND confirmed the exact recipient count shown to
+    // them. Missing / false → no event, nothing queued.
+    const notify = b.notify === true;
+    let recipients = null;
+    if (notify) {
+      recipients = (await recipientCount()).eligible;
+      if (b.confirm_recipients !== recipients) {
+        throw new HttpError(409, 'confirm_recipients', `Confirm the number of recipients: ${recipients} user${recipients === 1 ? '' : 's'} would be emailed.`, { recipients });
+      }
+    }
+    const out = await setMaintenance({ on: b.on, notify, message: text(b.message, 'message', 2000), return_window: text(b.return_window, 'return_window', 120), updates: text(b.updates, 'updates', 1500) }, a);
+    await audit(null, `admin:${a.id}`, b.on ? 'admin.maintenance_on' : 'admin.maintenance_off', 'maintenance', clientIp(req), { changed: out.changed, event: out.event_id, notify, recipients });
     sendJson(res, 200, { ...(await adminView()), changed: out.changed, event_id: out.event_id });
     if (out.event_id) afterResponse(pump());
   });
