@@ -4,7 +4,7 @@
 // region, "Send a message"). The stub's host admits / removes the agent and injects caption lines; chat messages the
 // agent posts are recorded. MOCKS: the stub Meet page and the text model. This does NOT prove a real Google Meet join.
 //   node web/test/meet-agent-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os'); const { spawn } = require('child_process');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

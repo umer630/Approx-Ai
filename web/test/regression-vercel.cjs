@@ -4,7 +4,7 @@
 //   S=<screenshot dir> node web/test/regression-vercel.cjs
 // Mock services (in-process): a GPU inference server that serves nick-4.8@1.0.0 and a Brevo mail endpoint.
 // Database: a scratch libSQL file (APPROX_TEST_EPHEMERAL_DB) because no Turso server is reachable here.
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http');
 const path = require('path');
 const fs = require('fs');

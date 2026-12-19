@@ -1,7 +1,7 @@
 // Phase 5 in a real browser. (1) Per-tool permissions in Settings → Connectors: each tool of a custom MCP server gets a
 // level selector, saved on the server. (2) Skills: import a SKILL.md file, mark Auto, export. MCP server: local stand-in.
 //   S=<screenshot dir> node web/test/phase5-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 (async () => {

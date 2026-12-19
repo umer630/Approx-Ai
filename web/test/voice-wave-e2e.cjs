@@ -2,7 +2,7 @@
 // Chromium's fake capture device plays a WAV file as the microphone: run once with silence and once with a tone that
 // is quiet, then loud. The bar heights drawn on the canvas are measured from its pixels.
 //   node web/test/voice-wave-e2e.cjs            (writes the two WAVs itself)
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

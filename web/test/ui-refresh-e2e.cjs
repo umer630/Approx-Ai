@@ -1,7 +1,7 @@
 // UI refresh (Dec 2026): chat pinning, Session details, Context and usage, Files in this chat, message queue while a
 // reply streams, "Always full screen in chats" and the Personalization page — on a phone and on desktop, real backend.
 //   S=<screenshot dir> node web/test/ui-refresh-e2e.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

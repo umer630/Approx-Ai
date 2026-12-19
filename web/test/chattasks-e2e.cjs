@@ -2,7 +2,7 @@
 // coding task against a local stand-in GitHub API → repo read → approval card → Approve → branch ref created → done.
 // MOCK: GitHub API and model are local stand-ins; this verifies Approx's flow, not GitHub.
 //   S=<screenshot dir> node web/test/chattasks-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

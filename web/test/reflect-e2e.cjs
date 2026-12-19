@@ -2,7 +2,7 @@
 // reference layout (period, serif headline, paragraphs, footnote) → dock (read aloud, progress, menu, captions) →
 // saved and reopened after a reload → saved list → delete.
 //   S=<screenshot dir> node web/test/reflect-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

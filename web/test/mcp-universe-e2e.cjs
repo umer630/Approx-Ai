@@ -3,7 +3,7 @@
 // redirect → callback → "MCP server connected" → tools default to Needs approval; suite card + detail; planned cards
 // link to MCP Universe; the admin MCP policy card blocks a server and the directory says so.
 //   S=<screenshot dir> node web/test/mcp-universe-e2e.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os'); const crypto = require('crypto');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

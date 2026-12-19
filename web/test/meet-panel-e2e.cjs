@@ -7,7 +7,7 @@
 // MOCKS (local stand-ins): the text model, transcription and speech synthesis. Transcription returns the line the test
 // queued for that phrase's source (mic / call), so routing is deterministic; the audio path in the browser is real.
 // Needs espeak-ng and ffmpeg.   node web/test/meet-panel-e2e.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os'); const { execFileSync } = require('child_process');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -3,7 +3,7 @@
 //   tabs: Chat · Projects · Code · Artifacts navigate, the selected tab is marked, nothing overlaps
 //   Plus: Basic Chat keeps "Add to session"; an Approx Code thread gets "Add context" (Camera · Photos · Files · Permission)
 //   S=<screenshot dir> node web/test/composer-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

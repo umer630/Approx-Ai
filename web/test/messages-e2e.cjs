@@ -2,7 +2,7 @@
 // against the real server (fake Supabase): A starts a conversation and sends; B receives it without refreshing, with an
 // unread badge; B replies; A receives it; history survives reload and sign-out/in; an offline send fails visibly and a
 // retry stores it once; a third account cannot open the conversation. Phone + desktop.   S=<dir> node web/test/messages-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

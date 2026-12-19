@@ -2,7 +2,7 @@
 // simulator — the assistant's text is the simulator's, labelled as such; what is checked is the plumbing: the right
 // documents are sent as numbered sources, the answer is shown with them and can be saved).
 //   S=<screenshot dir> node web/test/docs-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

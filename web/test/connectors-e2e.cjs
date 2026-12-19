@@ -2,7 +2,7 @@
 // directory statuses → details → Connect (provider consent redirect → callback → verified token) → Check connection →
 // provider revokes the token → "Needs reconnect" → Reconnect → per-conversation enable → Disconnect.
 //   S=<screenshot dir> node web/test/connectors-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

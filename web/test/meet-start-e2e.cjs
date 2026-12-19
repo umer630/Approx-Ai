@@ -4,7 +4,7 @@
 // the Meet-API-disabled error, the meeting page's "Open Google Meet", phone (Android Chrome) emulation and the fallback
 // link when navigation doesn't happen.
 //   S=<screenshot dir> node web/test/meet-start-e2e.cjs
-const { chromium, devices } = require('playwright');
+const { chromium, devices } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

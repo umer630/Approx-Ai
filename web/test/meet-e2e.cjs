@@ -4,7 +4,7 @@
 // happened explains why there is no transcript → Disconnect.
 // MOCK: Google is a local stand-in; this verifies Approx's flow, not Google.
 //   S=<screenshot dir> node web/test/meet-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

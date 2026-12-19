@@ -2,7 +2,7 @@
 // mascot states + rotating taglines → repository (create / GitHub import) + branch → environment (validation, create) →
 // optional file → Start Session creates a real session and opens its workspace; a failed start creates nothing.
 // Phone + desktop, light + dark, reduced motion.   S=<screenshot dir> node web/test/newsession-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();

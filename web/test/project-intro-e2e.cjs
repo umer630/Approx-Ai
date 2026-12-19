@@ -2,7 +2,7 @@
 // mascot states + rotating taglines → repository (create / GitHub import) + branch → environment (validation, create) →
 // optional file → Start Session creates a real session and opens its workspace; a failed start creates nothing.
 // Phone + desktop, light + dark, reduced motion.   S=<screenshot dir> node web/test/newsession-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const http = require('http'); const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();
@@ -71,8 +71,10 @@ const TAGLINES = ['A clean slate. A smarter beginning.', 'Your next great idea s
   ok('empty name is refused with a message', (await p.locator('.np-form .alert.error').innerText()).includes('name'));
   ok('nothing created for an empty name', (await db.one('SELECT COUNT(*) n FROM projects WHERE user_id = ?', user.id)).n === 0);
   await p.locator('.np-form input[aria-label="Project name"]').fill('Thesis');
-  await p.locator('.np-form input[aria-label="Description (optional)"]').fill('Final-year thesis');
-  await p.locator('.np-form textarea').fill('Use formal English.');
+  // New Project sheet (reference design, 19 Dec): the description box is "What do you want to work on?".
+  await p.locator('.np-form textarea[aria-label="What do you want to work on? (optional)"]').fill('Final-year thesis');
+  await p.locator('.np-form details.np-more summary').click();   // Instructions sit in a collapsible section
+  await p.locator('.np-form textarea[aria-label="Instructions (optional)"]').fill('Use formal English.');
   await p.screenshot({ path: path.join(S, 'new-project-phone.png') });
   await p.locator('.np-create').click(); await p.waitForURL(/#\/projects\/prj_/);
   const row = await db.one('SELECT name, description, instructions FROM projects WHERE user_id = ?', user.id);

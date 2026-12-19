@@ -1,7 +1,7 @@
 // Plugins page in a real browser: install from file → review report (permissions, skills, commands, scripts flagged,
 // never run) → installed off → review and enable → skill appears → /command status in chat → update → remove.
 //   S=<screenshot dir> node web/test/plugins-e2e.cjs
-const { chromium } = require('playwright');
+const { chromium } = require('./lib/seen-layout-tour.cjs')(require('playwright'));
 const path = require('path'); const fs = require('fs'); const os = require('os');
 const results = []; const ok = (n, c, d = '') => { results.push([n, !!c]); console.log((c ? 'PASS' : 'FAIL') + '  ' + n + (c ? '' : '  — ' + d)); };
 const S = process.env.S || os.tmpdir();
