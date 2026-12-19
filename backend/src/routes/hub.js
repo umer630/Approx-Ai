@@ -69,7 +69,7 @@ export function nextRun(task, after) {
 
 const FREQ = ['once', 'hourly', 'daily', 'weekdays', 'weekly'];
 const TOOLS = ['session_files', 'research_urls', 'artifacts', 'code_repository'];
-const taskView = (t, last) => ({ id: t.id, name: t.name, instructions: t.instructions, workspace: t.workspace, project_id: t.project_id, frequency: t.frequency,
+const taskView = (t, last) => ({ id: t.id, pinned: !!t.pinned_at, name: t.name, instructions: t.instructions, workspace: t.workspace, project_id: t.project_id, frequency: t.frequency,
   start_at: t.start_at, timezone: t.timezone, enabled: !!t.enabled, tools: JSON.parse(t.tools || '[]'), next_run_at: t.enabled ? t.next_run_at : null,
   last_run_at: t.last_run_at, last_run: last || null, created_at: t.created_at, updated_at: t.updated_at });
 
@@ -117,6 +117,40 @@ export async function runDue({ limit = 10, userId = null } = {}) {
     out.push({ task_id: t.id, ...(await executeTask(t, 'schedule')) });
   }
   return out;
+}
+
+export async function ownTask(uid, id) { const t = await one('SELECT * FROM scheduled_tasks WHERE id = ? AND user_id = ?', String(id), uid); if (!t) throw notFound('Scheduled task not found'); return t; }
+export async function validTask(u, b, cur = {}) {
+  const v = { ...cur };
+  if (b.name !== undefined || !cur.id) v.name = str(b.name, 'name', { min: 1, max: 100 });
+  if (b.instructions !== undefined || !cur.id) v.instructions = str(b.instructions, 'instructions', { min: 3, max: 8000 });
+  if (b.frequency !== undefined || !cur.id) v.frequency = oneOf(b.frequency ?? '', 'frequency', FREQ);
+  if (b.timezone !== undefined || !cur.id) { v.timezone = String(b.timezone || 'UTC'); if (!validTimeZone(v.timezone)) throw bad('Unknown time zone'); }
+  if (b.start_at !== undefined || !cur.id) {
+    // "2026-11-28T09:00" = wall-clock time in the task's time zone (what the person picked), or a timestamp in ms.
+    if (Number.isFinite(b.start_at)) v.start_at = Math.floor(b.start_at);
+    else { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(b.start_at || '')); if (!m) throw bad('start_at must look like 2026-11-28T09:00'); v.start_at = zonedToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], v.timezone); }
+  }
+  if (b.workspace !== undefined || !cur.id) v.workspace = oneOf(b.workspace ?? 'work', 'workspace', KINDS);
+  if (b.project_id !== undefined) {
+    if (b.project_id && !await one('SELECT id FROM projects WHERE id = ? AND user_id = ?', String(b.project_id), u.id)) throw notFound('Project not found');
+    v.project_id = b.project_id || null;
+  }
+  if (b.tools !== undefined) { if (!Array.isArray(b.tools) || b.tools.some((x) => !TOOLS.includes(x))) throw bad(`tools must be a list of: ${TOOLS.join(', ')}`); v.tools = JSON.stringify([...new Set(b.tools)]); }
+  if (b.enabled !== undefined) v.enabled = b.enabled ? 1 : 0;
+  return v;
+}
+/** Create a scheduled task for a person (the API and the AI's confirmed "schedule this" action share this). */
+export async function createScheduled(u, body) {
+  await rateLimit(`sched:${u.id}`, 60, 3600_000);
+  if ((await one('SELECT COUNT(*) n FROM scheduled_tasks WHERE user_id = ?', u.id)).n >= 50) throw bad('Scheduled task limit (50) reached');
+  const v = await validTask(u, body);
+  const id = newId('sch_');
+  const enabled = v.enabled === undefined ? 1 : v.enabled;
+  const nxt = enabled ? nextRun({ ...v, last_run_at: null }, Date.now()) : null;
+  await run('INSERT INTO scheduled_tasks (id,user_id,workspace,project_id,name,instructions,frequency,start_at,timezone,enabled,tools,next_run_at,pinned_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, u.id, v.workspace, v.project_id || null, v.name, v.instructions, v.frequency, v.start_at, v.timezone, enabled, v.tools || '[]', nxt, v.pinned_at || null, Date.now(), Date.now());
+  return ownTask(u.id, id);
 }
 
 export function registerHubRoutes(r) {
@@ -341,53 +375,26 @@ export function registerHubRoutes(r) {
   });
 
   // ---------------------------------------------------------------- scheduled tasks
-  async function ownTask(uid, id) { const t = await one('SELECT * FROM scheduled_tasks WHERE id = ? AND user_id = ?', String(id), uid); if (!t) throw notFound('Scheduled task not found'); return t; }
-  async function validTask(u, b, cur = {}) {
-    const v = { ...cur };
-    if (b.name !== undefined || !cur.id) v.name = str(b.name, 'name', { min: 1, max: 100 });
-    if (b.instructions !== undefined || !cur.id) v.instructions = str(b.instructions, 'instructions', { min: 3, max: 8000 });
-    if (b.frequency !== undefined || !cur.id) v.frequency = oneOf(b.frequency ?? '', 'frequency', FREQ);
-    if (b.timezone !== undefined || !cur.id) { v.timezone = String(b.timezone || 'UTC'); if (!validTimeZone(v.timezone)) throw bad('Unknown time zone'); }
-    if (b.start_at !== undefined || !cur.id) {
-      // "2026-11-28T09:00" = wall-clock time in the task's time zone (what the person picked), or a timestamp in ms.
-      if (Number.isFinite(b.start_at)) v.start_at = Math.floor(b.start_at);
-      else { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(String(b.start_at || '')); if (!m) throw bad('start_at must look like 2026-11-28T09:00'); v.start_at = zonedToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], v.timezone); }
-    }
-    if (b.workspace !== undefined || !cur.id) v.workspace = oneOf(b.workspace ?? 'work', 'workspace', KINDS);
-    if (b.project_id !== undefined) {
-      if (b.project_id && !await one('SELECT id FROM projects WHERE id = ? AND user_id = ?', String(b.project_id), u.id)) throw notFound('Project not found');
-      v.project_id = b.project_id || null;
-    }
-    if (b.tools !== undefined) { if (!Array.isArray(b.tools) || b.tools.some((x) => !TOOLS.includes(x))) throw bad(`tools must be a list of: ${TOOLS.join(', ')}`); v.tools = JSON.stringify([...new Set(b.tools)]); }
-    if (b.enabled !== undefined) v.enabled = b.enabled ? 1 : 0;
-    return v;
-  }
   r.get('/api/scheduled', async (req, res, ctx) => {
     const u = requireUser(ctx);
     await runDue({ limit: 2, userId: u.id }).catch(() => []);
-    const tasks = await all('SELECT * FROM scheduled_tasks WHERE user_id = ? ORDER BY created_at DESC', u.id);
+    const pid = new URL(req.url, 'http://x').searchParams.get('project_id');
+    const tasks = pid ? await all('SELECT * FROM scheduled_tasks WHERE user_id = ? AND project_id = ? ORDER BY (pinned_at IS NULL), created_at DESC', u.id, pid)
+      : await all('SELECT * FROM scheduled_tasks WHERE user_id = ? ORDER BY (pinned_at IS NULL), created_at DESC', u.id);
     sendJson(res, 200, { tasks: await Promise.all(tasks.map(async (t) => taskView(t, await one('SELECT id, status, session_id, started_at, finished_at FROM scheduled_runs WHERE task_id = ? ORDER BY started_at DESC LIMIT 1', t.id)))),
       tools: TOOLS, frequencies: FREQ });
   });
   r.post('/api/scheduled', async (req, res, ctx) => {
     const u = requireUser(ctx);
-    await rateLimit(`sched:${u.id}`, 60, 3600_000);
-    if ((await one('SELECT COUNT(*) n FROM scheduled_tasks WHERE user_id = ?', u.id)).n >= 50) throw bad('Scheduled task limit (50) reached');
-    const v = await validTask(u, await readJson(req));
-    const id = newId('sch_');
-    const enabled = v.enabled === undefined ? 1 : v.enabled;
-    const nxt = enabled ? nextRun({ ...v, last_run_at: null }, ts()) : null;
-    await run('INSERT INTO scheduled_tasks (id,user_id,workspace,project_id,name,instructions,frequency,start_at,timezone,enabled,tools,next_run_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, u.id, v.workspace, v.project_id || null, v.name, v.instructions, v.frequency, v.start_at, v.timezone, enabled, v.tools || '[]', nxt, ts(), ts());
-    sendJson(res, 201, { task: taskView(await ownTask(u.id, id)) });
+    sendJson(res, 201, { task: taskView(await createScheduled(u, await readJson(req))) });
   });
   r.patch('/api/scheduled/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);
     const cur = await ownTask(u.id, p.id);
     const v = await validTask(u, await readJson(req), cur);
     const nxt = v.enabled ? nextRun(v, ts()) : null;
-    await run('UPDATE scheduled_tasks SET workspace=?, project_id=?, name=?, instructions=?, frequency=?, start_at=?, timezone=?, enabled=?, tools=?, next_run_at=?, updated_at=? WHERE id = ?',
-      v.workspace, v.project_id, v.name, v.instructions, v.frequency, v.start_at, v.timezone, v.enabled, v.tools, nxt, ts(), cur.id);
+    await run('UPDATE scheduled_tasks SET workspace=?, project_id=?, name=?, instructions=?, frequency=?, start_at=?, timezone=?, enabled=?, tools=?, next_run_at=?, pinned_at=?, updated_at=? WHERE id = ?',
+      v.workspace, v.project_id, v.name, v.instructions, v.frequency, v.start_at, v.timezone, v.enabled, v.tools, nxt, v.pinned_at ?? null, ts(), cur.id);
     sendJson(res, 200, { task: taskView(await ownTask(u.id, cur.id)) });
   });
   r.delete('/api/scheduled/:id', async (req, res, ctx, p) => {

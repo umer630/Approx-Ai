@@ -15,7 +15,7 @@ import * as agents from './agents.js';
 import * as docs from './docs.js';
 import * as chattasks from './chattasks.js';
 import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } from './sidebar.js';
-import { approxBotPage, maybeShowBotLaunch, botNavLink, botHomeChip } from './approxbot.js';
+import { approxBotPage, maybeShowBotLaunch, botNavLink } from './approxbot.js';
 import { socialPage } from './social.js';
 import { openVoiceMode } from './voicemode.js';
 
@@ -1069,7 +1069,7 @@ function renderMessages() {
       // In an Approx Code thread the companion is the sleeping cat; everywhere else the Approx mark.
       list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
         h('h1', { class: 'greet' }, g.title),
-        isCodeChat() ? null : botHomeChip(),
+        // No permanent promo card on the home screen (owner, 19 Dec): announcements are one-time popups instead.
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }
   }
