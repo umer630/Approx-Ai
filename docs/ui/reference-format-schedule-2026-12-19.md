@@ -29,9 +29,11 @@ Schema: one additive nullable column, `projects.context_repos`.
 ## Still to build (reference screens)
 | # | Item | Status |
 |---|---|---|
-| 5 | "Apps with memory" toggles; Settings top: profile card, Account, Billing, Appearance | PARTIAL |
-| 6 | Weekly usage banner and usage ring | NOT IMPLEMENTED (needs real plan limits) |
-| 7 | Project chat "Suggested threads" | NOT IMPLEMENTED |
-| 8 | Widgets gallery | NOT IMPLEMENTED (Android work) |
+| 5 | "Apps with memory" toggles; Settings top: profile card, Account, Usage ring, Appearance | DONE (fb08d4c) |
+| 6 | Usage banner and usage ring from real limits | DONE (fb08d4c) |
+| 7 | Project "Suggested threads" | DONE (170ebd3) |
+| 8 | Widgets gallery (web) + Android home-screen widget | DONE (4fcb568); Android not yet tried on a real phone |
 
 Screenshots: `screens-phone-2026-12-19.png`, `screens-desktop-2026-12-19.png`.
+
+New screenshots: `features-phone-2026-12-19.png`, `features-desktop-2026-12-19.png`, `android-widget-2026-12-19.png`. Audit: `docs/audit/release-readiness-2026-12-19.md`.
