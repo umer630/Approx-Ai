@@ -6,6 +6,7 @@ import { h, icon, toast, sheet, confirmDialog, fmtTime, connectorErrorText, BRAN
 import { characterSettings } from './charactersettings.js';
 import { helpersSettings } from './helperssettings.js';
 import { state, go, setMain, setHeaderTitle, setHeaderActions, setHeaderBack, applyTheme, applyPrefs, refreshAvatar, avatarContent, signOutLocal, speak, rebuildDrawer } from './app.js';
+import { usageHeadline, resetText } from './usagehead.js';
 
 // ------------------------------------------------------------------ building blocks
 const label = (t) => h('div', { class: 'st-label' }, t);
@@ -94,12 +95,28 @@ export function settingsHome() {
       applyTheme(v); state.settings.theme = v;
       try { await saveSettings({ theme: v }); } catch (err) { applyTheme(prev); state.settings.theme = prev; toast(err.message); settingsHome(); }
     } }, h('span', { class: 'tile-art', 'aria-hidden': 'true' }, h('i'), h('i'), h('b')), h('span', { class: 'tile-label' }, l))));
+  // Usage ring: the real limit closest to running out (usagehead.js), filled in once /api/usage answers.
+  const ring = h('span', { class: 'usage-ring', role: 'img', 'aria-label': 'Usage loading', style: '--p:0' }, h('span', { class: 'usage-ring-val' }, '…'));
+  const usageSub = h('span', { class: 'st-sub' }, 'Requests and limits');
+  const usageRow = h('a', { class: 'st-row', href: '#/settings/usage' }, h('span', { class: 'st-ic' }, icon('gauge')),
+    h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Usage'), usageSub), ring, icon('chevron'));
+  api('/api/usage').then((uu) => {
+    const top = usageHeadline(uu); if (!top) { ring.remove(); return; }
+    ring.style.setProperty('--p', String(top.pct)); ring.firstChild.textContent = `${top.pct}%`;
+    ring.setAttribute('aria-label', `${top.pct}% of your ${top.name} used`);
+    ring.classList.toggle('warn', top.pct >= 75); ring.classList.toggle('full', top.pct >= 100);
+    usageSub.textContent = `${top.used} of ${top.limit} requests · ${top.name}${top.resets_at ? ` · ${resetText(top.resets_at)}` : ''}`;
+  }).catch(() => { ring.remove(); });
   setMain(page('st-home',
-    h('button', { class: 'st-account', onclick: (e) => popover(e.currentTarget, [{ static: true, label: u.email }, '-', { ic: 'user', label: 'Profile', href: '#/settings/profile' }, { ic: 'logout', label: 'Sign out', onclick: signOut }], { align: 'right' }) },
-      h('span', { class: 'grow st-email' }, u.email), h('span', { class: 'plan-pill' }, planName), icon('chevron')),
+    // Profile card (reference Settings top): photo, name, email and plan; opens the same account menu as before.
+    h('button', { class: 'st-account st-profile-card', onclick: (e) => popover(e.currentTarget, [{ static: true, label: u.email }, '-', { ic: 'user', label: 'Profile', href: '#/settings/profile' }, { ic: 'logout', label: 'Sign out', onclick: signOut }], { align: 'right' }) },
+      h('span', { class: 'st-card-avatar', 'aria-hidden': 'true' }, avatarContent()),
+      h('span', { class: 'grow st-card-text' }, h('span', { class: 'st-card-name' }, u.full_name || u.display_name || u.email.split('@')[0]), h('span', { class: 'st-email' }, u.email)),
+      h('span', { class: 'plan-pill' }, planName), icon('chevron')),
+    group(row({ ic: 'user', title: 'Account', sub: 'Email, data, sign-in and deleting your account', href: '#/settings/account' }), usageRow,
+      row({ ic: 'moon', title: 'Appearance', sub: 'Color mode and font', onclick: () => document.querySelector('.theme-tiles')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) })),
     // Grouped like the reference (design system §4.5): every earlier setting kept, secondary ones inside their group.
     // No Upgrade card or billing row until a payment provider is configured (owner, 19 Dec 2026).
-    group(row({ ic: 'gauge', title: 'Usage', sub: 'Requests and limits', href: '#/settings/usage' })),
     label('Your Approx'),
     group(row({ ic: 'user', title: 'Profile', href: '#/settings/profile' }), row({ ic: 'spark', title: 'Instructions and memory', href: '#/settings/personalization' }),
       row({ ic: 'bot', title: 'Character', sub: 'Your assistant’s look, name, voice and personality', href: '#/settings/character' })),
@@ -950,6 +967,10 @@ async function pluginDetail() {
 
 // ------------------------------------------------------------------ router
 
+// Same ids as backend/src/engine.js MEMORY_APPS.
+const MEMORY_APPS = [['chat', 'Chat', 'chat', 'Your everyday chats'], ['projects', 'Projects', 'folder', 'Chats inside your projects'],
+  ['code', 'Approx Code', 'codebr', 'Code sessions'], ['agents', 'Agents', 'bot', 'Agents you create'],
+  ['voice_rooms', 'Voice rooms', 'waveform', 'The assistant in voice rooms'], ['meet', 'Meet agent', 'meet', 'The assistant in Google Meet calls']];
 // ------------------------------------------------------------------ Personalization: instructions + memory
 async function personalization() {
   sub('Personalization');
@@ -978,6 +999,11 @@ async function personalization() {
       row({ ic: 'list', title: 'Summarise older messages', sub: 'In long chats, older messages that no longer fit are kept as a short summary written by the model. Each summary counts as one request in your usage.', right: toggle(prefs().summarize_old_turns !== false, (v) => savePrefs({ summarize_old_turns: v }), 'Summarise older messages') }),
       row({ ic: 'search', title: 'Search and reference chats', sub: 'Allow Approx to look in your own earlier chats for relevant details. Works while memory is on.', right: toggle(prefs().memory_search_chats !== false, (v) => savePrefs({ memory_search_chats: v }), 'Search and reference chats') }),
       row({ ic: 'lock', title: 'Include sensitive topics in memory', sub: 'Allow Approx to save details about sensitive topics, like health or religious beliefs, when you ask it to remember them.', right: toggle(prefs().memory_sensitive !== false, (v) => savePrefs({ memory_sensitive: v }), 'Include sensitive topics in memory') })),
+    label('Apps with memory'),
+    group(...MEMORY_APPS.map(([id, name, ic, sub]) => row({ ic, title: name, sub, right: toggle(!(prefs().memory_apps_off || []).includes(id), (v) => {
+      const off = new Set(prefs().memory_apps_off || []); v ? off.delete(id) : off.add(id); return savePrefs({ memory_apps_off: [...off] });
+    }, `${name} uses memory`) }))),
+    h('p', { class: 'st-help' }, 'An app that is switched off does not see your saved memories and does not save new ones. Use memory must be on for any app to use it.'),
     label('Saved memories'),
     group(memList, h('div', { class: 'st-row' }, add, h('button', { class: 'btn', onclick: async () => { const t = add.value.trim(); if (!t) return; try { await api('/api/memory', { method: 'POST', body: { content: t } }); add.value = ''; toast('Saved'); loadMem(); } catch (e) { toast(e.message); } } }, 'Add')))));
   loadMem();

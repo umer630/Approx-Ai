@@ -19,6 +19,8 @@ export const PREFS = {
   connector_discovery: B(true),
   // Memory ("Your Approx": search and reference past chats; keep sensitive topics out of saved memory when off)
   memory_search_chats: B(true), summarize_old_turns: B(true), memory_sensitive: B(true),
+  // Apps with memory: the parts of Approx (engine.js MEMORY_APPS) that may NOT use saved memory. Empty = all may.
+  memory_apps_off: L(10),
   // Projects intro (shown once, then remembered on the server for every device)
   projects_intro_seen: B(false),
   // Chats pinned to the top of Recents (ids are checked against the person's own chats when read)

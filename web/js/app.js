@@ -2,6 +2,7 @@ import { api, stream, upload, setCsrf, ApiError, cached, invalidate, clearCache,
 import { maintenancePage } from './maintenance.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
+import { bannerText } from './usagehead.js';
 import { greeting, firstName } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
@@ -1069,6 +1070,13 @@ function renderMessages() {
     } else {
       // Welcome (reference screen 1): the Approx mark and one greeting line, centred.
       // In an Approx Code thread the companion is the sleeping cat; everywhere else the Approx mark.
+      // Usage banner (reference home): only when a real limit from /api/usage is 75 % used or more.
+      if (!state.usageBannerHidden) api('/api/usage').then((u) => {
+        const t = bannerText(u); if (!t || !list.isConnected || state.messages.length) return;
+        const b = h('div', { class: 'usage-banner', role: 'status' }, h('a', { class: 'grow', href: '#/settings/usage' }, t),
+          h('button', { class: 'icon-btn sm', 'aria-label': 'Hide usage notice', onclick: () => { state.usageBannerHidden = true; b.remove(); } }, icon('close')));
+        list.querySelector('.welcome')?.append(b);
+      }).catch(() => {});
       list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
         h('h1', { class: 'greet' }, g.title),
         // No permanent promo card on the home screen (owner, 19 Dec): announcements are one-time popups instead.

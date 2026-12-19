@@ -2123,3 +2123,21 @@ a.cx-card.cx-plan { cursor: pointer; }
 .vm-controls .vm-speaker.off { background: var(--surface-3); color: var(--muted); }
 /* A selected option's check mark is not a chevron: never rotate it (the rule above turned ✓ into ›). */
 .sheet .list > .list-item[aria-checked] > svg:last-child, .sheet .list > .list-item[role="menuitemradio"] > svg:last-child { transform: none; color: var(--green); }
+
+/* Settings top: profile card, usage ring (reference Settings, 19 Dec 2026) */
+.st-profile-card { text-align: left; }
+.st-card-avatar { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--surface-3); font-weight: 700; flex: none; }
+.st-card-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.st-card-text { display: flex; flex-direction: column; min-width: 0; }
+.st-card-name { font-weight: 650; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-card-text .st-email { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-ring { --p: 0; --c: var(--text); width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--surface-3) 0); transition: --p .6s ease; }
+.usage-ring::before { content: ''; grid-area: 1 / 1; width: 32px; height: 32px; border-radius: 50%; background: var(--surface); }
+.usage-ring-val { grid-area: 1 / 1; font-size: 11px; font-weight: 700; z-index: 1; }
+.usage-ring.warn { --c: var(--warn); } .usage-ring.full { --c: var(--danger); }
+/* Home usage banner: only shown when a real limit is 75 % used or more */
+.usage-banner { display: flex; align-items: center; gap: 8px; margin: 14px auto 0; max-width: 460px; padding: 10px 10px 10px 14px; border-radius: 14px;
+  background: var(--warn-soft); color: var(--warn); font-size: 14px; animation: fadeUp .25s ease both; }
+.usage-banner a { color: inherit; text-decoration: none; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

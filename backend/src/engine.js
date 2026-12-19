@@ -111,10 +111,28 @@ export async function pastChatContext(userId, chatId, text) {
 }
 // Kept out of saved memory when "Include sensitive topics in memory" is off.
 export const SENSITIVE = /\b(health|medical|medicine|diagnos\w*|illness|disease|pregnan\w*|therapy|depress\w*|anxiety|religio\w*|faith|church|mosque|temple|politic\w*|sexual\w*|gay|lesbian|ethnic\w*|caste|salary|debt|criminal|arrest\w*)\b/i;
+// "Apps with memory" (Settings → Instructions and memory): which parts of Approx may use saved memory. A part listed in
+// the person's memory_apps_off preference neither reads memory into the prompt nor saves "remember that …" requests.
+export const MEMORY_APPS = [['chat', 'Chat'], ['projects', 'Projects'], ['code', 'Approx Code'], ['agents', 'Agents'], ['voice_rooms', 'Voice rooms'], ['meet', 'Meet agent']];
+export function memoryApp({ source, chat }) {
+  if (source === 'meeting') return 'meet';
+  if (source === 'room') return 'voice_rooms';
+  if (source === 'agent' || chat?.agent_id) return 'agents';
+  if (chat?.session_id) return 'code';
+  if (chat?.project_id) return 'projects';
+  if (source === 'chat') return 'chat';
+  return null;   // internal helpers (planners, summaries, API) keep the single Memory switch
+}
+export function memoryAllowed(s, ctx) {
+  if (!s.memory_enabled) return false;
+  const app = memoryApp(ctx);
+  return !app || !(readPrefs(s.prefs).memory_apps_off || []).includes(app);
+}
 const seesImages = (model) => ((catalogModel(model?.id)?.modalities?.input) || []).includes('image');
 
-export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images, onSkills }) {
+export async function buildMessages({ user, model, mode, chat, text, attachText, history: given, systemExtra, images, onSkills, source }) {
   const s = await settingsOf(user.id);
+  const memOn = memoryAllowed(s, { source, chat });
   let system = identityPrompt(model, mode);
   if (s.personalization) system += `\n\nUser personalization preferences: ${s.personalization.slice(0, 1500)}`;
   // Selected assistant character (Character Engine): name and tone only, in the person's own chats (not the developer API
@@ -125,12 +143,12 @@ export async function buildMessages({ user, model, mode, chat, text, attachText,
   const LANG = { en: 'Always reply in English, even when the user writes in Urdu or Roman Urdu.', ur: 'Always reply in Urdu written in Urdu script (اردو).', 'roman-ur': 'Always reply in Roman Urdu (Urdu written with Latin letters).' };
   if (LANG[lang]) system += `\n\nReply language: ${LANG[lang]}`;
   // Memory is never injected into FAB (spec §12: no cross-session memory for FAB).
-  if (model.family !== 'fab' && s.memory_enabled) {
+  if (model.family !== 'fab' && memOn) {
     const mem = await all('SELECT content FROM memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 30', user.id);
     if (mem.length) system += '\n\nThings the user asked you to remember:\n' + mem.map((m) => `- ${m.content}`).join('\n');
   }
   // Only in an ordinary chat: Work sessions, projects and temporary chats keep their own material separate.
-  if (model.family !== 'fab' && s.memory_enabled && readPrefs(s.prefs).memory_search_chats && text && !systemExtra
+  if (model.family !== 'fab' && memOn && readPrefs(s.prefs).memory_search_chats && text && !systemExtra
       && !chat?.session_id && !chat?.project_id && !chat?.temporary) {
     try { system += await pastChatContext(user.id, chat?.id, text); } catch { /* search is a best-effort extra */ }
   }
@@ -183,7 +201,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
   // Explicit, consented memory capture: "remember that …"
   let memorySaved = null;
   const mm = REMEMBER.exec(text);
-  if (mm && !skipMemoryCapture && r.model.family !== 'fab' && s.memory_enabled && (readPrefs(s.prefs).memory_sensitive || !SENSITIVE.test(mm[4]))) {
+  if (mm && !skipMemoryCapture && r.model.family !== 'fab' && memoryAllowed(s, { source, chat }) && (readPrefs(s.prefs).memory_sensitive || !SENSITIVE.test(mm[4]))) {
     const id = 'mem_' + crypto.randomUUID().slice(0, 18);
     await run('INSERT INTO memories (id,user_id,content,source,created_at,updated_at) VALUES (?,?,?,?,?,?)', id, user.id, mm[4].trim(), 'chat', now(), now());
     memorySaved = { id, content: mm[4].trim() };
@@ -202,7 +220,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     if (vm) { r = { ...r, model: vm, version: await servingVersion(vm), reason: `image attached — answered by ${vm.name} (image understanding)` }; await onRoute?.(r); }
   }
   const usageId = await consumeQuota(user, { source, modelId: r.model.id, mode: r.mode, requestId, chatId: chat?.id || null });
-  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images, onSkills });
+  const messages = await buildMessages({ user, model: r.model, mode: r.mode, chat, text, attachText, history, systemExtra, images, onSkills, source });
   let out;
   let started = false;
   const tracked = (d) => { started = true; onDelta?.(d); };
@@ -218,7 +236,7 @@ export async function complete({ user, chat, text, requestedModel, requestedMode
     if (!fb || fb.id === r.model.id) { await recordUsageResult(usageId, { servedModelId: r.model.id, usage: null, status: 'failed' }); throw e; }
     const r2 = { ...r, model: fb, version: await servingVersion(fb), reason: `${r.model.name} did not respond — answered by ${fb.name}` };
     await onRoute?.(r2);
-    const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra, images });
+    const messages2 = await buildMessages({ user, model: fb, mode: r.mode, chat, text, attachText, history, systemExtra, images, source });
     try {
       out = await streamCompletion({ model: fb, mode: r.mode, version: r2.version, messages: messages2, onDelta: tracked, signal });
     } catch (e2) {

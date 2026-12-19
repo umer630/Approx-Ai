@@ -44,6 +44,14 @@ export async function usageSummary(user) {
     },
     model_limits: lim.models,
     custom_limits: lim.overridden,
+    // The person's own 7-day limit (Settings → Usage); limit is null when they have not set one. No plan-wide weekly
+    // limit exists, so none is reported.
+    weekly: await (async () => {
+      const ctl = await usageControls(user.id);
+      if (ctl.weekly_limit == null) return { limit: null, used: null, resets_at: null };
+      const w = await one('SELECT COUNT(*) c, MIN(created_at) first FROM usage_events WHERE user_id = ? AND created_at >= ?', user.id, t - 7 * DAY);
+      return { limit: ctl.weekly_limit, used: w.c, resets_at: w.first ? w.first + 7 * DAY : null };
+    })(),
   };
 }
 
