@@ -2081,3 +2081,10 @@ a.cx-card.cx-plan { cursor: pointer; }
 .proj-body > div > .btn, .proj-body > .btn { margin-top: 12px; }
 .proj-arch { margin-top: 12px; }
 .proj-arch summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 8px 4px; }
+
+/* Recents: status dot before a session title (reference Recents list). Working pulses; Needs input is amber. */
+.state-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: middle; background: var(--muted); }
+.state-dot.working { background: var(--green); animation: dot-pulse 1.4s ease-in-out infinite; }
+.state-dot.needs_input { background: #d4a017; }
+@keyframes dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .state-dot.working { animation: none; } }

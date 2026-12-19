@@ -49,7 +49,7 @@ const routes = [
   [/^#\/library(?:\/(artifacts))?$/, (m) => shell(() => libraryPage(m[1] || 'chats', pages, wsp), { composer: false })],
   [/^#\/explore$/, () => shell(() => explorePage(), { composer: false })],
   [/^#\/social$/, () => shell(() => socialPage(), { composer: false })],
-  [/^#\/history(\?search)?$/, (m) => shell(() => pages.historyPage({ focusSearch: !!m[1] }), { composer: false })],
+  [/^#\/history(?:\?(search|filter=(pinned|working|needs_input|archived)))?$/, (m) => shell(() => pages.historyPage({ focusSearch: m[1] === 'search', filter: m[2] || null }), { composer: false })],
   [/^#\/work$/, () => shell(() => wsp.workspaceHome('work', { extra: pages.workExtras() }), { composer: false })],
   [/^#\/files$/, () => shell(() => wsp.filesPage(), { composer: false })],
   [/^#\/w\/code$/, () => shell(() => wsp.codePage(), { composer: false })],

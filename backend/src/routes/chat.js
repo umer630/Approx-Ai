@@ -123,8 +123,24 @@ export function registerChatRoutes(r) {
     const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '200', 10) || 200));
     const before = parseInt(url.searchParams.get('before') || '', 10);
     if (before) { where.push('c.updated_at < ?'); args.push(before); }
-    const rows = await all(`SELECT c.* FROM chats c WHERE ${where.join(' AND ')} ORDER BY c.updated_at DESC LIMIT ${limit + 1}`, ...args);
-    sendJson(res, 200, { chats: rows.slice(0, limit).map(chatView), has_more: rows.length > limit });
+    // Recents filter (reference "Recents" menu): ?filter=pinned | working | needs_input. Archived is ?view=archived.
+    // Working: an answer is being written (a user turn still 'pending', last 15 min) or a background task is running.
+    // Needs input: a confirmation card or tool approval is waiting (same 1-hour window as /api/tool-approvals), or a
+    // background task waits for approval. All computed from existing rows; nothing is stored for the filter.
+    const ts = now();
+    const WORKING = `(EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.user_id = c.user_id AND m.role = 'user' AND m.status = 'pending' AND m.created_at > ${ts - 15 * 60_000})
+      OR EXISTS (SELECT 1 FROM chat_tasks t WHERE t.chat_id = c.id AND t.user_id = c.user_id AND t.status = 'running'))`;
+    const NEEDS = `(EXISTS (SELECT 1 FROM tool_approvals a WHERE a.chat_id = c.id AND a.user_id = c.user_id AND a.status = 'pending' AND a.created_at > ${ts - 60 * 60_000})
+      OR EXISTS (SELECT 1 FROM chat_tasks t WHERE t.chat_id = c.id AND t.user_id = c.user_id AND t.status = 'waiting_approval'))`;
+    const pins = (readPrefs((await one('SELECT prefs FROM settings WHERE user_id = ?', u.id))?.prefs).pinned_chats || []).filter((x) => typeof x === 'string').slice(0, 200);
+    const filter = url.searchParams.get('filter');
+    if (filter) oneOf(filter, 'filter', ['all', 'pinned', 'working', 'needs_input']);
+    if (filter === 'pinned') { if (!pins.length) return sendJson(res, 200, { chats: [], has_more: false }); where.push(`c.id IN (${pins.map(() => '?').join(',')})`); args.push(...pins); }
+    if (filter === 'working') where.push(WORKING);
+    if (filter === 'needs_input') where.push(NEEDS);
+    const rows = await all(`SELECT c.*, ${WORKING} AS is_working, ${NEEDS} AS needs_input FROM chats c WHERE ${where.join(' AND ')} ORDER BY c.updated_at DESC LIMIT ${limit + 1}`, ...args);
+    sendJson(res, 200, { chats: rows.slice(0, limit).map((c) => ({ ...chatView(c), pinned: pins.includes(c.id),
+      state: c.needs_input ? 'needs_input' : c.is_working ? 'working' : null })), has_more: rows.length > limit });
   });
 
   r.post('/api/chats', async (req, res, ctx) => {

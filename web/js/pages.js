@@ -33,7 +33,10 @@ function pinBtn(c) {
   paint();
   return b;
 }
-export async function historyPage({ focusSearch = false } = {}) {
+const STATE_LABEL = { working: 'Working', needs_input: 'Needs your input' };
+const EMPTY = { pinned: 'No pinned sessions. Pin one with the pin button.', working: 'Nothing is running right now.',
+  needs_input: 'Nothing is waiting for you.' };
+export async function historyPage({ focusSearch = false, filter = null } = {}) {
   let view = 'active'; let before = null; let loading = false; let more = true; let token = 0; let lastGroup = null;
   const q = h('input', { class: 'input search', type: 'search', placeholder: 'Search sessions', 'aria-label': 'Search conversations' });
   // Advanced search: when, which model, titles only. Every filter is applied by the server.
@@ -49,7 +52,8 @@ export async function historyPage({ focusSearch = false } = {}) {
   const sentinel = h('div', { class: 'sentinel' });
   const row = (c) => h('div', { class: 'list-item' },
     h('button', { class: 'grow list-open', onclick: () => { if (view !== 'trash') go(`#/c/${c.id}`); }, 'aria-label': `Open ${c.title}` },
-      h('div', { class: 'title' }, c.title, state.chat?.id === c.id ? h('span', { class: 'badge green ml6' }, 'Open') : null), h('div', { class: 'sub' }, `${modelName(c.model_id)} · ${fmtTime(c.updated_at)}`)),
+      h('div', { class: 'title' }, c.state ? h('span', { class: `state-dot ${c.state}`, title: STATE_LABEL[c.state], 'aria-label': STATE_LABEL[c.state] }) : null,
+        c.title, state.chat?.id === c.id ? h('span', { class: 'badge green ml6' }, 'Open') : null), h('div', { class: 'sub' }, `${modelName(c.model_id)} · ${fmtTime(c.updated_at)}`)),
     view === 'trash'
       ? [h('button', { class: 'icon-btn', title: 'Restore', 'aria-label': 'Restore', onclick: async () => { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { restore: true } }); toast('Restored'); refreshRecent(true); reload(); } }, icon('restore')),
         h('button', { class: 'icon-btn', title: 'Delete forever', 'aria-label': 'Delete forever', onclick: async () => { if (await confirmDialog('Delete forever?', 'This permanently deletes the session.', 'Delete', true)) { await api(`/api/chats/${c.id}?purge=1`, { method: 'DELETE' }); reload(); } } }, icon('trash'))]
@@ -62,12 +66,12 @@ export async function historyPage({ focusSearch = false } = {}) {
     if (view === 'tasks') { more = false; loading = false; return renderTasks(list); }
     if (!before) list.replaceChildren(skel());
     try {
-      const r = view === 'pinned'
-        ? { chats: (await api('/api/sidebar')).pinned.filter((c) => !q.value || c.title.toLowerCase().includes(q.value.toLowerCase())), has_more: false }
-        : await api(`/api/chats?view=${view}&limit=30&q=${encodeURIComponent(q.value)}${filterQuery()}${before ? `&before=${before}` : ''}`);
+      // All / Pinned / Working / Needs input are chats the server filters (?filter=); Archived and Trash are views.
+      const srv = ['pinned', 'working', 'needs_input'].includes(view) ? `view=active&filter=${view}` : `view=${view}`;
+      const r = await api(`/api/chats?${srv}&limit=30&q=${encodeURIComponent(q.value)}${filterQuery()}${before ? `&before=${before}` : ''}`);
       if (my !== token) return;
       if (!before) list.replaceChildren();
-      if (!before && !r.chats.length) list.append(h('p', { class: 'muted empty' }, (q.value || filterQuery()) ? 'No sessions match your search.' : view === 'trash' ? 'Trash is empty.' : view === 'archived' ? 'No archived sessions.' : 'No sessions yet — start one from Chat.'));
+      if (!before && !r.chats.length) list.append(h('p', { class: 'muted empty' }, (q.value || filterQuery()) ? 'No sessions match your search.' : view === 'trash' ? 'Trash is empty.' : view === 'archived' ? 'No archived sessions.' : EMPTY[view] || 'No sessions yet — start one from Chat.'));
       for (const c of r.chats) {
         const g = view === 'trash' ? null : dayGroup(c.updated_at);
         if (g && g !== lastGroup) { list.append(h('div', { class: 'date-group' }, g)); lastGroup = g; }
@@ -77,8 +81,10 @@ export async function historyPage({ focusSearch = false } = {}) {
     } catch (e) { list.replaceChildren(errBox(e)); } finally { loading = false; }
   };
   const reload = () => { token++; before = null; more = true; loading = false; lastGroup = null; loadMore(); };
-  // Filter menu (reference: All · Pinned · Working · Archived · Scheduled), one place instead of a row of tabs.
-  const VIEWS = [['active', 'All', 'chat'], ['pinned', 'Pinned', 'pin'], ['tasks', 'Working', 'spark'], ['archived', 'Archived', 'archive'], ['scheduled', 'Scheduled', 'clock'], ['trash', 'Trash', 'trash']];
+  // Filter menu (reference: All · Pinned · Working · Needs input · Archived · Scheduled), one place instead of tabs.
+  // Background tasks (code-agent reviews, GPU jobs) keep their own entry.
+  const VIEWS = [['active', 'All', 'chat'], ['pinned', 'Pinned', 'pin'], ['working', 'Working', 'spark'], ['needs_input', 'Needs input', 'bell'],
+    ['archived', 'Archived', 'archive'], ['scheduled', 'Scheduled', 'clock'], ['tasks', 'Background tasks', 'gauge'], ['trash', 'Trash', 'trash']];
   const filterLabel = h('span', {}, 'All');
   const filterBtn = h('button', { class: 'btn sm filter-btn', type: 'button', 'aria-haspopup': 'menu', onclick: () => sheet('Show', (sh, close) => sh.append(h('div', { class: 'list', role: 'menu' },
     VIEWS.map(([k, label, ic]) => h('button', { class: 'list-item', role: 'menuitemradio', 'aria-checked': String(k === view), onclick: () => {
@@ -87,6 +93,7 @@ export async function historyPage({ focusSearch = false } = {}) {
       view = k; filterLabel.textContent = label; q.placeholder = k === 'trash' ? 'Search trash' : 'Search sessions'; reload();
     } }, icon(ic), h('span', { class: 'grow' }, label), k === view ? icon('check') : null))))) }, icon('filter'), filterLabel);
   tabs.replaceChildren(filterBtn);
+  { const f = VIEWS.find(([k]) => k === filter); if (f && f[0] !== 'scheduled') { view = f[0]; filterLabel.textContent = f[1]; } }
   let t; q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(reload, 250); });
   for (const f of [fDays, fModel, fTitles]) f.addEventListener('change', reload);
   setMain(h('div', { class: 'page' }, pageHead('History', 'Your sessions, background tasks and archive.'), q, filters, tabs, list, sentinel));
