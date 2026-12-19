@@ -665,7 +665,7 @@ export function registerAuthRoutes(r) {
     const { removeUserFiles } = await import('./files.js');
     await removeUserFiles(u.id);
     await tx(async () => {
-      for (const t of ['messages', 'chats', 'memories', 'files', 'projects', 'artifacts', 'code_files', 'code_proposals', 'api_keys', 'model_access', 'usage_events', 'notifications', 'sessions', 'email_tokens', 'api_requests'])
+      for (const t of ['messages', 'chats', 'memories', 'files', 'projects', 'artifacts', 'code_files', 'code_proposals', 'api_keys', 'model_access', 'usage_events', 'notifications', 'sessions', 'email_tokens', 'api_requests', 'widgets'])
         await run(`DELETE FROM ${t} WHERE user_id = ?`, u.id);
       await run("UPDATE users SET email = ?, password_hash = '!', status = 'deleted', supabase_uid = CASE WHEN ? THEN NULL ELSE supabase_uid END, updated_at = ? WHERE id = ?",
         `deleted+${u.id}@approx.invalid`, supabaseDeleted ? 1 : 0, now(), u.id);

@@ -132,7 +132,8 @@ export function settingsHome() {
     label('App'),
     group(tabRow, layoutRow, row({ ic: 'tab', title: 'Always full screen in chats', sub: 'Hides the tab bar in chats. The menu still opens every section.', right: toggle(!!p.full_screen_chats, (v) => savePrefs({ full_screen_chats: v }), 'Always full screen in chats') }),
       row({ ic: 'vibrate', title: 'Haptic feedback', right: toggle(p.haptic !== false, (v) => savePrefs({ haptic: v }), 'Haptic feedback') }),
-      row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' })),
+      row({ ic: 'waveform', title: 'Voice and dictation', href: '#/settings/voice' }),
+      row({ ic: 'layers', title: 'Widgets', sub: 'Live widgets here and on your Android home screen (Beta)', href: '#/widgets' })),
     label('Appearance'),
     group(h('div', { class: 'st-row st-row-col' }, h('span', { class: 'st-ic' }, icon('moon')), h('span', { class: 'st-text' }, h('span', { class: 'st-title' }, 'Color mode'))), tiles, fontRow),
     group(row({ ic: 'logout', title: 'Sign out', danger: true, onclick: signOut }))));

@@ -1171,6 +1171,10 @@ async function migrate(c) {
   // New project sheet (19 Dec 2026): GitHub repositories added as project context (JSON array of "owner/name").
   // Nullable, additive: existing projects and readers are unchanged.
   if (!(await hasColumn(c, 'projects', 'context_repos'))) await c.execute('ALTER TABLE projects ADD COLUMN context_repos TEXT');
+  // Widgets gallery (19 Dec 2026): the person's own widgets (web gallery + Android home-screen widget). New table, additive.
+  await c.execute(`CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, title TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}', position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS widgets_user ON widgets(user_id, position)');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

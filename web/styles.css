@@ -2146,3 +2146,27 @@ a.cx-card.cx-plan { cursor: pointer; }
 .proj-sugg-h { font-size: 13px; font-weight: 650; color: var(--muted); margin: 6px 4px 8px; text-transform: none; }
 .sugg-item { width: 100%; text-align: left; font: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 6px; cursor: pointer; }
 .sugg-item > svg:last-child { width: 16px; height: 16px; color: var(--muted); }
+/* Widgets gallery (Beta) */
+.wg-head { display: flex; align-items: center; gap: 10px; }
+.wg-head h2 { margin: 0; }
+.beta-pill { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--surface-3); color: var(--muted); }
+.wg-h { font-size: 13px; font-weight: 650; color: var(--muted); margin: 20px 2px 10px; }
+.wg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.wg-card { position: relative; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); animation: fadeUp .25s ease both; }
+.wg-open { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 14px; text-align: left; font: inherit; color: var(--text); background: none; border: 0; cursor: pointer; border-radius: 18px; }
+.wg-top { display: flex; align-items: center; gap: 8px; padding-right: 28px; }
+.wg-ic { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-3); flex: none; }
+.wg-ic svg { width: 17px; height: 17px; }
+.wg-name { font-weight: 650; }
+.wg-body { display: flex; align-items: center; gap: 12px; }
+.wg-text { display: flex; flex-direction: column; min-width: 0; }
+.wg-line { font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-sub { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.wg-del { position: absolute; top: 8px; right: 8px; }
+.wg-tpl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 1px dashed var(--line-strong); border-radius: 18px; background: var(--surface-2); font: inherit; color: var(--text); text-align: left; cursor: pointer; transition: transform .15s ease, background .15s ease; }
+.wg-tpl:hover:not(:disabled) { background: var(--surface); transform: translateY(-1px); }
+.wg-tpl:disabled { opacity: .5; cursor: default; }
+.wg-add { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 650; margin-top: 4px; }
+.wg-add svg { width: 14px; height: 14px; }
+.wg-own { display: flex; flex-direction: column; gap: 8px; }
+.wg-own .btn { align-self: flex-start; }

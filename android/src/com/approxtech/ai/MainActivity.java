@@ -457,7 +457,24 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); if (api != null) handleAuthIntent(intent); }
+    protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); if (api != null) handleAuthIntent(intent); if (user != null) handleWidgetIntent(intent); }
+
+    /**
+     * A tap on the home-screen widget (ApproxWidget): approxai://widget?prompt=… opens a new chat with the prompt ready
+     * to send; ?route=#/c/<id> opens that chat; #/ a new chat; #/settings/usage the usage numbers; any other route of
+     * the web app (projects, scheduled) opens in the browser. Only acts once the person is signed in.
+     */
+    void handleWidgetIntent(Intent intent) {
+        Uri d = intent == null ? null : intent.getData();
+        if (d == null || !"approxai".equals(d.getScheme()) || !"widget".equals(d.getHost()) || user == null) return;
+        intent.setData(null);
+        String prompt = d.getQueryParameter("prompt"), route = d.getQueryParameter("route");
+        if (prompt != null && prompt.length() > 0) { showChat(null); if (this.prompt != null) { this.prompt.setText(prompt); this.prompt.setSelection(this.prompt.length()); } return; }
+        if (route == null || route.equals("#/") || route.length() == 0) { showChat(null); return; }
+        if (route.startsWith("#/c/") && route.substring(4).matches("[\\w-]{1,64}")) { showChat(route.substring(4)); return; }
+        if (route.equals("#/settings/usage")) { showChat(null); refreshUsage(); return; }
+        if (route.matches("#/[\\w/-]{1,120}")) openWeb("/" + route);
+    }
 
     LinearLayout vbox() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
     LinearLayout hbox() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); l.setGravity(Gravity.CENTER_VERTICAL); return l; }
@@ -824,6 +841,8 @@ public class MainActivity extends Activity {
             // Settings → Appearance → Start screen.
             String start = st.optString("default_workspace", "home");
             if ("work".equals(start) || "code".equals(start) || "education".equals(start)) workspaceHome(start); else showChat(null);
+            handleWidgetIntent(getIntent());   // opened from the Approx home-screen widget
+            ApproxWidget.requestUpdate(this);  // signed in: the home-screen widget can load this account's widgets
         } catch (RuntimeException e) {
             // A bug while building the first screen must not close the app: show it and keep the session.
             android.util.Log.e("Approx", "could not open the first screen", e);
@@ -852,6 +871,9 @@ public class MainActivity extends Activity {
         user = null;
         chatId = null;
         showLogin();
+        // The home-screen widget stops showing this account once the token is gone (cleared on the store's IO thread).
+        final android.content.Context app = getApplicationContext();
+        ui.postDelayed(new Runnable() { public void run() { ApproxWidget.requestUpdate(app); } }, 1500);
     }
 
     String modelName(String id) {

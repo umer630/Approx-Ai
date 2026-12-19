@@ -37,6 +37,7 @@ const routes = [
   [/^#\/confirm-email/, () => tokenView('confirm')],
   [/^#\/google-mobile/, () => googleMobileView()],
   [/^#\/c\/([\w]+)$/, (m) => shell(() => chatView(m[1]))],
+  [/^#\/widgets$/, () => shell(() => import('./widgetsgallery.js').then((m) => m.widgetsPage()), { composer: false })],
   [/^#\/projects$/, () => shell(() => views.projectsView(), { composer: false })],
   [/^#\/projects\/([\w]+)$/, (m) => shell(() => views.projectView(m[1]), { composer: false })],
   [/^#\/workspace$/, () => shell(() => views.workspaceView(), { composer: false })],
@@ -729,7 +730,7 @@ function shell(renderMain, { composer = true } = {}) {
   return renderMain();
 }
 function pageTitle(route) {
-  return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/code': 'Approx Code',
+  return { '#/history': 'History', '#/work': 'Tasks & activity', '#/w/code': 'Approx Code', '#/w/education': 'Education', '#/w/work': 'Approx Work', '#/scheduled': 'Scheduled', '#/artifacts': 'Artifacts', '#/sessions': 'Sessions', '#/files': 'Files', '#/schedule': 'Schedule', '#/projects': 'Projects', '#/widgets': 'Widgets', '#/code': 'Approx Code',
     '#/workspace': 'Artifacts', '#/research': 'Research', '#/agents': 'Agents', '#/meetings': 'Live Meetings', '#/rooms': 'Voice rooms', '#/docs': 'Approx Doc', '#/messages': 'Messages', '#/library': 'Library', '#/explore': 'Explore', '#/social': 'Social posts', '#/approx-bot': 'Approx Bot' }[route] || (route.startsWith('#/settings') ? 'Settings' : '');
 }
 export function setHeaderTitle(t) {
