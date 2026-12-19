@@ -139,8 +139,8 @@ export async function recipientCount() {
 
 // ------------------------------------------------------------------ events
 /** Creates the event and one delivery row per user (eligible → queued / blocked when no provider; others → skipped). */
-async function createEvent(kind, s, by, { hold = false } = {}) {
-  const id = newId('mev_'); const t = now(); const ready = mailConfigured();
+async function createEvent(kind, s, by, { hold = false, id = newId('mev_') } = {}) {
+  const t = now(); const ready = mailConfigured();
   const synced = await syncVerificationFromSupabase();
   await run(`INSERT INTO maintenance_events (id,kind,message,return_window,updates,created_by,created_at,provider_ready,verification_synced)
     VALUES (?,?,?,?,?,?,?,?,?)`, id, kind, s.message || null, s.return_window || null, kind === 'end' ? s.updates || null : null, by, t, ready ? 1 : 0, synced);
@@ -294,20 +294,37 @@ export async function eventReport(id) {
 // queued or sent (Admin → Maintenance "Notify users by email", unchecked by default). The admin API always passes it
 // explicitly; the default true keeps the emergency switch (incidents.js), which records a held notice, unchanged.
 export async function setMaintenance({ on, message = null, return_window = null, updates = null, hold_notice = false, notify = true }, admin) {
-  const cur = await maintenanceState({ fresh: true });
   const by = `admin:${admin.id}`;
-  let eventId = null;
-  if (on) {
-    const next = { on: true, message, return_window, since: cur.on ? cur.since : now(), by, event_id: cur.on ? cur.event_id : null };
-    if (!cur.on && notify) next.event_id = await createEvent('start', next, by, { hold: hold_notice });
-    await setPlatformSetting(KEY, JSON.stringify(next), admin.id);
-    eventId = cur.on ? null : next.event_id;
-  } else {
-    if (cur.on && notify) eventId = await createEvent('end', { message, updates, return_window: null }, by);
-    await setPlatformSetting(KEY, JSON.stringify({ on: false, ended_at: cur.on ? now() : cur.ended_at || null, by, last_event_id: eventId || cur.last_event_id || null }), admin.id);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const raw = (await one('SELECT value FROM platform_settings WHERE key = ?', KEY))?.value ?? null;
+    let cur = OFF; try { cur = { ...OFF, ...JSON.parse(raw || '{}') }; } catch { cur = OFF; }
+    const transition = cur.on !== !!on;
+    if (!transition) {
+      // Already in the requested state: ON keeps its note / return time up to date; no event in either case.
+      if (on) await setPlatformSetting(KEY, JSON.stringify({ ...cur, message, return_window, by }), admin.id);
+      resetMaintenanceCache();
+      return { state: await maintenanceState({ fresh: true }), event_id: null, changed: false };
+    }
+    // A real transition is claimed with a compare-and-set on the stored state, so concurrent requests (two admins,
+    // a double click, two server instances) cannot both create a notice: only the request whose write lands creates
+    // the event; the others re-read and see no transition left to make.
+    const eventId = notify ? newId('mev_') : null;
+    const next = on
+      ? { on: true, message, return_window, since: now(), by, event_id: eventId }
+      : { on: false, ended_at: now(), by, last_event_id: eventId || cur.last_event_id || null };
+    const t = now();
+    const claimed = raw === null
+      ? await run('INSERT INTO platform_settings (key,value,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(key) DO NOTHING', KEY, JSON.stringify(next), admin.id, t)
+      : await run('UPDATE platform_settings SET value = ?, updated_by = ?, updated_at = ? WHERE key = ? AND value = ?', JSON.stringify(next), admin.id, t, KEY, raw);
+    if (!claimed.changes) continue;   // another request changed the state first; look again
+    if (eventId) {
+      if (on) await createEvent('start', next, by, { hold: hold_notice, id: eventId });
+      else await createEvent('end', { message, updates, return_window: null }, by, { id: eventId });
+    }
+    resetMaintenanceCache();
+    return { state: await maintenanceState({ fresh: true }), event_id: eventId, changed: true };
   }
-  resetMaintenanceCache();
-  return { state: await maintenanceState({ fresh: true }), event_id: eventId, changed: cur.on !== !!on };
+  throw new HttpError(409, 'maintenance_busy', 'Maintenance Mode is being changed by another request. Reload and try again.');
 }
 
 /** A single test message to one address chosen by the admin; returns the provider's exact answer. */
