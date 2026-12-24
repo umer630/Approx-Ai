@@ -3,7 +3,7 @@
 // Pages render instantly from cache (stale-while-revalidate) and show skeletons only on the first load.
 import { api, cached, invalidate } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes, connectorErrorText } from './ui.js';
-import { state, go, setMain, newChat, refreshRecent, applyTheme, applyTextSize, openPermissions, signOutLocal, setHeaderTitle, setHeaderBack } from './app.js';
+import { state, go, setMain, newChat, refreshRecent, applyTheme, applyTextSize, applyPrefs, openPermissions, signOutLocal, setHeaderTitle, setHeaderBack } from './app.js';
 import { settingsHome as settingsHomeX, SETTINGS_X } from './settingsx.js';
 import { SETTINGS } from './views.js';
 
@@ -465,6 +465,10 @@ const PAGES = {
     b.append(opt('light', 'Light', 'Green and white (default)'), opt('dark', 'Dark', 'Dark background'), opt('system', 'System', 'Follow your device setting'),
       h('h2', { class: 'section' }, 'Text size'),
       choice('Text size', state.settings?.text_size || 'medium', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], async (v) => { await patch({ text_size: v }); applyTextSize(v); }),
+      h('h2', { class: 'section' }, 'Seasonal'),
+      sw('Winter snowfall', 'Gentle snow behind the chat in December. Turns off by itself when you prefer reduced motion.', state.settings?.prefs?.winter_effects !== false, async (v) => {
+        const r = await api('/api/settings', { method: 'PATCH', body: { prefs: { winter_effects: v } } }); state.settings = { ...state.settings, ...r.settings }; invalidate('/api/settings'); applyPrefs(state.settings.prefs);
+      }),
       h('h2', { class: 'section' }, 'Start screen'),
       choice('Open Approx in', state.settings?.default_workspace || 'home', [['home', 'Home (chat)'], ['work', 'Approx Work'], ['code', 'Approx Code'], ['education', 'Approx Education']], (v) => patch({ default_workspace: v })));
   },

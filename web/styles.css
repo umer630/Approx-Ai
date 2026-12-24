@@ -2234,3 +2234,19 @@ a.cx-card.cx-plan { cursor: pointer; }
 .hand-badge.s-pending { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .hand-badge.s-answered { color: var(--on-green); background: var(--green); border-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .q-card.open, .hand-panel { animation: none; } .q-opt-btn, .q-tick, .q-num { transition: none; } }
+
+/* ---- December winter atmosphere (web/js/winter.js) ---------------------------------------------------------------- */
+/* Snow is drawn on one canvas behind the chat; it never takes pointer input. Frost is a soft icy glow on the edges. */
+.workspace { position: relative; }
+.winter .workspace { isolation: isolate; }   /* the snow canvas (z-index -1) stays behind every message, above the page */
+.winter-snow, .winter-pile { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.winter-snow { z-index: -1; }
+.winter-pile { z-index: 3; }   /* only the thin snow line on the message box's top edge is drawn here */
+.winter .workspace::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  box-shadow: inset 0 18px 22px -18px rgba(150, 190, 220, .55), inset 14px 0 18px -16px rgba(170, 205, 230, .45), inset -14px 0 18px -16px rgba(170, 205, 230, .45); }
+.winter .topbar { border-bottom-color: color-mix(in srgb, #9cc3df 45%, var(--line));
+  background-image: radial-gradient(circle at 8% -40%, rgba(214, 233, 246, .9), transparent 45%), radial-gradient(circle at 92% -40%, rgba(214, 233, 246, .9), transparent 45%); }
+.winter .composer { border-color: color-mix(in srgb, #9cc3df 50%, var(--line-strong)); }
+:root[data-theme="dark"].winter .workspace::after { box-shadow: inset 0 18px 24px -18px rgba(190, 220, 255, .28), inset 14px 0 18px -16px rgba(190, 220, 255, .2), inset -14px 0 18px -16px rgba(190, 220, 255, .2); }
+:root[data-theme="dark"].winter .topbar { background-image: radial-gradient(circle at 8% -40%, rgba(170, 200, 240, .22), transparent 45%), radial-gradient(circle at 92% -40%, rgba(170, 200, 240, .22), transparent 45%); }
+@media (prefers-reduced-motion: reduce) { .winter-snow, .winter-pile { display: none; } }

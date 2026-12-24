@@ -19,6 +19,7 @@ import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } fr
 import { approxBotPage, maybeShowBotLaunch, botNavLink } from './approxbot.js';
 import { socialPage } from './social.js';
 import { openVoiceMode } from './voicemode.js';
+import { applyWinter } from './winter.js';
 import { questionCard, handBadge, handRaisePanel, answerLabel, HAND_PREFIX } from './questions.js';
 
 export const state = {
@@ -216,6 +217,7 @@ export function applyPrefs(p = {}) {
   d.fontStyle = p.font_style === 'system' ? 'system' : 'default';
   d.codeSize = p.code_text_size || 'medium'; d.codeFont = p.code_font || 'system'; d.transcriptFont = p.transcript_font || 'default';
   d.codeWrap = p.code_wrap ? '1' : '0'; d.diffSigns = p.diff_signs ? '1' : '0';
+  applyWinter(p);   // December snowfall (Settings → Appearance → Winter snowfall)
 }
 // Haptic feedback (Settings → App): a short vibration on every tap of a control, where the device supports it.
 document.addEventListener('pointerdown', (e) => {
@@ -666,6 +668,7 @@ function buildShell() {
   tabbarEl = h('nav', { class: 'tabbar', 'aria-label': 'Main' }, TABS.map(([href, ic, label]) =>
     h('a', { href, class: 'tab', 'data-tab': href, 'aria-label': label, title: label, onclick: href === '#/' ? () => { if (location.hash.startsWith('#/c/')) newChat(); } : undefined }, icon(ic), h('span', {}, label))));
   shellEl = h('div', { class: 'shell' }, drawerEl, scrim, h('div', { class: 'workspace' }, top, mainEl, composerEl, tabbarEl));
+  requestAnimationFrame(() => applyWinter(state.settings?.prefs));
   app.replaceChildren(shellEl);
   refreshRecent();
   refreshUnread();
