@@ -2170,3 +2170,67 @@ a.cx-card.cx-plan { cursor: pointer; }
 .wg-add svg { width: 14px; height: 14px; }
 .wg-own { display: flex; flex-direction: column; gap: 8px; }
 .wg-own .btn { align-self: flex-start; }
+
+/* ---- Interactive question cards & Hand Raise (Dec 2026) ---------------------------------------------------------- */
+/* The card is part of the conversation (never an overlay): it slides up under the reply that asks it, scrolls with the
+   chat, and leaves the composer free. */
+.msg.q-msg { padding-top: 0; }
+.q-card { max-width: 620px; border: 1px solid color-mix(in srgb, var(--green) 35%, var(--line)); border-radius: 20px; background: var(--surface);
+  box-shadow: 0 1px 2px rgba(19, 32, 26, .05), 0 10px 28px color-mix(in srgb, var(--green) 14%, transparent); padding: 14px 14px 12px; }
+.q-card.open { animation: q-up .42s var(--ease) both; }
+@keyframes q-up { from { opacity: 0; transform: translateY(22px) scale(.985); } to { opacity: 1; transform: none; } }
+.q-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.q-ic { width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; background: var(--green-soft); color: var(--green); flex: none; }
+.q-ic svg { width: 16px; height: 16px; }
+.q-kicker { font-size: 12.5px; font-weight: 600; color: var(--green); letter-spacing: .01em; }
+.q-opt { margin-left: auto; font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.q-title { font-size: 16px; font-weight: 600; line-height: 1.4; margin: 2px 2px 10px; color: var(--text); }
+.q-opts { display: grid; gap: 7px; }
+.q-opt-btn { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; font-size: 15px; color: var(--text);
+  background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; cursor: pointer; min-height: 46px;
+  transition: border-color .18s var(--ease), background-color .18s var(--ease), transform .12s var(--ease); }
+.q-opt-btn:hover { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); }
+.q-opt-btn:active { transform: scale(.99); }
+.q-opt-btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.q-num { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; font-size: 12.5px; font-weight: 700; flex: none;
+  background: var(--surface-2, #f1f5f3); color: var(--muted); transition: background-color .18s, color .18s; }
+.q-num svg { width: 14px; height: 14px; }
+.q-opt-text { flex: 1 1 auto; min-width: 0; }
+.q-tick { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--on-green); background: var(--green);
+  opacity: 0; transform: scale(.6); transition: opacity .18s var(--ease), transform .22s var(--ease); }
+.q-tick svg { width: 14px; height: 14px; stroke-width: 2.6; }
+.q-opt-btn[aria-checked="true"] { border-color: var(--green); background: var(--green-soft); }
+.q-opt-btn[aria-checked="true"] .q-num { background: var(--green); color: var(--on-green); }
+.q-opt-btn[aria-checked="true"] .q-tick { opacity: 1; transform: none; }
+.q-own-box { margin-top: 8px; width: 100%; min-height: 64px; border-radius: 14px; }
+.q-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.q-continue { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding-inline: 18px; }
+.q-continue svg { width: 16px; height: 16px; }
+.q-skip { border-radius: 999px; }
+.q-card.sent { opacity: .7; }
+.q-card.closed { padding: 10px 12px; box-shadow: none; background: color-mix(in srgb, var(--green-soft) 55%, var(--surface)); }
+.q-card.closed .q-title { font-size: 14.5px; margin-bottom: 6px; }
+.q-summary { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.q-summary svg { width: 16px; height: 16px; color: var(--green); flex: none; }
+@media (max-width: 640px) {
+  .q-card { max-width: none; border-radius: 18px; padding: 12px; }
+  .q-opt-btn { font-size: 15px; padding: 11px 12px; }
+  .q-foot { position: sticky; bottom: 0; background: var(--surface); padding-top: 8px; }
+  .q-continue { flex: 1 1 auto; justify-content: center; }
+}
+
+.round.hand-btn svg { width: 19px; height: 19px; }
+.round.hand-btn:hover { color: var(--green); }
+.hand-panel { margin: 0 auto 8px; max-width: 760px; border: 1px solid color-mix(in srgb, var(--green) 35%, var(--line)); background: var(--surface);
+  border-radius: 18px; padding: 12px; box-shadow: var(--shadow-lg); animation: q-up .32s var(--ease) both; }
+.hand-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.hand-panel textarea { width: 100%; margin-top: 8px; border-radius: 12px; }
+.hand-panel .btn { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; }
+.hand-panel .btn svg { width: 16px; height: 16px; }
+.hand-badge { display: inline-flex; align-items: center; gap: 5px; align-self: flex-end; font-size: 12px; font-weight: 600; border-radius: 999px;
+  padding: 3px 10px 3px 7px; margin-bottom: 4px; border: 1px solid var(--line); color: var(--muted); background: var(--surface); }
+.hand-badge svg { width: 14px; height: 14px; }
+.hand-badge.s-raised { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, var(--line)); }
+.hand-badge.s-pending { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+.hand-badge.s-answered { color: var(--on-green); background: var(--green); border-color: transparent; }
+@media (prefers-reduced-motion: reduce) { .q-card.open, .hand-panel { animation: none; } .q-opt-btn, .q-tick, .q-num { transition: none; } }

@@ -1175,6 +1175,12 @@ async function migrate(c) {
   await c.execute(`CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, title TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}', position INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)`);
   await c.execute('CREATE INDEX IF NOT EXISTS widgets_user ON widgets(user_id, position)');
+  // Interactive questions & Hand Raise (Dec 2026): AI clarifying questions and the person's raised questions. New table, additive.
+  await c.execute(`CREATE TABLE IF NOT EXISTS chat_questions (id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('ai','hand')), message_id TEXT,
+    question TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]', multi INTEGER NOT NULL DEFAULT 0, optional INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL, answer TEXT, answer_message_id TEXT, created_at INTEGER NOT NULL, answered_at INTEGER)`);
+  await c.execute('CREATE INDEX IF NOT EXISTS chat_questions_chat ON chat_questions(chat_id, created_at)');
 }
 
 // The `models` table is seeded and kept in sync from the catalog file (name, tier, description…);

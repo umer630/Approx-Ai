@@ -25,6 +25,7 @@ import { activity, bridge, normalizeUsage, providerLabel } from '../activity.js'
 import { describeTask } from '../taskcontext.js';
 import { agentSystem, logAction } from '../agents.js';
 import { running } from './agents.js';
+import { QUESTION_PROTOCOL, extractQuestion, answerText, readAnswer, questionView } from '../questions.js';
 
 async function ownChat(userId, id) {
   const c = await one('SELECT * FROM chats WHERE id = ? AND user_id = ?', id, userId);
@@ -169,7 +170,8 @@ export function registerChatRoutes(r) {
     const msgs = await all(`SELECT m.*, f.rating fb_rating, f.reported fb_reported FROM messages m
       LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = m.user_id
       WHERE m.chat_id = ? AND m.user_id = ? AND m.status NOT LIKE 'replaced:%' ORDER BY m.created_at`, c.id, u.id);
-    sendJson(res, 200, { chat: chatView(c), messages: msgs.map(msgView) });
+    const qs = await all('SELECT * FROM chat_questions WHERE chat_id = ? AND user_id = ? ORDER BY created_at', c.id, u.id);
+    sendJson(res, 200, { chat: chatView(c), messages: msgs.map(msgView), questions: qs.map(questionView) });
   });
 
   // Feedback on an assistant reply: 👍 / 👎 (rating up|down|null to clear) and/or report with a reason.
@@ -254,8 +256,60 @@ export function registerChatRoutes(r) {
     const c = await ownChat(u.id, p.id);
     if (c.deleted_at) throw bad('Chat is in trash; restore it first');
     const b = await readJson(req, 512 * 1024);
+    const t0q = now();
     await streamTurn({ req, res, ctx, user: u, chat: c, text: b.content, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: b.attachments || [],
-      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, timezone: validTz(b.timezone), wsCards: b.ws_cards === true, tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+      approvalId: typeof b.approval_id === 'string' ? b.approval_id : null, timezone: validTz(b.timezone), wsCards: b.ws_cards === true, askCards: b.ask_cards === true,
+      // A message typed in the composer while an AI question card is open answers it in free form: the card closes.
+      hooks: { done: () => run("UPDATE chat_questions SET status = 'dismissed', answered_at = ? WHERE chat_id = ? AND user_id = ? AND kind = 'ai' AND status = 'pending' AND created_at < ?", now(), c.id, u.id, t0q) },
+      tool: b.tool === undefined || b.tool === null ? null : oneOf(b.tool, 'tool', ['research', 'image', 'video', 'chat']) });
+  });
+
+  // Interactive question card: the person's answer (options, own words, or Skip) goes back to the model as the next user
+  // message, and the model continues. The status flips once (pending → answered/skipped), so a double tap cannot answer twice.
+  r.post('/api/chats/:id/questions/:qid/answer', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    await rateLimit(`chat-burst:${u.id}`, 20, 60_000);
+    const c = await ownChat(u.id, p.id);
+    if (c.deleted_at) throw bad('Chat is in trash; restore it first');
+    const row = await one("SELECT * FROM chat_questions WHERE id = ? AND chat_id = ? AND user_id = ? AND kind = 'ai'", p.qid, c.id, u.id);
+    if (!row) throw notFound('Question not found');
+    const q = questionView(row);
+    if (q.status !== 'pending') throw new HttpError(409, 'question_closed', 'This question was already answered.');
+    const b = await readJson(req, 64 * 1024);
+    const ans = readAnswer(q, b);
+    const status = ans.skip ? 'skipped' : 'answered';
+    const claim = await run("UPDATE chat_questions SET status = ?, answer = ?, answered_at = ? WHERE id = ? AND status = 'pending'", status, JSON.stringify(ans), now(), q.id);
+    if (!claim.changes) throw new HttpError(409, 'question_closed', 'This question was already answered.');
+    await streamTurn({ req, res, ctx, user: u, chat: c, text: answerText(q, ans), model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: [],
+      timezone: validTz(b.timezone), wsCards: false, askCards: true,
+      hooks: {
+        start: (mid) => run('UPDATE chat_questions SET answer_message_id = ? WHERE id = ?', mid, q.id),
+        // No reply started: the question opens again, so the person can answer it once more.
+        failed: (streamed) => streamed ? null : run("UPDATE chat_questions SET status = 'pending', answer = NULL, answered_at = NULL, answer_message_id = NULL WHERE id = ?", q.id),
+      } });
+  });
+
+  // Hand Raise: the person raises a question; it is stored with a status (raised → answered; pending if the answer broke off).
+  r.post('/api/chats/:id/hand-raise', async (req, res, ctx, p) => {
+    const u = requireUser(ctx);
+    requireVerified(u);
+    await rateLimit(`chat-burst:${u.id}`, 20, 60_000);
+    const c = await ownChat(u.id, p.id);
+    if (c.deleted_at) throw bad('Chat is in trash; restore it first');
+    const b = await readJson(req, 64 * 1024);
+    const question = typeof b.question === 'string' ? b.question.trim() : '';
+    if (question.length < 2) throw bad('Write your question first');
+    if (question.length > 4000) throw bad('Question is too long (max 4,000 characters)');
+    const qid = newId('q_');
+    await streamTurn({ req, res, ctx, user: u, chat: c, text: `[Hand raised] ${question}`, model: b.model ?? c.model_id, mode: b.mode ?? c.mode, attachments: [],
+      timezone: validTz(b.timezone), wsCards: false, askCards: b.ask_cards === true,
+      hooks: {
+        start: (mid) => run("INSERT INTO chat_questions (id,chat_id,user_id,kind,message_id,question,status,created_at) VALUES (?,?,?,'hand',?,?,'raised',?)", qid, c.id, u.id, mid, question, now()),
+        done: (aid) => run("UPDATE chat_questions SET status = 'answered', answer_message_id = ?, answered_at = ? WHERE id = ?", aid, now(), qid),
+        // No reply at all: the message was rolled back, so the raised question goes too (the app offers Retry).
+        failed: (streamed) => streamed ? run("UPDATE chat_questions SET status = 'pending' WHERE id = ?", qid) : run('DELETE FROM chat_questions WHERE id = ?', qid),
+      } });
   });
 
   // Regenerate the last assistant reply.
@@ -312,7 +366,7 @@ async function replaceFrom(chatId, userId, fromCreatedAt) {
 
 /** A time zone the client reported (Intl / Java id), only when the runtime knows it. */
 function validTz(z) { if (typeof z !== 'string' || z.length > 64) return null; try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch { return null; } }
-async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null, timezone = null, wsCards = false }) {
+async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attachments, tool = null, approvalId = null, replace = null, timezone = null, wsCards = false, askCards = false, hooks = null }) {
   const t0 = now();
   const userMsgId = newId('msg_');
   const asstId = newId('msg_');
@@ -346,6 +400,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
   await run("INSERT INTO messages (id,chat_id,user_id,role,content,attachments,status,created_at) VALUES (?,?,?,?,?,?,'pending',?)",
     userMsgId, chat.id, user.id, 'user', text, '[]', t0);
   await run('UPDATE chats SET updated_at = ? WHERE id = ?', t0, chat.id);
+  await hooks?.start?.(userMsgId);
   let streamed = '';
   // Progress events (status / source / tool / image) are sent the moment the server starts each real step.
   // Activity events never open the stream themselves (errors before the first real event stay plain JSON); they are
@@ -430,9 +485,11 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       if (cmd) emit('status', { stage: 'command', label: `Running /${cmd.name} from ${cmd.plugin}` });
       const cmdSystem = cmd ? `The person ran the plugin command /${cmd.name} (from the plugin "${cmd.plugin}"). Follow these command instructions for this answer only:\n${cmd.prompt}${cmd.input ? '' : '\n(The person gave no extra input.)'}` : '';
       result = await complete({ signal: abort.signal, user, chat, text, requestedModel: model, requestedMode: mode, attachments, source: 'chat', requestId: ctx.requestId,
-        systemExtra: [agent ? agentSystem(agent) : '', cmdSystem, tools.context || '', wsNote].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
+        systemExtra: [agent ? agentSystem(agent) : '', cmdSystem, tools.context || '', wsNote, askCards && !agent ? QUESTION_PROTOCOL : ''].filter(Boolean).join('\n\n') || undefined, onRoute, onDelta,
         onSkills: (sk) => { if (sk.loaded.length) emit('status', { stage: 'skills', label: `Using skill${sk.loaded.length > 1 ? 's' : ''}: ${sk.loaded.join(', ')}`, skills: sk.loaded }); }, skipMemoryCapture: !!chat.temporary || !!agent });   // temporary chats and agents never write memory
       if (tools.calls.length) result.tool_calls = tools.calls.map(({ connector, tool: tl, ok }) => ({ connector, tool: tl, ok }));
+      // Interactive question card: the block is taken out of the saved reply and stored as its own record.
+      if (askCards && !agent && !result.refused) { const x = extractQuestion(result.text); result.text = x.text; result.question = x.question; }
     }
     const t = now();
     await run("UPDATE messages SET attachments = ?, status = 'complete' WHERE id = ?", JSON.stringify(result.attachments || []), userMsgId);
@@ -448,12 +505,21 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
       asstId, chat.id, user.id, 'assistant', result.text, JSON.stringify(asstAttachments), r2?.model?.id || null, r2?.version || null, r2?.mode || null, r2?.reason || null,
       result.refused ? 'refused' : 'complete', tokenUsage?.input_tokens || 0, tokenUsage?.output_tokens || 0,
       JSON.stringify(tokenUsage || { unavailable: true, model: r2?.model?.name || null, provider: r2?.model ? providerLabel(r2.model) : null, duration_ms: Date.now() - turnStart }), Math.max(t, t0 + 1));
+    let question = null;
+    if (result.question) {
+      const qid = newId('q_');
+      await run("INSERT INTO chat_questions (id,chat_id,user_id,kind,message_id,question,options,multi,optional,status,created_at) VALUES (?,?,?,'ai',?,?,?,?,?,'pending',?)",
+        qid, chat.id, user.id, asstId, result.question.question, JSON.stringify(result.question.options), result.question.multi ? 1 : 0, result.question.optional ? 1 : 0, now());
+      question = questionView(await one('SELECT * FROM chat_questions WHERE id = ?', qid));
+      emit('question', question);
+    }
+    await hooks?.done?.(asstId);
     if (agent) await logAction(agent.id, user.id, 'chat.task', { chat_id: chat.id, message_id: asstId, kind, tokens: tokenUsage?.total_tokens ?? null });
     const title = chat.title === 'New chat' ? text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'New chat' : chat.title;
     await run('UPDATE chats SET updated_at = ?, title = ?, model_id = COALESCE(?, model_id), mode = COALESCE(?, mode) WHERE id = ?', t, title, r2?.model?.id || null, r2?.mode || null, chat.id);
     if (replace) await replace.commit();
     emit('done', { user_message_id: userMsgId, message_id: asstId, title, refused: result.refused, memory_saved: result.memorySaved, usage: await usageSummary(user),
-      kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [], task_id: asstId,
+      kind, content: result.text, attachments: asstAttachments, tool_calls: result.tool_calls || [], task_id: asstId, question,
       token_usage: tokenUsage, token_usage_status: tokenUsage ? 'reported' : 'unavailable' });
     sse.end();
     // After the answer is sent: summarise older turns that no longer fit the context budget (real model call, counted in usage).
@@ -462,6 +528,7 @@ async function streamTurn({ req, res, ctx, user, chat, text, model, mode, attach
     }
   } catch (e) {
     if (!streamed) await run('DELETE FROM messages WHERE id = ?', userMsgId).catch(() => {});   // no answer started → roll the question back
+    try { await hooks?.failed?.(!!streamed); } catch { /* best effort */ }
     if (replace) await (streamed ? replace.commit() : replace.rollback()).catch(() => {});   // edit/regenerate: keep the old turn unless a new answer started
     if (!sse) throw e;   // nothing sent yet → normal JSON error response
     if (streamed) {

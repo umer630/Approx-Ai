@@ -19,6 +19,7 @@ import { newDrawer, libraryPage, explorePage, layoutTour, openMoveToSection } fr
 import { approxBotPage, maybeShowBotLaunch, botNavLink } from './approxbot.js';
 import { socialPage } from './social.js';
 import { openVoiceMode } from './voicemode.js';
+import { questionCard, handBadge, handRaisePanel, answerLabel, HAND_PREFIX } from './questions.js';
 
 export const state = {
   user: null, models: [], modes: ['low', 'medium', 'high'], modeDetails: [], defaultMode: 'medium', usage: null, settings: null,
@@ -895,7 +896,7 @@ function modelBadge(m) {
 // ---------------- chat ----------------
 export function newChat() {
   leaveTemporary();
-  state.chat = null; state.messages = []; state.attachments = []; state.projectId = null; state.temporary = false; state.pendingChat = null; go('#/');
+  state.chat = null; state.messages = []; state.questions = []; state.attachments = []; state.projectId = null; state.temporary = false; state.pendingChat = null; go('#/');
 }
 /** A temporary chat is deleted as soon as the person leaves it (the server also purges any left over after 24 h). */
 function leaveTemporary(nextId = null) {
@@ -909,9 +910,9 @@ async function chatView(id) {
     leaveTemporary(id);
     try {
       const r = await api(`/api/chats/${id}`);
-      state.chat = r.chat; state.messages = r.messages; state.mode = r.chat.mode; state.projectId = r.chat.project_id; await loadChatSessionKind(r.chat);
+      state.chat = r.chat; state.messages = r.messages; state.questions = r.questions || []; state.mode = r.chat.mode; state.projectId = r.chat.project_id; await loadChatSessionKind(r.chat);
     } catch (e) { toast(e.message); return go('#/'); }
-  } else if (!state.chat || state.chat.id) { state.chat = null; state.messages = []; }
+  } else if (!state.chat || state.chat.id) { state.chat = null; state.messages = []; state.questions = []; }
   setHeaderTitle(state.chat?.title || 'New chat');
   chatHeaderActions();
   for (const a of document.querySelectorAll('.recent-item')) a.classList.toggle('active', a.getAttribute('href') === `#/c/${state.chat?.id}`);
@@ -926,7 +927,7 @@ function mountTasks(chatId) {
 }
 async function refreshAfterTask(chatId) {
   if (state.chat?.id !== chatId) return;
-  try { const r = await api(`/api/chats/${chatId}`); state.messages = r.messages; renderMessages(); mountTasks(chatId); } catch { /* keep what is shown */ }
+  try { const r = await api(`/api/chats/${chatId}`); state.messages = r.messages; state.questions = r.questions || []; renderMessages(); mountTasks(chatId); } catch { /* keep what is shown */ }
 }
 function startTask(c) {
   chattasks.assignTaskSheet(c, (task) => {
@@ -1084,7 +1085,11 @@ function renderMessages() {
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }
   }
-  for (const m of state.messages) list.append(messageEl(m));
+  for (const m of state.messages) {
+    list.append(messageEl(m));
+    const q = m.id && (state.questions || []).find((x) => x.kind === 'ai' && x.message_id === m.id);
+    if (q) list.append(questionArticle(q));
+  }
   // A thread of a Work / Code / Education session: one tap back to its session (threads, tasks, files, tools).
   if (state.chat?.session_id) list.prepend(h('a', { class: 'session-crumb', href: `#/s/${state.chat.session_id}` }, icon('back'), 'Session · threads, tasks & files'));
   setMain(list);
@@ -1293,7 +1298,8 @@ let renderComposerTool = null;
 function messageEl(m) {
   const isUser = m.role === 'user';
   const bubble = h('div', { class: `bubble ${isUser ? '' : 'md'}` });
-  if (isUser) { bubble.textContent = m.content; if (/[؀-ۿ]/.test(m.content)) bubble.setAttribute('dir', 'rtl'); }
+  const hand = isUser && m.content.startsWith(HAND_PREFIX);
+  if (isUser) { bubble.textContent = hand ? m.content.slice(HAND_PREFIX.length) : m.content; if (/[؀-ۿ]/.test(m.content)) bubble.setAttribute('dir', 'rtl'); }
   else bubble.innerHTML = markdown(m.content);
   bubble.addEventListener('click', (e) => { const b = e.target.closest('[data-copy-code]'); if (b) { navigator.clipboard.writeText(b.closest('pre').querySelector('code').textContent); toast('Code copied'); } });
   const nonImg = (m.attachments || []).filter((a) => !(a.kind === 'image' && a.id) && !(a.kind === 'video' && a.id) && a.kind !== 'video_job' && a.kind !== 'image_job');
@@ -1319,7 +1325,8 @@ function messageEl(m) {
   const meta = h('div', { class: 'meta' }, actions,
     !isUser && m.model_id ? h('span', { class: 'tag', title: m.route_reason || '' }, `${state.models.find((x) => x.id === m.model_id)?.name || m.model_id} · ${modeLabel(m.mode)}`) : null,
     m.created_at ? h('span', {}, fmtTime(m.created_at)) : null);
-  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''}`, 'data-id': m.id || '' }, isUser ? figs : activitySummary(m.activity), atts, bubble, isUser ? null : figs, meta, isUser ? null : agents.savedActivity(m));
+  const handRow = hand ? (state.questions || []).find((x) => x.kind === 'hand' && x.message_id === m.id) : null;
+  return h('article', { class: `msg ${m.role} ${m.status === 'error' ? 'error' : ''} ${hand ? 'hand-raised' : ''}`, 'data-id': m.id || '' }, hand ? handBadge(m.handStatus || handRow?.status || 'raised') : null, isUser ? figs : activitySummary(m.activity), atts, bubble, isUser ? null : figs, meta, isUser ? null : agents.savedActivity(m));
 }
 
 // 👍 / 👎 / Report on an assistant reply (stored per message; tapping the active rating clears it).
@@ -1424,11 +1431,15 @@ function renderComposer() {
   renderComposerTool = setTool;
   const plus = h('button', { class: 'round plus', 'aria-label': 'Add files and tools', onclick: () => openPlusMenu(renderChips, ta, setTool) }, icon('plus'));
   const mic = micButton(ta, sync);
+  const hand = h('button', { class: 'round hand-btn', type: 'button', 'aria-label': 'Raise hand', title: 'Raise hand — ask a question', onclick: () => {
+    if (document.querySelector('.hand-panel')) { document.querySelector('.hand-panel').remove(); return; }
+    handRaisePanel(composerEl, (q) => { if (state.streaming) { toast('Wait for this reply to finish, then raise your hand'); return; } raiseHand(q); });
+  } }, icon('hand'));
   // Model selector inside the composer (reference screen 1): the current model and mode; opens the model sheet.
   const modelPill = h('button', { class: 'composer-model', id: 'composer-model', type: 'button', 'aria-label': 'Choose model and effort', onclick: () => openModelPicker() },
     h('span', { class: 'cm-label' }), icon('chevron'));
   composerEl.replaceChildren(h('div', { class: 'composer' }, chips, toolChip, ta,
-    h('div', { class: 'composer-row' }, plus, modelPill, h('span', { class: 'composer-gap' }), mic, send)),
+    h('div', { class: 'composer-row' }, plus, modelPill, h('span', { class: 'composer-gap' }), hand, mic, send)),
   h('div', { class: 'composer-note' }, usageNote()));
   updateIndicator();
   sync();
@@ -1825,20 +1836,37 @@ function usageNote() {
   return 'Approx AI is not a human. Please double-check important answers.';
 }
 
-async function sendMessage(text, sendBtn, { approvalId } = {}) {
+/** An AI question card in the conversation; Continue / Skip sends the answer through sendMessage. */
+function questionArticle(q) {
+  const card = questionCard(q, { busy: () => !!state.streaming, onSubmit: (a) => {
+    const live = (state.questions || []).find((x) => x.id === q.id); if (live) { live.status = a.skip ? 'skipped' : 'answered'; live.answer = a; }
+    sendMessage(answerLabel(q, a), document.querySelector('.round.send'), { endpoint: `/api/chats/${q.chat_id}/questions/${q.id}/answer`, body: a, question: q });
+  } });
+  const el = h('article', { class: 'msg assistant q-msg' }, card);
+  return el;
+}
+function redrawQuestion(q) { document.querySelector(`.q-card[data-qid="${q.id}"]`)?.closest('article')?.replaceWith(questionArticle(q)); }
+/** Raise a question from the composer: shown at once with its status, answered by the model. */
+function raiseHand(question) {
+  sendMessage(HAND_PREFIX + question, document.querySelector('.round.send'), { endpoint: '/hand-raise', body: { question, ask_cards: true }, hand: true });
+}
+
+async function sendMessage(text, sendBtn, opts = {}) {
+  const { approvalId } = opts;
   // The message and the "responding" indicator appear at once; a new chat is created while they are on screen
   // (before: the message only appeared after the chat-creation round trip — seconds on a cold start).
   const creating = state.chat ? null : api('/api/chats', { method: 'POST', body: { model: state.model, mode: state.mode, project_id: state.projectId || undefined, ...(state.temporary ? { temporary: true } : {}) } });
   const attachments = state.attachments; state.attachments = [];
   document.getElementById('att-chips')?.replaceChildren();
-  const userMsg = { role: 'user', content: text, attachments, created_at: Date.now() };
+  const userMsg = { role: 'user', content: text, attachments, created_at: Date.now(), ...(opts.hand ? { handStatus: 'raised' } : {}) };
   state.messages.push(userMsg);
   const list = document.getElementById('messages');
   // The empty-chat layout centres its content (welcome greeting). Leave it before the first message is added, or the
   // whole conversation — user bubble, actions and the answer — stays centred in the middle of the screen.
   list.querySelector('.welcome')?.remove();
   list.classList.remove('empty');
-  list.append(messageEl(userMsg));
+  const userEl = messageEl(userMsg);
+  list.append(userEl);
   const tool = state.tool || null;
   if (tool === 'image' || tool === 'video') { state.tool = null; document.querySelector('.tool-chips')?.replaceChildren(); const p = document.getElementById('prompt'); if (p) { p.placeholder = 'Type a message'; p.dataset.ph = p.placeholder; } }
   // Immediate feedback: the request is on its way. The activity line then follows the server's real progress events.
@@ -1871,10 +1899,15 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
   let idle;
   const touch = () => { clearTimeout(idle); idle = setTimeout(() => { stalled = true; ctrl.abort(); }, 75_000); };
   touch();
-  const paint = () => { pending = false; body.innerHTML = markdown(acc); scrollDown(); };
+  // A question block at the end of a reply becomes a card: never shown as raw text while it streams.
+  const paint = () => { pending = false; body.innerHTML = markdown(acc.replace(/<approx-question>[\s\S]*$/, '').replace(/<approx-q[\w-]*$/, '')); scrollDown(); };
   let imgFig = null;
   try {
-    await stream(`/api/chats/${state.chat.id}/messages`, { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}), ...(approvalId ? { approval_id: approvalId } : {}), ws_cards: true, timezone: localTz() }, {
+    const url = !opts.endpoint ? `/api/chats/${state.chat.id}/messages` : opts.endpoint.startsWith('/api/') ? opts.endpoint : `/api/chats/${state.chat.id}${opts.endpoint}`;
+    const payload = opts.endpoint ? { ...opts.body, model: state.model, mode: state.mode, timezone: localTz() }
+      : { content: text, model: state.model, mode: state.mode, attachments: attachments.map((a) => a.id), ...(tool ? { tool } : {}), ...(approvalId ? { approval_id: approvalId } : {}), ws_cards: true, ask_cards: true, timezone: localTz() };
+    await stream(url, payload, {
+      question: (q) => { touch(); state.questions = [...(state.questions || []).filter((x) => x.id !== q.id), q]; },
       route: (r) => { touch(); routeInfo = r; },
       activity: (e) => { touch(); mon.event(e); },
       approval: (d) => { touch(); approval = d; },
@@ -1898,6 +1931,10 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
           activity: act.el.isConnected ? act.summary() : null, usage: d.token_usage || { unavailable: true, model: routeInfo?.model_name || null } };
         state.messages.push(msg); const done_el = messageEl(msg); live.replaceWith(done_el);
         if (wsAction?.id) { done_el.after(workspaceActionCard(wsAction)); scrollDown(true); }
+        // A raised question is answered; an AI question card slides up under the reply that asks it.
+        if (opts.hand) { userMsg.handStatus = 'answered'; state.questions = [...(state.questions || []).filter((x) => x.message_id !== d.user_message_id), { kind: 'hand', message_id: d.user_message_id, status: 'answered' }]; userEl.querySelector('.hand-badge')?.replaceWith(handBadge('answered')); }
+        if (opts.question) { const q = state.questions?.find((x) => x.id === opts.question.id); if (q) { q.answer_message_id = d.user_message_id; redrawQuestion(q); } }
+        if (d.question) { const qa = questionArticle(d.question); done_el.after(qa); requestAnimationFrame(() => qa.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); }
         // Voice screen speaker off: the answer is shown, not read aloud, and listening resumes at once.
         if (state.speakNext) { state.speakNext = false; if (state.voiceSpeakerOff) window.dispatchEvent(new CustomEvent('approx:spoken')); else speak(msg.content, { onEnd: () => window.dispatchEvent(new CustomEvent('approx:spoken')) }); }
       },
@@ -1910,6 +1947,9 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
     if (act.el.isConnected) { act.finish(); act.el.classList.add('failed'); }
     mon.finish(aborted ? 'cancelled' : 'failed');
     // An agent asked for approval: Approve sends the same request again, carrying the approval.
+    // An answer that got no reply: the server opened the question again, so the card comes back (Retry resends it).
+    if (opts.question && !acc) { const q = state.questions?.find((x) => x.id === opts.question.id); if (q) { q.status = 'pending'; q.answer = null; redrawQuestion(q); } }
+    if (opts.hand) { userMsg.handStatus = 'pending'; userEl.querySelector('.hand-badge')?.replaceWith(handBadge('pending')); }
     if (approval || e.code === 'approval_required') {
       const d = approval || { approval_id: e.body?.error?.approval_id, label: e.message };
       state.messages.pop();
@@ -1921,7 +1961,7 @@ async function sendMessage(text, sendBtn, { approvalId } = {}) {
       return;
     }
     live.replaceWith(h('article', { class: 'msg assistant error' }, mon.has() ? mon.el : null, act.el.isConnected ? act.el : null, h('div', { class: 'bubble' }, acc ? h('div', { class: 'md', html: markdown(acc) }) : null, h('p', {}, msg)),
-      h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); if (tool) state.tool = tool; sendMessage(text, document.querySelector('.round.send')); } }, icon('refresh'))),
+      h('div', { class: 'meta' }, h('div', { class: 'actions' }, h('button', { 'aria-label': 'Retry', title: 'Retry', onclick: () => { state.messages.pop(); renderMessages(); if (tool) state.tool = tool; sendMessage(text, document.querySelector('.round.send'), opts.endpoint ? opts : {}); } }, icon('refresh'))),
         e.code === 'email_not_verified' ? h('a', { href: '#/verify' }, 'Verify email') : null, e.code === 'quota_exceeded' ? h('span', {}, 'Quota resets automatically.') : null)));
   } finally {
     clearTimeout(idle);

@@ -314,6 +314,15 @@ async function simulate({ model, mode, version, messages, onDelta }) {
     onDelta?.(json);
     return { text: json, usage: { prompt_tokens: 0, completion_tokens: 0, simulated: true } };
   }
+  // Interactive question cards (tests / development only): a clearly labelled simulator question when the message asks for one.
+  if (messages[0]?.content.includes('ASK_QUESTION_PROTOCOL') && /\b(ask me|clarify)\b/i.test(last)) {
+    const multi = /\b(several|multiple)\b/i.test(last);
+    const q = { question: multi ? '[Simulator] Which areas should I cover?' : '[Simulator] What would you like me to focus on?',
+      options: ['Design and UI', 'Backend development', 'Performance and optimization', 'Security and testing'], multi, optional: true };
+    const text = `**[Development simulator — not a real model response]** I need one decision first.\n\n<approx-question>${JSON.stringify(q)}</approx-question>`;
+    for (const p of text.match(/.{1,24}/gs) || []) { onDelta?.(p); await new Promise((r) => setTimeout(r, 5)); }
+    return { text, usage: { prompt_tokens: Math.ceil(JSON.stringify(messages).length / 4), completion_tokens: Math.ceil(text.length / 4), simulated: true } };
+  }
   const reply = `**[Development simulator — not a real model response]**\n\n` +
     `Model slot: ${model.name}${version ? ` (registry version ${version})` : ''} · Mode: ${mode} (max ${modeParams(model.id, mode).max_tokens} tokens)\n\n` +
     `The Approx AI pipeline (auth → quota → Master Router → context assembly → provider → streaming → history) ran successfully, ` +
