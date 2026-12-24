@@ -55,6 +55,9 @@ export async function enforceMaintenance(pathname) {
   if (pathname === '/api/loadtest/claim' || /^\/api\/loadtest\/runs\/[\w-]+\/(progress|result)$/.test(pathname)) return;
   // The incident monitor and emergency-contact confirmations must work during an outage or maintenance.
   if (pathname === '/api/incidents/monitor' || pathname === '/api/emergency-contacts/verify') return;
+  // The database backup copy (routes/dbmove.js) must run while the app is closed for maintenance: it reads the live
+  // database and writes only the separate backup database, and it answers 404 to any caller without the move token.
+  if (pathname === '/api/ops/db-move') return;
   const s = await maintenanceState();
   if (!s.on) return;
   throw new HttpError(503, 'maintenance', 'Approx AI is temporarily undergoing scheduled maintenance. Your account and data are safe.',

@@ -98,3 +98,19 @@ test('Vercel Preview never uses the production database', async () => {
     assert.deepEqual(pv, { url: 'libsql://preview.example', authToken: 'p', preview: true });
   }
 });
+
+test('the backup copy keeps working while Maintenance Mode is ON (still token-only); client API stays closed', async () => {
+  const { resetMaintenanceCache } = await import('../src/maintenance.js');
+  await db.run("INSERT INTO platform_settings (key,value,updated_by,updated_at) VALUES ('maintenance','{\"on\":true,\"since\":1}','test',1) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+  resetMaintenanceCache();
+  try {
+    assert.equal((await req('GET', '/api/chats')).status, 503, 'client API is closed');
+    assert.equal((await move({ action: 'status' }, null)).status, 404, 'no token: still invisible');
+    assert.equal((await req('GET', '/api/ops/db-move?action=status&t=wrong')).status, 404);
+    const s = await move({ action: 'status' });
+    assert.equal(s.status, 200); assert.ok(Array.isArray(s.data.tables));
+    assert.equal((await move({ action: 'verify' })).status, 200);
+  } finally {
+    await db.run("DELETE FROM platform_settings WHERE key = 'maintenance'"); resetMaintenanceCache();
+  }
+});
