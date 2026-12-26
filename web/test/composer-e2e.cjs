@@ -29,7 +29,8 @@ const S = process.env.S || os.tmpdir();
   const ta = await box('.composer > textarea'); const row = await box('.composer-row');
   ok('message box sits above the button row', ta && row && ta.y + ta.height <= row.y + 1, JSON.stringify({ ta, row }));
   const order = await p.evaluate(() => [...document.querySelector('.composer-row').children].map((e) => e.className.split(' ')[0] + (e.classList.contains('send') ? '.send' : '')));
-  ok('row order: + · model · space · mic · send', JSON.stringify(order) === JSON.stringify(['round', 'composer-model', 'composer-gap', 'round', 'round.send']), JSON.stringify(order));
+  // Hand Raise (approved, 24 Dec 2026) adds the hand button before the mic.
+  ok('row order: + · model · space · hand · mic · send', JSON.stringify(order) === JSON.stringify(['round', 'composer-model', 'composer-gap', 'round', 'round', 'round.send']), JSON.stringify(order));
   const sizes = await p.evaluate(() => [...document.querySelectorAll('.composer-row .round')].map((e) => [e.getBoundingClientRect().width, getComputedStyle(e).borderRadius]));
   ok('round buttons are 40px circles', sizes.every(([w, r]) => w === 40 && r === '50%'), JSON.stringify(sizes));
   await p.waitForTimeout(400);
