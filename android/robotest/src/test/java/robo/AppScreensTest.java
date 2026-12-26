@@ -150,9 +150,9 @@ public class AppScreensTest {
         View root = a.findViewById(android.R.id.content);
         String text = "";
         for (View v : all(root)) if (v instanceof TextView) text += ((TextView) v).getText() + "\n";
-        // Owner-approved home greeting with the profile's first name (same text as the web app).
-        assertTrue("greeting: " + text, text.matches("(?s).*Peace be upon you, Umer.*")); // greeting-guard: rule
-        for (String bad : new String[]{"Assalam", "Salam", "alaikum", "bless"}) assertFalse("no religious greeting: " + bad, text.contains(bad));
+        // Time-aware home greeting with the profile's first name (same wording as the web app; owner, 26 Dec 2026).
+        assertTrue("greeting: " + text, text.matches("(?s).*Good (Morning|Afternoon|Evening), Umer.*"));
+        for (String bad : new String[]{"Peace be", "Assalam", "Salam", "alaikum", "bless"}) assertFalse("no religious greeting: " + bad, text.contains(bad)); // greeting-guard: rule
         for (String bad : new String[]{"Night owl", "late-night", "Late-night", "Midnight", "jam session"}) assertFalse("no decorative text: " + bad, text.contains(bad));
         boolean prompt = false;
         for (String h : hints(root)) if (h.equals("Type or hold to talk")) prompt = true;

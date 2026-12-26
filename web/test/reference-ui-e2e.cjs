@@ -1,5 +1,5 @@
 // Reference-format screens (owner, 19 Dec 2026) in the real web app with a real backend, on a phone and on desktop:
-//   • home greeting "Peace be upon you, <name>"; bottom tab bar AND drawer on phones (sidebar on desktop)
+//   • home greeting "Good Morning/Afternoon/Evening, <name>" (local time); bottom tab bar AND drawer on phones (sidebar on desktop)
 //   • Recents filter menu: All / Pinned / Working / Needs input / Archived (server-side filters, status dots)
 //   • New project sheet: Name, "What do you want to work on?", Context (+ Add context: existing file, upload)
 //   • Code screen ⋮ menu: Scheduled tasks, Show, Group by (saved in preferences)
@@ -49,7 +49,7 @@ const S = process.env.S || fs.mkdtempSync(path.join(os.tmpdir(), 'approx-ref-sho
 
     // ---- home: greeting, bottom tab bar and drawer (phone) / sidebar (desktop)
     const greet = (await p.locator('.welcome h1.greet').innerText()).trim();
-    ok(`[${label}] home greeting is "Peace be upon you, Umer"`, greet === 'Peace be upon you, Umer', greet);
+    ok(`[${label}] home greeting is "Good Morning/Afternoon/Evening, Umer"`, /^Good (Morning|Afternoon|Evening), Umer$/.test(greet), greet);
     if (phone) {
       ok(`[${label}] bottom tab bar visible with Chat · Projects · Code · Artifacts`, await p.locator('.tabbar').isVisible() && await p.locator('.tabbar [data-tab]').count() === 4);
       await p.locator('.tabbar [data-tab="#/projects"]').click(); await p.waitForFunction(() => location.hash === '#/projects');

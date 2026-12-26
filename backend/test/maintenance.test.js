@@ -350,3 +350,24 @@ test('notify checked: needs the exact confirmed recipient count; nothing happens
   assert.equal(JSON.parse(a.detail).notify, true); assert.equal(JSON.parse(a.detail).recipients, n);
   await req('PUT', '/api/admin/maintenance', { token: ADMIN.token, body: { on: false } });
 });
+
+test('fail-closed: an unreadable maintenance setting closes the app (503 maintenance), never opens it', async () => {
+  // 26 Dec 2026 incident: a missing database credential made the stored ON setting unreadable and the app showed
+  // errors instead of the maintenance page. Here the read fails because the table is briefly renamed.
+  resetMaintenanceCache();
+  assert.equal((await req('GET', '/api/maintenance')).data.on, false, 'starts OFF');
+  assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 200);
+  await db.run('ALTER TABLE platform_settings RENAME TO platform_settings_hidden');
+  try {
+    resetMaintenanceCache();
+    const me = await req('GET', '/api/auth/me', { token: USERS[0].token });
+    assert.equal(me.status, 503); assert.equal(me.data.error.code, 'maintenance');
+    assert.equal((await req('GET', '/api/chats', { token: USERS[1].token })).status, 503);
+    assert.equal((await req('GET', '/api/maintenance')).data.on, true, 'public status says ON while unreadable');
+    const hl = await req('GET', '/api/health'); assert.equal(hl.data.service, 'approx-ai-api', 'health stays reachable (not the maintenance gate)');
+    assert.equal((await req('GET', '/healthz')).status, 200);
+  } finally { await db.run('ALTER TABLE platform_settings_hidden RENAME TO platform_settings'); }
+  // As soon as the database answers again, the real (OFF) setting is used: the failed read was not cached.
+  assert.equal((await req('GET', '/api/maintenance')).data.on, false);
+  assert.equal((await req('GET', '/api/auth/me', { token: USERS[0].token })).status, 200);
+});

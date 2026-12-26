@@ -55,6 +55,7 @@ const P = {
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   close: 'M6 6l12 12M18 6L6 18',
   chevron: 'M6 9l6 6 6-6',
+  chevronr: 'M9 6l6 6-6 6',
   back: 'M15 6l-6 6 6 6',
   shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
   restore: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',

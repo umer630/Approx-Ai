@@ -17,7 +17,8 @@ const BANNED = /peace be upon|salam|assalam|alaikum|bless|namaste|shalom|insha|b
   const users = [{ email: `ga_${Date.now()}@example.com`, name: 'Sara Ahmed' }, { email: `gb_${Date.now()}@example.com`, name: 'Leo Martin' }];
   for (const u of users) { await fetch(BASE + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: u.email, password: 'Greeting42x' }) }); supabase.confirm(u.email); }
   const browser = await chromium.launch(); const errs = [];
-  const expected = () => 'Peace be upon you'; // greeting-guard: rule (owner-approved home greeting; no time of day)
+  // Owner requirement (26 Dec 2026): Good Morning / Afternoon / Evening by the person's LOCAL hour (05–12 / 12–17 / else).
+  const expected = (h) => (h >= 5 && h < 12 ? 'Good Morning' : h >= 12 && h < 17 ? 'Good Afternoon' : 'Good Evening');
   for (const tz of ['Asia/Karachi', 'America/Los_Angeles']) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: tz });
     const p = await ctx.newPage(); p.on('pageerror', (e) => errs.push(String(e)));

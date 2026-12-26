@@ -36,10 +36,21 @@ const OPEN = new Set(['/healthz', '/api/health', '/api/health/db', '/api/mainten
 let cache = { at: 0, state: null };
 const OFF = { on: false };
 
-export async function maintenanceState({ fresh = false } = {}) {
+// failClosed: when the database cannot be read at all, the gate and the public status treat Maintenance Mode as ON
+// (26 Dec 2026 incident: a missing database credential made the stored ON setting unreadable, and the app showed errors
+// instead of the maintenance page). A failed read is never cached, so the real setting is used again as soon as the
+// database answers. Admin and incident logic keep the plain read (failClosed false).
+export async function maintenanceState({ fresh = false, failClosed = false } = {}) {
   if (!fresh && cache.state && Date.now() - cache.at < CACHE_MS) return cache.state;
+  let raw;
+  try { raw = await platformSetting(KEY, '{}'); } catch (e) {
+    if (!failClosed) return OFF;
+    // No database configured at all: that answer is already a closed 503 and says what is wrong — keep it.
+    if (/^(preview_)?database_not_configured$/.test(e?.code || '')) throw e;
+    return { ...OFF, on: true, unreadable: true };
+  }
   let s = OFF;
-  try { s = { ...OFF, ...JSON.parse((await platformSetting(KEY, '{}')) || '{}') }; } catch { s = OFF; }
+  try { s = { ...OFF, ...JSON.parse(raw || '{}') }; } catch { s = OFF; }
   cache = { at: Date.now(), state: s };
   return s;
 }
@@ -58,7 +69,7 @@ export async function enforceMaintenance(pathname) {
   // The database backup copy (routes/dbmove.js) must run while the app is closed for maintenance: it reads the live
   // database and writes only the separate backup database, and it answers 404 to any caller without the move token.
   if (pathname === '/api/ops/db-move') return;
-  const s = await maintenanceState();
+  const s = await maintenanceState({ failClosed: true });
   if (!s.on) return;
   throw new HttpError(503, 'maintenance', 'Approx AI is temporarily undergoing scheduled maintenance. Your account and data are safe.',
     { maintenance: publicView(s), retryAfter: 300 });

@@ -589,6 +589,32 @@ details.activity > summary::-webkit-details-marker { display: none; }
 .welcome .temp-note svg { width: 16px; height: 16px; }
 @media (max-width: 520px) { .welcome h1.greet { font-size: 26px; } }
 
+/* Welcome, time-aware (owner, 26 Dec 2026): date line · greeting · one quiet line · Daily Briefing card (real items only) */
+.welcome .welcome-mark { animation: greet-in .6s var(--ease) both; }
+.welcome .greet-date { margin: 18px 0 0; font-size: 12.5px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--green-2);
+  animation: greet-in .6s var(--ease) .05s both; }
+.welcome h1.greet { margin-top: 8px; font-size: 34px; line-height: 1.18; letter-spacing: -.015em; text-wrap: balance;
+  animation: greet-in .7s var(--ease) .1s both; }
+.welcome .greet-sub { margin: 10px auto 0; max-width: 34ch; font-size: 16px; line-height: 1.5; color: var(--muted); text-wrap: balance;
+  animation: greet-in .7s var(--ease) .18s both; }
+.welcome .greet-sub::before { content: ''; display: block; width: 28px; height: 2px; border-radius: 2px; margin: 0 auto 12px;
+  background: linear-gradient(90deg, transparent, var(--green), transparent); opacity: .7; }
+.briefing { margin: 22px auto 0; max-width: 420px; text-align: left; border: 1px solid var(--border); border-radius: 16px; background: var(--surface);
+  box-shadow: 0 1px 2px rgba(10, 60, 35, .04), 0 8px 24px -14px rgba(10, 60, 35, .18); overflow: hidden; animation: greet-in .6s var(--ease) both; }
+.briefing-title { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 16px 8px; font-size: 13px; font-weight: 650; color: var(--green-2); }
+.briefing-title svg { width: 15px; height: 15px; }
+.briefing-list { list-style: none; margin: 0; padding: 0 6px 6px; }
+.briefing-item { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-size: 14.5px; }
+.briefing-item:hover, .briefing-item:focus-visible { background: var(--green-soft); }
+.briefing-item svg { width: 17px; height: 17px; flex: none; color: var(--muted); }
+.briefing-item .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme="dark"] .welcome .greet-date, :root[data-theme="dark"] .briefing-title { color: var(--green); }
+:root[data-theme="dark"] .briefing { box-shadow: none; }
+:root[data-theme="dark"] .briefing-item:hover, :root[data-theme="dark"] .briefing-item:focus-visible { background: rgba(14, 159, 85, .14); }
+@keyframes greet-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 520px) { .welcome h1.greet { font-size: 28px; } .welcome .greet-sub { font-size: 15px; } .briefing { margin-top: 18px; } }
+@media (prefers-reduced-motion: reduce) { .welcome .welcome-mark, .welcome .greet-date, .welcome h1.greet, .welcome .greet-sub, .briefing { animation: none; } }
+
 /* Composer: one rounded row — + · message · mic · send (screen 1) */
 .composer { border-radius: 28px; padding: 8px; border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 6px 18px rgba(0, 0, 0, .06); }
 .composer-row { display: flex; align-items: flex-end; gap: 8px; }

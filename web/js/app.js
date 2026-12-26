@@ -3,7 +3,7 @@ import { maintenancePage } from './maintenance.js';
 import { h, icon, toast, sheet, fmtTime, fmtBytes, confirmDialog, promptDialog } from './ui.js';
 import { markdown, renderMath } from './md.js';
 import { bannerText } from './usagehead.js';
-import { greeting, firstName } from './greeting.js';
+import { greeting, firstName, briefingItems, briefingTitle, dateLine } from './greeting.js';
 import * as views from './views.js';
 import * as pages from './pages.js';
 import * as fab from './fab500x.js';
@@ -1082,8 +1082,19 @@ function renderMessages() {
           h('button', { class: 'icon-btn sm', 'aria-label': 'Hide usage notice', onclick: () => { state.usageBannerHidden = true; b.remove(); } }, icon('close')));
         list.querySelector('.welcome')?.append(b);
       }).catch(() => {});
-      list.append(h('div', { class: 'welcome' }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
+      // Daily Briefing (owner, 26 Dec): only real items — scheduled tasks due today and conversations waiting for input.
+      if (!isCodeChat()) Promise.all([api('/api/scheduled').catch(() => null), api('/api/chats?view=active&filter=needs_input&limit=9').catch(() => null)]).then(([s, n]) => {
+        const items = briefingItems({ scheduled: s?.tasks || [], needsInput: n?.chats?.length || 0, needsInputMore: !!n?.has_more });
+        if (!items.length || !list.isConnected || state.messages.length) return;
+        list.querySelector('.welcome')?.append(h('section', { class: 'briefing', 'aria-label': 'Daily briefing' },
+          h('h2', { class: 'briefing-title' }, icon('spark'), briefingTitle(g.name)),
+          h('ul', { class: 'briefing-list' }, ...items.map((it) => h('li', {}, h('a', { href: it.href, class: `briefing-item k-${it.kind}` },
+            icon(it.kind === 'scheduled' ? 'clock' : 'bell'), h('span', { class: 'grow' }, it.text), icon('chevronr')))))));
+      });
+      list.append(h('div', { class: `welcome greet-${g.part}` }, isCodeChat() ? sleepingCat() : h('img', { class: 'welcome-mark', src: '/assets/logo-mark-192.png', alt: '' }),
+        h('p', { class: 'greet-date' }, dateLine()),
         h('h1', { class: 'greet' }, g.title),
+        h('p', { class: 'greet-sub' }, g.subtitle),
         // No permanent promo card on the home screen (owner, 19 Dec): announcements are one-time popups instead.
         !state.user.email_verified ? h('div', { class: 'alert warn' }, 'Verify your email to start chatting. ', h('a', { href: '#/verify' }, 'Enter code')) : null));
     }

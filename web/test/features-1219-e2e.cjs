@@ -73,7 +73,7 @@ const S = process.env.S || fs.mkdtempSync(path.join(os.tmpdir(), 'approx-1219-sh
     // ---- Home usage banner: none at 12 %, shown at >= 75 %
     await p.goto(BASE + '/#/', { waitUntil: 'networkidle' }); await p.waitForSelector('.welcome h1.greet'); await p.waitForTimeout(700);
     ok(`[${label}] no usage banner at ${pct}%`, await p.locator('.usage-banner').count() === 0);
-    ok(`[${label}] greeting still "Peace be upon you, Umer"`, (await p.locator('.welcome h1.greet').innerText()).trim() === 'Peace be upon you, Umer');
+    ok(`[${label}] greeting is time-aware with the name`, /^Good (Morning|Afternoon|Evening), Umer$/.test((await p.locator('.welcome h1.greet').innerText()).trim()));
     const need = Math.ceil(u.window.limit * 0.8) - 12;
     for (let i = 0; i < need; i++) await db.run('INSERT INTO usage_events (user_id,source,model_id,mode,request_id,created_at,status) VALUES (?,?,?,?,?,?,?)', me.id, 'chat', 'nick-4.8', 'medium', `e2eb${i}`, t0 - 30_000, 'complete');
     const u2 = (await api('GET', '/api/usage')).data; const pct2 = Math.round((u2.window.used / u2.window.limit) * 100);

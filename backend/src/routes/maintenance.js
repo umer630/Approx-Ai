@@ -56,7 +56,7 @@ async function liveConfigStatus() {
 export function registerMaintenanceRoutes(r) {
   r.get('/api/maintenance', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    sendJson(res, 200, publicView(await maintenanceState()));
+    sendJson(res, 200, publicView(await maintenanceState({ failClosed: true })));
     // Visits while notices are queued keep the queue moving in the background (at most one kick per instance per 20 s).
     if (Date.now() - lastKick > 20_000) { lastKick = Date.now(); afterResponse(pendingCount().then((n) => (n ? pump() : null))); }
   });

@@ -169,7 +169,9 @@ export function createHandler() {
         ctx = { requestId, auth, admin: await resolveAdmin(req) };
         enforceAdminCsrf(req, ctx.admin);
       } else {
-        ctx = { requestId, auth: await resolveAuth(req) };
+        // If the session cannot be resolved because the database is unreadable, answer with the maintenance gate
+        // (fail-closed, 503 maintenance) rather than a raw 500; otherwise the original error stands.
+        ctx = { requestId, auth: await resolveAuth(req).catch(async (e) => { await enforceMaintenance(url.pathname); throw e; }) };
         // Email-token endpoints are authorised by the one-time token from the email (or need no identity at all), never
         // by the session cookie — so a signed-in browser opening a reset / verification link must not fail the cookie
         // CSRF check. Every other cookie-authenticated write still requires the CSRF token.

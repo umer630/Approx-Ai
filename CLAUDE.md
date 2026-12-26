@@ -1,24 +1,28 @@
 # Approx AI — permanent product requirements
 
-## Home greeting and greetings policy (permanent; owner requirement, updated 19 Dec 2026)
-**Home screen (web and Android):** exactly "Peace be upon you, <profile first name>", or "Peace be upon you" when the
-profile has no usable name. No time of day: never "Good morning / afternoon / evening" or "Hello" on the home screen.
-The owner confirmed this in their own words on 19 Dec 2026; do not change it back and do not ask them to choose again.
+## Home greeting and greetings policy (permanent; owner requirement, updated 26 Dec 2026)
+**Home screen (web and Android):** a time-aware greeting by the person's LOCAL time with the signed-in profile's first
+name — "Good Morning, <name>" (05:00–11:59), "Good Afternoon, <name>" (12:00–16:59), "Good Evening, <name>"
+(17:00–04:59) — or the same words without ", <name>" when the profile has no usable name. The Daily Briefing card is
+titled "Your Daily Briefing, <name>" and shows only real items. Never hardcode a person's name.
 
-Everywhere else — onboarding, login, sample messages, templates, seeds, fallback text, and every agent or AI-generated
-reply — no religious, cultural, ethnic or identity-based greeting or sign-off in any language (for example "Assalam o
-Alaikum", "Salam", "Allah Hafiz", "Khuda Hafiz", "Namaste", "Shalom", "God bless", "Insha'Allah", "Eid Mubarak", and
-"Peace be upon you" outside the home greeting).
+"Peace be upon you" was removed on the owner's instruction on 26 Dec 2026 and must never return. Nowhere in Approx AI —
+home, onboarding, login, sample messages, templates, seeds, fallback text, or any agent or AI-generated reply — may use
+a religious, cultural, ethnic or identity-based greeting or sign-off in any language (for example "Peace be upon you",
+"Assalam o Alaikum", "Salam", "Allah Hafiz", "Khuda Hafiz", "Namaste", "Shalom", "God bless", "Insha'Allah",
+"Eid Mubarak"). Allowed greetings: Good Morning, Good Afternoon, Good Evening, Hello, Welcome back. Do not ask the owner
+to choose a greeting again.
 
 How it is enforced — keep all of these when changing code:
-- `web/js/greeting.js` (`HOME_GREETING`) and `android/src/com/approxtech/ai/Greeting.java` (`HOME`): the home greeting.
-  These two constant lines are the ONLY allowed occurrence of the phrase; the test matches them exactly.
+- `web/js/greeting.js` (`greeting`, `partOfDay`, `briefingTitle`, `briefingItems`) and
+  `android/src/com/approxtech/ai/Greeting.java`: the home greeting, same wording and hours on both.
 - `backend/src/models.js` `identityPrompt()`: every model is told the rule.
 - `backend/src/greetingguard.js`, applied in `backend/src/providers/index.js` `streamCompletion()`: every model output
   (chat, agents, meetings, voice) has a prohibited opening replaced with "Hello" and a closing farewell replaced with
   "Goodbye", while streaming and in the saved text.
 - Regression tests that must stay green: `backend/test/greetingguard.test.js`, `web/test/greeting.test.mjs`
-  (exact home greeting + repository-wide scan), `web/test/greeting-e2e.cjs`, `android/robotest/.../AppScreensTest.java`.
+  (wording, hours, repository-wide scan with NO exemption in the files that build the greeting),
+  `web/test/greeting-e2e.cjs`, `android/jvmtest/StartupJvmTest.java`, `android/robotest/.../AppScreensTest.java`.
 - Recognising a greeting the USER typed is allowed only on lines marked `// greeting-guard: input`.
 
 ## Mobile navigation (permanent; owner requirement, 19 Dec 2026)
