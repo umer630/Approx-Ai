@@ -23,6 +23,9 @@ const S = process.env.S || os.tmpdir();
   await p.goto(BASE + '/#/login', { waitUntil: 'networkidle' });
   await p.locator('input[type=email]').fill(email); await p.locator('input[type=password]').first().fill(password);
   await p.getByRole('button', { name: 'Sign in' }).first().click(); await p.waitForSelector('#prompt');
+  // The one-time "Approx Bot is Coming Soon" popup (approxbot.js) opens shortly after sign-in; close it like the other suites do.
+  await p.waitForSelector('.botpop[open]', { timeout: 5000 }).catch(() => {});
+  if (await p.locator('.botpop[open]').count()) { await p.locator('.botpop-x').click(); await p.waitForTimeout(300); }
   const box = (sel) => p.locator(sel).first().boundingBox();
 
   // ---- Composer layout
@@ -53,7 +56,8 @@ const S = process.env.S || os.tmpdir();
   const tabs = await p.locator('.tabbar .tab').allTextContents();
   ok('four tabs: Chat · Projects · Code · Artifacts', JSON.stringify(tabs.map((t) => t.trim())) === JSON.stringify(['Chat', 'Projects', 'Code', 'Artifacts']), JSON.stringify(tabs));
   ok('Chat tab selected on the chat screen', (await p.locator('.tabbar .tab.active').textContent()).trim() === 'Chat');
-  ok('each tab has an SVG icon above its label', await p.evaluate(() => [...document.querySelectorAll('.tabbar .tab')].every((t) => { const i = t.querySelector('svg').getBoundingClientRect(); const l = t.querySelector('span').getBoundingClientRect(); return i.bottom <= l.top + 1; })));
+  // Approved layout (19 Dec, 64c2ec4): icon-only tabs; each label stays in the DOM for screen readers.
+  ok('each tab shows an SVG icon and keeps a screen-reader label', await p.evaluate(() => [...document.querySelectorAll('.tabbar .tab')].every((t) => { const i = t.querySelector('svg').getBoundingClientRect(); const l = t.querySelector('span'); return i.width >= 20 && i.height >= 20 && !!l && l.textContent.trim().length > 0 && t.getAttribute('aria-label') === l.textContent.trim(); })));
   const comp = await box('.composer'); const bar = await box('.tabbar');
   ok('composer and tabs do not overlap', comp.y + comp.height <= bar.y, JSON.stringify({ comp, bar }));
   ok('tabs stay inside the screen', bar.x >= 0 && bar.x + bar.width <= 412 && bar.y + bar.height <= 915);
