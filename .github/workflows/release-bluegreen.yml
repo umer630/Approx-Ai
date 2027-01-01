@@ -1,0 +1,121 @@
+# Approx AI Blue-Green release control on Vercel (Hobby plan). Full guide: docs/deployment/blue-green.md
+#
+#   stage    build a commit as a STAGED production deployment (Green): production settings, own protected URL, serves
+#            no public user. Uses the documented `vercel deploy --prod --skip-domain`. Then runs the health gate.
+#   gate     re-run every mandatory health check against a Green deployment.
+#   promote  re-gate Green, then switch approx-ai.vercel.app to it in one step (Vercel promote, no rebuild), verify the
+#            switch and the live site; if the live checks fail, roll back to Blue ONCE and stop.
+#   rollback return the domain to the previous production deployment (Hobby allows only the previous one).
+#   status   what the domain serves now, staged candidates, whether a rollback is in effect.
+# "dry_run" is ticked by default for promote and rollback: everything is checked and nothing changes.
+#
+# Automatic promotion runs on the schedule below ONLY when the repository variable AUTO_PROMOTION is "true". It is not
+# set, so the scheduled job is skipped. Only the owner may set it (Settings → Secrets and variables → Actions → Variables).
+#
+# Needs: secret VERCEL_TOKEN (see the guide for the exact scope). Optional: secret VERCEL_AUTOMATION_BYPASS_SECRET so the
+# gate can open Green's protected URL.
+name: Release (Blue-Green)
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [status, stage, gate, promote, rollback]
+        default: status
+      ref:
+        description: "stage: full commit SHA to build as Green"
+        required: false
+      deployment:
+        description: "gate / promote: the Green deployment id (dpl_…). rollback: the deployment to return to"
+        required: false
+      expect_current:
+        description: "promote: the Blue deployment id that status shows live now"
+        required: false
+      reason:
+        description: "rollback: reason (recorded on Vercel)"
+        required: false
+      dry_run:
+        description: "promote / rollback: check everything, change nothing"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "17 * * * *"
+concurrency: { group: approx-production-deploy, cancel-in-progress: false }
+permissions:
+  contents: read
+env:
+  VERCEL_ORG_ID: team_rmmWRjiZmhxHWYTRxlXBkfp1
+  VERCEL_PROJECT_ID: prj_cbiZFEFan0GcWvmhSsRftMhyX09G
+  VERCEL_TEAM_ID: team_rmmWRjiZmhxHWYTRxlXBkfp1
+  PROD_DOMAIN: approx-ai.vercel.app
+  VERCEL_CLI: vercel@69.12.0
+jobs:
+  control:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4   # the control script always comes from this workflow's own commit
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Check inputs
+        env: { ACTION: "${{ inputs.action }}", REF: "${{ inputs.ref }}", DEP: "${{ inputs.deployment }}", CUR: "${{ inputs.expect_current }}", HAVE_TOKEN: "${{ secrets.VERCEL_TOKEN != '' }}" }
+        run: |
+          [ "$HAVE_TOKEN" = true ] || { echo "STOPPED: secret VERCEL_TOKEN is not set"; exit 1; }
+          case "$ACTION" in
+            stage) [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "STOPPED: ref must be a full 40-character commit SHA"; exit 1; } ;;
+            gate|rollback) [[ "$DEP" =~ ^dpl_[A-Za-z0-9]+$ ]] || { echo "STOPPED: deployment must look like dpl_…"; exit 1; } ;;
+            promote) [[ "$DEP" =~ ^dpl_[A-Za-z0-9]+$ && "$CUR" =~ ^dpl_[A-Za-z0-9]+$ ]] || { echo "STOPPED: promote needs deployment and expect_current (dpl_…)"; exit 1; } ;;
+          esac
+      - uses: actions/checkout@v4   # the code to release, in its own folder
+        if: inputs.action == 'stage'
+        with: { ref: "${{ inputs.ref }}", path: green-src, persist-credentials: false }
+      - name: Stage Green (production build, no domain)
+        if: inputs.action == 'stage'
+        id: stage
+        env: { VERCEL_TOKEN: "${{ secrets.VERCEL_TOKEN }}" }
+        run: |
+          url=$(npx --yes "$VERCEL_CLI" deploy green-src --prod --skip-domain --yes --token "$VERCEL_TOKEN" --scope "$VERCEL_ORG_ID" \
+                --meta githubCommitSha=${{ inputs.ref }} --meta approxRelease=green)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          id=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v13/deployments/${url#https://}?teamId=$VERCEL_TEAM_ID" | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          live=$(curl -fsS -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v4/aliases/$PROD_DOMAIN?projectId=$VERCEL_PROJECT_ID&teamId=$VERCEL_TEAM_ID" | node -pe 'JSON.parse(require("fs").readFileSync(0)).deploymentId')
+          [ "$live" != "$id" ] || { echo "STOPPED: the staged build took the live domain — roll back now"; exit 3; }
+          printf '### Green staged\n\n- Deployment: `%s`\n- URL: %s\n- Live domain still serves Blue: `%s`\n' "$id" "$url" "$live" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run ${{ inputs.action }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          ACTION: ${{ inputs.action }}
+          DEP: ${{ inputs.action == 'stage' && steps.stage.outputs.id || inputs.deployment }}
+          CUR: ${{ inputs.expect_current }}
+          SHA: ${{ inputs.ref }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          case "$ACTION" in
+            status)   node scripts/release/bluegreen.mjs status ;;
+            stage)    node scripts/release/bluegreen.mjs gate --deployment "$DEP" --sha "$SHA" ;;
+            gate)     node scripts/release/bluegreen.mjs gate --deployment "$DEP" ;;
+            promote)  node scripts/release/bluegreen.mjs promote --deployment "$DEP" --expect-current "$CUR" ;;
+            rollback) node scripts/release/bluegreen.mjs rollback --deployment "$DEP" --reason "${REASON:-owner rollback}" ;;
+          esac
+  auto:
+    # Skipped unless the owner sets the repository variable AUTO_PROMOTION to "true".
+    if: github.event_name == 'schedule' && vars.AUTO_PROMOTION == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Automatic promotion
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          AUTO_PROMOTION: ${{ vars.AUTO_PROMOTION }}
+        run: node scripts/release/bluegreen.mjs auto
