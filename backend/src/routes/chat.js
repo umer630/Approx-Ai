@@ -215,6 +215,7 @@ export function registerChatRoutes(r) {
       txt: () => markdownToText({ title, markdown: `${sub}\n\n${body}` }),
       xlsx: () => { const x = markdownTablesToXlsx(md, { title: 'Tables' }); if (!x) throw bad('This conversation has no tables to put in a spreadsheet', 'no_tables'); return x; },
     };
+    if (['pdf', 'xlsx', 'zip'].includes(fmt)) await rateLimit(`export:${u.id}`, 120, 3600_000);   // the heavier conversions
     if (fmt === 'zip') {
       const files = ['md', 'pdf', 'docx', 'html', 'txt', 'json'].map((e) => ({ name: `${safe}.${e}`, data: make[e]() }));
       return sendFile(res, zip(files), `${safe}.zip`, 'zip');

@@ -1,5 +1,5 @@
 {
- "version": 2,
- "label": "Version 2",
- "changes": ["Voice: speech-to-text HTTP 400 fixed (no thinking budget, current models, bounded fallback)", "Release system: staged Green, health gate, verified promote, one-shot rollback"]
+ "version": 3,
+ "label": "Version 3",
+ "changes": ["Files: PDF (with Urdu), Excel, HTML, text and ZIP downloads for chats, documents, sheets and workspace artifacts"]
 }

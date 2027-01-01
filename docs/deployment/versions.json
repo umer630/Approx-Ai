@@ -78,6 +78,15 @@
      ]
     }
    ]
+  },
+  {
+   "version": 3,
+   "commit": null,
+   "deployment": null,
+   "status": "candidate",
+   "since": null,
+   "notes": "Version 2 + complete file downloads (PDF with Urdu, XLSX, HTML, TXT, ZIP). Commit and deployment filled in when staged.",
+   "gates": []
   }
  ]
 }

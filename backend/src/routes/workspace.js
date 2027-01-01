@@ -105,6 +105,7 @@ export function registerWorkspaceRoutes(r) {
     const a = await view(await ownArtifact(u.id, p.id));
     const { ext, base, make } = artifactFiles(a);
     const want = url.searchParams.get('format') || ext;
+    if (['pdf', 'xlsx', 'docx'].includes(want)) await rateLimit(`export:${u.id}`, 120, 3600_000);
     if (!make[want]) throw bad(`This artifact downloads as ${Object.keys(make).join(', ')}`, 'bad_format');
     sendFile(res, make[want](), `${base}.${want}`, want);
   });

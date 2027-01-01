@@ -356,6 +356,7 @@ export function registerDocRoutes(r) {
     }
     const sheet = d.format === 'sheet';
     const want = url.searchParams.get('format') || (sheet ? 'csv' : 'md');
+    if (['pdf', 'xlsx'].includes(want)) await rateLimit(`export:${u.id}`, 120, 3600_000);   // the heavier conversions
     const sub = `Approx AI document · updated ${new Date(d.updated_at || Date.now()).toISOString().slice(0, 10)}`;
     if (sheet) {
       // Sheets: CSV (computed values), Excel (.xlsx, formulas kept where Excel knows them), PDF, HTML or JSON.
