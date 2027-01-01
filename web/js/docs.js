@@ -20,7 +20,7 @@ const enc = encodeURIComponent;
 
 async function download(id, fallbackName, format) {
   const r = await fetch(`/api/docs/${enc(id)}/download${format ? `?format=${format}` : ''}`, { credentials: 'same-origin' });
-  if (!r.ok) throw new Error('Download failed. Please try again.');
+  if (!r.ok) { let msg = 'Download failed. Please try again.'; try { msg = (await r.json()).error?.message || msg; } catch { /* not JSON */ } throw new Error(msg); }
   const cd = r.headers.get('content-disposition') || '';
   const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
   const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : fallbackName });
@@ -240,6 +240,10 @@ export async function docPage(id, { edit = false } = {}) {
       isSlides ? item('file', 'Download PDF', async () => { if (slideEd?.dirty()) toast('Unsaved changes are not in the download — save first'); await download(d.id, `${d.title}.pdf`, 'pdf'); }) : null,
       isSlides ? null : item('download', isSheet ? 'Download CSV' : d.file ? 'Download' : 'Download Markdown (.md)', () => download(d.id, d.file?.filename || `${d.title}.${isSheet ? 'csv' : 'md'}`)),
       isSlides || isSheet || d.file ? null : item('file', 'Download Word (.docx)', () => download(d.id, `${d.title}.docx`, 'docx').catch((e) => toast(e.message))),
+      isSlides || d.file ? null : item('file', isSheet ? 'Download Excel (.xlsx)' : 'Download PDF', () => download(d.id, `${d.title}.${isSheet ? 'xlsx' : 'pdf'}`, isSheet ? 'xlsx' : 'pdf').catch((e) => toast(e.message))),
+      isSlides || d.file ? null : item('download', 'More download formats', () => sheet('Download', (s2, c2) => s2.append(h('div', { class: 'list' },
+        (isSheet ? [['pdf', 'PDF (.pdf)'], ['html', 'Web page (.html)'], ['json', 'Data (.json)']] : [['html', 'Web page (.html)'], ['txt', 'Plain text (.txt)'], ['xlsx', 'Excel — tables in the document (.xlsx)']]).map(([fmt, label]) =>
+          h('button', { class: 'list-item', onclick: () => { c2(); download(d.id, `${d.title}.${fmt}`, fmt).catch((e) => toast(e.message)); } }, icon('file'), h('span', { class: 'grow' }, label))))))),
       d.owner ? item('share', 'Share', () => shareSheet(d)) : null,
       d.owner ? item('folder', 'Move to folder', () => moveSheet(d, (fid) => patch({ folder_id: fid }, 'Moved'))) : null,
       d.owner ? item('projects', 'Link to project', () => projectSheet(d, (pid) => patch({ project_id: pid }, pid ? 'Linked to project' : 'Unlinked'))) : null,

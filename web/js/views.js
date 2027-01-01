@@ -397,6 +397,34 @@ export async function projectView(id, tab = 'threads') {
 }
 
 // ================= WORKSPACE =================
+/** Formats the server can make from an artifact, by kind (the first is its own file type). */
+export function artifactFormats(a) {
+  const own = a.kind === 'code' ? 'code file' : ({ document: 'md', markdown: 'md', table: 'csv', json: 'json', html: 'html' }[a.kind] || 'txt');
+  const F = { pdf: 'PDF (.pdf)', docx: 'Word (.docx)', html: 'Web page (.html)', txt: 'Plain text (.txt)', md: 'Markdown (.md)', xlsx: 'Excel (.xlsx)', csv: 'CSV (.csv)', json: 'Data (.json)' };
+  const list = a.kind === 'document' || a.kind === 'markdown' ? ['md', 'pdf', 'docx', 'html', 'txt'] : a.kind === 'table' ? ['csv', 'xlsx', 'pdf', 'html', 'json', 'md'] : a.kind === 'html' ? ['html', 'txt', 'md'] : a.kind === 'json' ? ['json', 'pdf', 'html', 'md'] : ['pdf', 'html', 'md'];
+  return [[null, `Original (${own})`], ...list.filter((f) => f !== own).map((f) => [f, F[f]])];
+}
+/** Download an artifact in a chosen format; the server names the file. */
+export async function downloadArtifact(a, fmt) {
+  const r = await fetch(`/api/workspace/artifacts/${encodeURIComponent(a.id)}/export${fmt ? `?format=${fmt}` : ''}`, { credentials: 'same-origin' });
+  if (!r.ok) { let msg = 'Download failed. Please try again.'; try { msg = (await r.json()).error?.message || msg; } catch { /* not JSON */ } throw new Error(msg); }
+  const m = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
+  const link = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : `${a.title}.${fmt || 'txt'}` });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+export function artifactDownloadSheet(a) {
+  sheet('Download as', (s, close) => s.append(h('div', { class: 'list' }, artifactFormats(a).map(([fmt, label]) =>
+    h('button', { class: 'list-item', onclick: () => { close(); downloadArtifact(a, fmt).catch((e) => toast(e.message)); } }, icon('file'), h('span', { class: 'grow' }, label))))));
+}
+/** Every artifact in one ZIP. */
+export async function downloadAllArtifacts() {
+  const r = await fetch('/api/workspace/export.zip', { credentials: 'same-origin' });
+  if (!r.ok) { let msg = 'Download failed. Please try again.'; try { msg = (await r.json()).error?.message || msg; } catch { /* not JSON */ } throw new Error(msg); }
+  const m = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
+  const link = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : 'Approx workspace.zip' });
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
 export async function workspaceView() {
   hideComposer();
   const r = await api('/api/workspace/artifacts');
@@ -422,6 +450,7 @@ export async function artifactView(id) {
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', onclick: async () => { await api(`/api/workspace/artifacts/${id}`, { method: 'PUT', body: { content: editor.value } }); toast('New version saved'); artifactView(id); } }, icon('save'), 'Save version'),
       h('a', { class: 'btn', href: `/api/workspace/artifacts/${id}/export` }, 'Export'),
+      h('button', { class: 'btn', onclick: () => artifactDownloadSheet(a) }, icon('download'), 'Download as…'),
       h('button', { class: 'btn danger', onclick: async () => { if (await confirmDialog('Delete artifact?', 'All versions will be deleted.', 'Delete', true)) { await api(`/api/workspace/artifacts/${id}`, { method: 'DELETE' }); go('#/artifacts'); } } }, icon('trash'))),
     h('h3', {}, 'Version history'), h('div', { class: 'list' }, r.versions.map((v) => h('div', { class: 'list-item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, `v${v.version} — ${v.note}`), h('div', { class: 'sub' }, `${fmtBytes(v.size)} · ${fmtTime(v.created_at)}`)),
       v.version !== a.current_version ? h('button', { class: 'btn', onclick: async () => { await api(`/api/workspace/artifacts/${id}/restore/${v.version}`, { method: 'POST' }); artifactView(id); } }, 'Restore') : h('span', { class: 'badge green' }, 'current'))))));

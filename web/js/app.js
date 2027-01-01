@@ -1049,17 +1049,24 @@ function openChatMenu() {
       }),
       item('archive', 'Archive', async () => { await api(`/api/chats/${c.id}`, { method: 'PATCH', body: { archived: true } }); refreshRecent(true); toast('Archived'); newChat(); }),
       item('flag', 'Send feedback', () => pages.openFeedbackSheet({ chatId: c.id })),
-      ...[['md', 'Export as Markdown'], ['docx', 'Export as Word (.docx)']].map(([fmt, label]) => item(fmt === 'md' ? 'download' : 'file', label, async () => {
-        const r = await fetch(`/api/chats/${c.id}/export?format=${fmt}`, { credentials: 'same-origin' });
-        if (!r.ok) throw new Error('Export failed. Please try again.');
-        const blob = await r.blob(); const a = h('a', { href: URL.createObjectURL(blob), download: `${(c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'conversation'}.${fmt}` });
-        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Exported');
-      })),
+      ...[['md', 'Export as Markdown'], ['docx', 'Export as Word (.docx)'], ['pdf', 'Export as PDF']].map(([fmt, label]) => item(fmt === 'md' ? 'download' : 'file', label, () => exportChat(c, fmt))),
+      item('download', 'More export formats', () => sheet('Export conversation', (s, close) => s.append(h('div', { class: 'list' },
+        [['html', 'Web page (.html)'], ['txt', 'Plain text (.txt)'], ['json', 'Data (.json)'], ['xlsx', 'Excel — tables in the conversation (.xlsx)'], ['zip', 'All formats in one ZIP (.zip)']].map(([fmt, label]) =>
+          h('button', { class: 'list-item', onclick: async () => { close(); try { await exportChat(c, fmt); } catch (e) { toast(e.message); } } }, icon(fmt === 'zip' ? 'download' : 'file'), h('span', { class: 'grow' }, label))))))),
       item('trash', 'Delete', async () => {
         if (!(await confirmDialog('Delete session?', 'It moves to Trash in History, where you can restore it.', 'Delete', true))) return;
         await api(`/api/chats/${c.id}`, { method: 'DELETE' }); refreshRecent(true); toast('Moved to trash'); newChat();
       }, true)));
   });
+}
+
+/** Download a conversation in one of the server's export formats (the server names the file). */
+async function exportChat(c, fmt) {
+  const r = await fetch(`/api/chats/${c.id}/export?format=${fmt}`, { credentials: 'same-origin' });
+  if (!r.ok) { let msg = 'Export failed. Please try again.'; try { msg = (await r.json()).error?.message || msg; } catch { /* not JSON */ } throw new Error(msg); }
+  const m = /filename\*=UTF-8''([^;]+)/.exec(r.headers.get('content-disposition') || '');
+  const a = h('a', { href: URL.createObjectURL(await r.blob()), download: m ? decodeURIComponent(m[1]) : `${(c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'conversation'}.${fmt}` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('Exported');
 }
 
 function renderMessages() {

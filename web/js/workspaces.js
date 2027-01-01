@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { h, icon, toast, sheet, confirmDialog, promptDialog, fmtTime, fmtBytes } from './ui.js';
 import { go, setMain, setHeaderTitle, setHeaderActions, state } from './app.js';
 import { groupSessions as groupBySessions } from './codegroup.js';
+import * as views from './views.js';
 
 const TITLE = { work: 'Tasks & activity', code: 'Approx Code', education: 'Education' };   // Work = Basic Chat's background tasks
 const NEW = { work: 'New session', code: 'New session', education: 'New study session' };
@@ -587,6 +588,7 @@ export async function artifactsPage(sort = 'recent') {
   };
   const SORTS = [['recent', 'Recently edited'], ['title', 'Title A–Z'], ['shared', 'Shared first']];
   setHeaderActions(h('button', { class: 'icon-btn', 'aria-label': 'Create artifact', title: 'Create artifact', onclick: create }, icon('plus')),
+    h('button', { class: 'icon-btn', 'aria-label': 'Download all artifacts (ZIP)', title: 'Download all (ZIP)', onclick: () => views.downloadAllArtifacts().then(() => toast('Downloaded')).catch((e) => toast(e.message)) }, icon('download')),
     h('button', { class: 'icon-btn', 'aria-label': 'Sort artifacts', title: 'Sort', onclick: () => sheet('Sort by', (s2, close) => s2.append(h('div', { class: 'list' },
       SORTS.map(([k, l]) => h('button', { class: 'list-item', 'aria-checked': String(k === sort), onclick: () => { close(); artifactsPage(k); } }, h('span', { class: 'grow' }, l), k === sort ? icon('check') : null))))) }, icon('filter')));
   const list = h('div', { class: 'art-list' }, skel(3));
@@ -598,6 +600,7 @@ export async function artifactsPage(sort = 'recent') {
     const more = h('button', { class: 'icon-btn art-more', 'aria-label': `Options for ${a.title}`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); sheet(a.title, (s2, close) => s2.append(h('div', { class: 'list' },
       h('button', { class: 'list-item', onclick: async () => { close(); const t2 = await promptDialog('Rename', 'Title', a.title); if (t2) { await api(`/api/artifacts/${a.id}`, { method: 'PATCH', body: { title: t2 } }); load(); } } }, icon('edit'), h('span', { class: 'grow' }, 'Rename')),
       h('button', { class: 'list-item', onclick: async () => { close(); const x = await api(`/api/artifacts/${a.id}/share`, { method: 'POST' }); await navigator.clipboard?.writeText(x.url).catch(() => {}); toast('Share link copied'); load(); } }, icon('share'), h('span', { class: 'grow' }, a.shared ? 'Copy share link' : 'Share')),
+      h('button', { class: 'list-item', onclick: () => { close(); views.artifactDownloadSheet(a); } }, icon('download'), h('span', { class: 'grow' }, 'Download')),
       h('button', { class: 'list-item danger', onclick: async () => { close(); if (await confirmDialog('Delete artifact?', 'All versions are deleted.', 'Delete', true)) { await api(`/api/workspace/artifacts/${a.id}`, { method: 'DELETE' }); load(); } } }, icon('trash'), h('span', { class: 'grow' }, 'Delete'))))); } }, icon('more'));
     return h('a', { class: 'art-card', href: `#/workspace/${a.id}`, oncontextmenu: (e) => { e.preventDefault(); more.click(); } },
       h('div', { class: 'art-thumb', 'aria-hidden': 'true' }, icon('layers'), h('span', { class: 'art-type' }, icon(TYPE_ICON[type] || 'doc'))),

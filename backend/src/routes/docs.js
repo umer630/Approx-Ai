@@ -10,6 +10,7 @@ import { normalizeSheet, sheetToCsv } from '../../../web/js/formula.js';
 import { normalizeDeck, deckOutline, SlidesError } from '../../../web/js/slides.js';
 import { deckToPptx, deckToPdf } from '../slidesexport.js';
 import { markdownToDocx } from '../docxexport.js';
+import { markdownToPdf, markdownToHtml, markdownToText, markdownTablesToXlsx, sheetToXlsx, parseCsv, sendFile } from '../docexport.js';
 
 const KINDS = ['note', 'file', 'ai_response', 'chat_record', 'report'];
 const CATEGORIES = ['general', 'technical', 'business'];
@@ -344,7 +345,7 @@ export function registerDocRoutes(r) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.filename)}`, 'Content-Length': data.length, 'Cache-Control': 'private, no-store' });
       return res.end(data);
     }
-    const base = d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv|pptx|pdf|docx)$/i, '').slice(0, 100) || 'document';
+    const base = d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv|pptx|pdf|docx|xlsx|html|txt|json)$/i, '').slice(0, 100) || 'document';
     if (d.format === 'slides') {
       const want = url.searchParams.get('format') === 'pdf' ? 'pdf' : 'pptx';
       let file;
@@ -354,16 +355,31 @@ export function registerDocRoutes(r) {
       return res.end(file);
     }
     const sheet = d.format === 'sheet';
-    if (!sheet && url.searchParams.get('format') === 'docx') {
-      // Native Word document (headings, lists, tables, links, Urdu right-to-left), built on the server.
-      const file = markdownToDocx({ title: d.title, markdown: d.content || '', updatedAt: d.updated_at });
-      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${base}.docx`)}`, 'Content-Length': file.length, 'Cache-Control': 'private, no-store' });
-      return res.end(file);
+    const want = url.searchParams.get('format') || (sheet ? 'csv' : 'md');
+    const sub = `Approx AI document · updated ${new Date(d.updated_at || Date.now()).toISOString().slice(0, 10)}`;
+    if (sheet) {
+      // Sheets: CSV (computed values), Excel (.xlsx, formulas kept where Excel knows them), PDF, HTML or JSON.
+      let csv; try { csv = sheetToCsv(d.content); } catch (e) { throw bad(e.message, 'export_failed'); }
+      const rows = parseCsv(csv); const mdTable = rows.length ? [rows[0], rows[0].map(() => '---'), ...rows.slice(1)].map((r) => `| ${r.map((v) => String(v).replace(/\|/g, '\\|')).join(' | ')} |`).join('\n') : '';
+      const make = {
+        csv: () => '\uFEFF' + csv, xlsx: () => sheetToXlsx(d.content, { title: d.title }),
+        pdf: () => markdownToPdf({ title: d.title, markdown: mdTable, subtitle: sub }), html: () => markdownToHtml({ title: d.title, markdown: mdTable }),
+        json: () => JSON.stringify({ title: d.title, rows }, null, 2),
+      };
+      if (!make[want]) throw bad('A sheet downloads as csv, xlsx, pdf, html or json', 'bad_format');
+      return sendFile(res, make[want](), `${base}.${want}`, want);
     }
-    const body = Buffer.from(sheet ? '\uFEFF' + sheetToCsv(d.content) : `# ${d.title}\n\n${d.content}`, 'utf8');
-    const name = (d.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\.(md|csv)$/i, '').slice(0, 100) || 'document') + (sheet ? '.csv' : '.md');
-    res.writeHead(200, { 'Content-Type': sheet ? 'text/csv; charset=utf-8' : 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'Content-Length': body.length, 'Cache-Control': 'private, no-store' });
-    res.end(body);
+    const md = `# ${d.title}\n\n${d.content || ''}`;
+    const make = {
+      md: () => md,
+      docx: () => markdownToDocx({ title: d.title, markdown: d.content || '', updatedAt: d.updated_at }),   // headings, lists, tables, links, Urdu right-to-left
+      pdf: () => markdownToPdf({ title: d.title, markdown: d.content || '', subtitle: sub }),
+      html: () => markdownToHtml({ title: d.title, markdown: d.content || '' }),
+      txt: () => markdownToText({ title: d.title, markdown: d.content || '' }),
+      xlsx: () => { const x = markdownTablesToXlsx(d.content || '', { title: d.title }); if (!x) throw bad('This document has no tables to put in a spreadsheet', 'no_tables'); return x; },
+    };
+    if (!make[want]) throw bad('A document downloads as md, docx, pdf, html, txt or xlsx', 'bad_format');
+    return sendFile(res, make[want](), `${base}.${want}`, want);
   });
 
   // ---------- save from chat ----------

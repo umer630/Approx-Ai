@@ -13,6 +13,10 @@ import { generateImage, imageBackend } from '../imagegen.js';
 import { config } from '../config.js';
 import { TEMPLATES } from '../templates.js';
 import { notify } from '../notify.js';
+import { markdownToDocx } from '../docxexport.js';
+import { markdownToPdf, markdownToHtml, markdownToText, csvToXlsx, parseCsv, sendFile, zip } from '../docexport.js';
+
+const csvMarkdown = (csv) => { const rows = parseCsv(csv); if (!rows.length) return ''; return [rows[0], rows[0].map(() => '---'), ...rows.slice(1)].map((r) => `| ${r.map((v) => String(v).replace(/\|/g, '\\|')).join(' | ')} |`).join('\n'); };
 
 const EXT = { document: 'md', markdown: 'md', code: 'txt', table: 'csv', json: 'json', html: 'html' };
 const LANG_EXT = { python: 'py', javascript: 'js', typescript: 'ts', java: 'java', kotlin: 'kt', go: 'go', rust: 'rs', sql: 'sql', bash: 'sh', html: 'html', css: 'css', json: 'json' };
@@ -79,13 +83,47 @@ export function registerWorkspaceRoutes(r) {
     await run('UPDATE artifacts SET current_version = ?, updated_at = ? WHERE id = ?', v, now(), a.id);
     sendJson(res, 200, { artifact: await view(await ownArtifact(u.id, a.id)) });
   });
-  r.get('/api/workspace/artifacts/:id/export', async (req, res, ctx, p) => {
+  // Export one artifact: its own file type (default), or a converted format (?format=pdf|docx|html|txt|md|xlsx|csv|json).
+  const artifactFiles = (a) => {
+    const ext = a.kind === 'code' ? (LANG_EXT[a.language] || 'txt') : EXT[a.kind];
+    const base = a.title.replace(/[^\p{L}\p{N}_ -]/gu, '_').slice(0, 80) || 'artifact';
+    const text = a.content || '';
+    const asMd = a.kind === 'code' ? '```' + (a.language || '') + '\n' + text + '\n```' : a.kind === 'table' ? csvMarkdown(text) : a.kind === 'json' ? '```json\n' + text + '\n```' : text;
+    const make = {
+      [ext]: () => text,
+      pdf: () => markdownToPdf({ title: a.title, markdown: asMd, subtitle: `Approx Workspace · version ${a.current_version}` }),
+      html: () => (a.kind === 'html' ? text : markdownToHtml({ title: a.title, markdown: asMd })),
+      txt: () => (a.kind === 'document' || a.kind === 'markdown' ? markdownToText({ title: a.title, markdown: text }) : text),
+      md: () => asMd,
+    };
+    if (a.kind === 'document' || a.kind === 'markdown') make.docx = () => markdownToDocx({ title: a.title, markdown: text });
+    if (a.kind === 'table') { make.xlsx = () => csvToXlsx(text, { title: a.title }); make.json = () => JSON.stringify(parseCsv(text), null, 2); }
+    return { ext, base, make };
+  };
+  r.get('/api/workspace/artifacts/:id/export', async (req, res, ctx, p, url) => {
     const u = requireUser(ctx);
     const a = await view(await ownArtifact(u.id, p.id));
-    const ext = a.kind === 'code' ? (LANG_EXT[a.language] || 'txt') : EXT[a.kind];
-    const name = a.title.replace(/[^\p{L}\p{N}_ -]/gu, '_').slice(0, 80) + '.' + ext;
-    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, 'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
-    res.end(a.content);
+    const { ext, base, make } = artifactFiles(a);
+    const want = url.searchParams.get('format') || ext;
+    if (!make[want]) throw bad(`This artifact downloads as ${Object.keys(make).join(', ')}`, 'bad_format');
+    sendFile(res, make[want](), `${base}.${want}`, want);
+  });
+  // Every artifact (current version) in one ZIP, with a PDF copy of each document and an Excel copy of each table.
+  r.get('/api/workspace/export.zip', async (req, res, ctx, p, url) => {
+    const u = requireUser(ctx);
+    await rateLimit(`wszip:${u.id}`, 10, 3600_000);
+    const pid = url.searchParams.get('project_id');
+    const list = await all(`SELECT * FROM artifacts WHERE user_id = ?${pid ? ' AND project_id = ?' : ''} ORDER BY updated_at DESC LIMIT 200`, ...(pid ? [u.id, pid] : [u.id]));
+    if (!list.length) throw notFound('There are no artifacts to download');
+    const files = []; const seen = new Set();
+    for (const row of list) {
+      const a = await view(row); const { ext, base, make } = artifactFiles(a);
+      let name = base; let k = 2; while (seen.has(name.toLowerCase())) name = `${base} (${k++})`; seen.add(name.toLowerCase());
+      files.push({ name: `${name}.${ext}`, data: make[ext]() });
+      if (make.docx) files.push({ name: `${name}.pdf`, data: make.pdf() });
+      if (make.xlsx) files.push({ name: `${name}.xlsx`, data: make.xlsx() });
+    }
+    sendFile(res, zip(files), `Approx workspace ${new Date().toISOString().slice(0, 10)}.zip`, 'zip');
   });
   r.delete('/api/workspace/artifacts/:id', async (req, res, ctx, p) => {
     const u = requireUser(ctx);

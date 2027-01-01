@@ -9,6 +9,8 @@ import { modeList, DEFAULT_MODE } from '../catalog.js';
 import { complete } from '../engine.js';
 import { maybeSummarize } from '../contextsummary.js';
 import { markdownToDocx } from '../docxexport.js';
+import { markdownToPdf, markdownToHtml, markdownToText, markdownTablesToXlsx, sendFile, zip } from '../docexport.js';
+const CHAT_FORMATS = ['md', 'json', 'docx', 'pdf', 'html', 'txt', 'xlsx', 'zip'];
 import { afterResponse } from '../maintenance.js';
 import { usageSummary } from '../quota.js';
 import crypto from 'node:crypto';
@@ -194,26 +196,30 @@ export function registerChatRoutes(r) {
     sendJson(res, 200, { feedback: { rating: f.rating || null, reported: !!f.reported } });
   });
 
-  // Export a conversation (owner only) as Markdown or JSON.
+  // Export a conversation (owner only): Markdown, JSON, Word, PDF, HTML, text, Excel (its tables) or a ZIP of all of them.
   r.get('/api/chats/:id/export', async (req, res, ctx, p, url) => {
     const u = requireUser(ctx);
     const c = await ownChat(u.id, p.id);
     const msgs = await all("SELECT role, content, model_id, mode, created_at FROM messages WHERE chat_id = ? AND user_id = ? AND role != 'system' AND status NOT LIKE 'replaced:%' ORDER BY created_at", c.id, u.id);
-    const fmt = ['json', 'docx'].includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'md';
+    const fmt = CHAT_FORMATS.includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'md';
     const safe = (c.title || 'conversation').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'conversation';
-    if (fmt === 'json') {
-      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safe)}.json"`);
-      return sendJson(res, 200, { title: c.title, exported_at: new Date().toISOString(), messages: msgs });
-    }
-    const md = [`# ${c.title || 'Conversation'}`, '', `_Exported from Approx AI on ${new Date().toISOString().slice(0, 10)}_`, '']
+    const title = c.title || 'Conversation';
+    const json = () => JSON.stringify({ title: c.title, exported_at: new Date().toISOString(), messages: msgs }, null, 2);
+    const md = [`# ${title}`, '', `_Exported from Approx AI on ${new Date().toISOString().slice(0, 10)}_`, '']
       .concat(msgs.flatMap((m) => [`## ${m.role === 'user' ? 'You' : `Approx AI${m.model_id ? ` (${m.model_id})` : ''}`}`, '', m.content, ''])).join('\n');
-    if (fmt === 'docx') {
-      const file = markdownToDocx({ title: c.title || 'Conversation', markdown: md });
-      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename="${encodeURIComponent(safe)}.docx"`, 'Content-Length': file.length, 'Cache-Control': 'no-store' });
-      return res.end(file);
+    const body = md.split('\n').slice(4).join('\n');   // without the title lines (PDF / HTML / TXT print the title themselves)
+    const sub = `Exported from Approx AI on ${new Date().toISOString().slice(0, 10)}`;
+    const make = {
+      md: () => md, json, docx: () => markdownToDocx({ title, markdown: md }),
+      pdf: () => markdownToPdf({ title, markdown: body, subtitle: sub }), html: () => markdownToHtml({ title, markdown: `_${sub}_\n\n${body}` }),
+      txt: () => markdownToText({ title, markdown: `${sub}\n\n${body}` }),
+      xlsx: () => { const x = markdownTablesToXlsx(md, { title: 'Tables' }); if (!x) throw bad('This conversation has no tables to put in a spreadsheet', 'no_tables'); return x; },
+    };
+    if (fmt === 'zip') {
+      const files = ['md', 'pdf', 'docx', 'html', 'txt', 'json'].map((e) => ({ name: `${safe}.${e}`, data: make[e]() }));
+      return sendFile(res, zip(files), `${safe}.zip`, 'zip');
     }
-    res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="${encodeURIComponent(safe)}.md"`, 'Cache-Control': 'no-store' });
-    res.end(md);
+    return sendFile(res, make[fmt](), `${safe}.${fmt}`, fmt);
   });
 
   r.patch('/api/chats/:id', async (req, res, ctx, p) => {
