@@ -10,51 +10,55 @@ export const STT_MAX_BYTES = 3_500_000;   // under the 4.5 MB serverless request
 export const AUDIO_TYPES = new Set(['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/aac', 'audio/flac', 'audio/x-m4a']);
 const NO_SPEECH = '[[NO_SPEECH]]';
 
+// Models are tried in this order. gemini-2.5-* were retired by the provider (404 "no longer available to new users",
+// verified 1 Jan 2027); gemini-3.5-flash-lite transcribed the self-test sentence correctly in about 1 s.
+export const STT_DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
+const ATTEMPT_MS = 20_000;    // one model
+const DEADLINE_MS = 45_000;   // all models together: well under the 60 s function limit, so the person gets an answer
+
 export function sttBackend() {
   const key = env('STT_KEY', env('GAGA_API_KEY', env('GEMINI_API_KEY')));
   if (!key) return null;
   return { url: env('STT_URL', 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, ''), key,
-    models: [...new Set([env('STT_MODEL'), 'gemini-flash-lite-latest', 'gemini-2.5-flash'].filter(Boolean))] };
+    models: [...new Set([env('STT_MODEL'), ...STT_DEFAULT_MODELS].filter(Boolean))] };
 }
 
 const reason = (status, body) => {
   if (status === 429) return 'The speech service is at its usage limit right now. Please try again in a minute.';
-  if (status === 401 || status === 403) return 'The speech service refused the server credentials.';
-  if (status === 404) return 'The configured speech model is not available.';
-  if (status === 400 && /audio|mime|format|unsupported/i.test(body)) return 'The speech service could not read this audio format.';
+  if (status === 401 || status === 403) return 'The speech service refused the server credentials. An administrator needs to check the speech key.';
+  if (status === 404) return 'The speech model configured on the server is no longer available. An administrator needs to update it.';
+  if (status === 400 && /audio|mime|format|unsupported/i.test(body)) return 'The speech service could not read this audio format. Please record again.';
+  if (status === 400) return 'The speech service rejected the server\'s request (a server configuration problem, not your recording). Please try again later.';
+  if (status >= 500) return 'The speech service had a temporary problem. Please retry.';
   return `The speech service failed (HTTP ${status}).`;
 };
 
-/** @returns {Promise<{text: string}>} */
+/** @returns {Promise<{text: string, model: string}>} */
 export async function transcribe(audio, mime, { language = 'auto', signal, names = [] } = {}) {
   const be = sttBackend();
   if (!be) throw new HttpError(503, 'voice_unavailable', 'Voice transcription is not configured on this server.');
   if (!audio?.length) throw new HttpError(400, 'empty_audio', 'The recording is empty.');
+  const deadline = Date.now() + DEADLINE_MS;
   const errs = [];
   for (const model of be.models) {
-    try { return await once(be, model, audio, mime, language, signal, names); } catch (e) {
+    const left = deadline - Date.now();
+    if (left < 3000) break;
+    try { return { ...(await once1(be, model, audio, mime, language, signal, names, Math.min(ATTEMPT_MS, left))), model }; } catch (e) {
       errs.push(e);
-      if (!(e instanceof HttpError) || !/^(429|404)$/.test(String(e.extra?.upstream_status))) throw e;
+      const st = e instanceof HttpError ? e.extra?.upstream_status : null;
+      // Every failure is logged with the provider's sanitised reason, so the real cause is never hidden again.
+      console.error(JSON.stringify({ event: 'stt_failed', model, status: st ?? e.status ?? null, code: e.code || null, detail: e.extra?.upstream_detail || e.message }));
+      // Another model can help with a retired model, a quota limit, a request this model rejects or a provider outage.
+      // Bad credentials, no speech, a cancelled request or a timeout are not retried (no duplicate long waits).
+      if (signal?.aborted || !(st === 400 || st === 404 || st === 429 || st >= 500)) throw e;
     }
   }
-  throw errs.find((e) => e.extra?.upstream_status === 429) || errs[errs.length - 1];
+  throw errs.find((e) => e.extra?.upstream_status === 429) || errs[errs.length - 1]
+    || new HttpError(504, 'transcription_timeout', 'Transcription took too long. Please try a shorter recording.');
 }
 
-// Models that reject a thinking budget of 0 (they must think) are remembered and asked without it from then on.
-const mustThink = new Set();
-
-async function once(be, model, audio, mime, language, signal, names = []) {
-  try { return await once1(be, model, audio, mime, language, signal, names, !mustThink.has(model)); } catch (e) {
-    if (!mustThink.has(model) && e instanceof HttpError && e.extra?.upstream_status === 400 && /thinking/i.test(String(e.extra?.upstream_detail || ''))) {
-      mustThink.add(model);
-      return once1(be, model, audio, mime, language, signal, names, false);
-    }
-    throw e;
-  }
-}
-
-async function once1(be, model, audio, mime, language, signal, names, noThinking) {
-  const timeout = AbortSignal.timeout(45_000);
+async function once1(be, model, audio, mime, language, signal, names, ms) {
+  const timeout = AbortSignal.timeout(ms);
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const lang = language === 'ur' ? ' The speech is most likely Urdu; write Urdu in Urdu script.' : language === 'en' ? ' The speech is most likely English.' : '';
   const hint = names.length ? ` Names that may be spoken (spell them exactly like this when you hear them): ${names.slice(0, 20).join(', ')}.` : '';
@@ -64,8 +68,9 @@ async function once1(be, model, audio, mime, language, signal, names, noThinking
     r = await fetch(`${be.url}/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', signal: sig,
       headers: { 'content-type': 'application/json', 'x-goog-api-key': be.key },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: instruction }, { inline_data: { mime_type: mime, data: Buffer.from(audio).toString('base64') } }] }],
-        // Transcription needs no reasoning: with thinking off the answer starts at once (a large part of the wait).
-        generationConfig: { temperature: 0, maxOutputTokens: 8192, ...(noThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}) } }) });
+        // No thinkingConfig: current models only run with thinking, and a budget of 0 is rejected with a bare
+        // HTTP 400 "invalid argument" (the cause of the Jan 2027 voice failures).
+        generationConfig: { temperature: 0, maxOutputTokens: 8192 } }) });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new HttpError(504, 'transcription_timeout', timeout.aborted ? 'Transcription took too long. Please try a shorter recording.' : 'Could not reach the speech service.');

@@ -37,22 +37,40 @@ test('transcribes a recording: the audio and MIME type reach the speech model wi
   assert.ok(!JSON.stringify(r.data).includes('stt-test-key'), 'the key never reaches the client');
 });
 
-test('speed: thinking is turned off for transcription; a model that must think is asked again without it', async () => {
+test('no thinking budget is sent: current models reject thinkingBudget 0 with a bare HTTP 400 (Jan 2027 root cause)', async () => {
   const u = await makeUser(); seen.length = 0;
-  let r = await send(u.token);
+  const r = await send(u.token);
   assert.equal(r.status, 200);
-  assert.deepEqual(seen[0].body.generationConfig.thinkingConfig, { thinkingBudget: 0 });
-  process.env.STT_MODEL = 'think-model'; seen.length = 0;
+  assert.equal(seen[0].body.generationConfig.thinkingConfig, undefined);
+  assert.equal(seen[0].body.generationConfig.temperature, 0);
+});
+
+test('the exact production failure: a bare 400 "invalid argument" from one model falls through to the next; the person gets the transcript', async () => {
+  const u = await makeUser(); seen.length = 0;
   const prev = answer;
-  answer = () => (seen[seen.length - 1].body.generationConfig.thinkingConfig
-    ? { status: 400, body: { error: { message: 'Budget 0 is invalid. This model only works in thinking mode.' } } }
-    : { status: 200, body: { candidates: [{ content: { parts: [{ text: 'Thought about it.' }] } }] } });
-  r = await send(u.token);
-  assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.text, 'Thought about it.');
-  assert.equal(seen.length, 2, 'asked once with thinking off, once without');
-  seen.length = 0; r = await send(u.token);
-  assert.equal(seen.length, 1, 'remembered: no second wasted call'); assert.equal(seen[0].body.generationConfig.thinkingConfig, undefined);
-  answer = prev; process.env.STT_MODEL = 'audio-model-a';
+  answer = (url) => url.includes('audio-model-a') ? { status: 400, body: { error: { code: 400, message: 'Request contains an invalid argument.', status: 'INVALID_ARGUMENT' } } }
+    : { status: 200, body: { candidates: [{ content: { parts: [{ text: 'Recovered on the next model.' }] } }] } };
+  try {
+    const r = await send(u.token);
+    assert.equal(r.status, 200, JSON.stringify(r.data)); assert.equal(r.data.text, 'Recovered on the next model.');
+    assert.match(seen[1].url, /\/models\/gemini-3\.5-flash-lite:generateContent$/, 'current default model, not a retired 2.5 model');
+  } finally { answer = prev; }
+});
+
+test('every model failing: a specific reason, never a generic "HTTP 400"; a retired model says so; bad credentials are not retried', async () => {
+  const u = await makeUser(); const prev = answer;
+  try {
+    answer = () => ({ status: 400, body: { error: { message: 'Request contains an invalid argument.' } } });
+    seen.length = 0; let r = await send(u.token);
+    assert.equal(r.status, 502); assert.doesNotMatch(r.data.error.message, /HTTP 400/);
+    assert.match(r.data.error.message, /configuration problem, not your recording/);
+    assert.equal(seen.length, 3, 'each configured model is asked exactly once (no retry loop)');
+    answer = () => ({ status: 404, body: { error: { message: 'This model is no longer available to new users.' } } });
+    r = await send(u.token); assert.match(r.data.error.message, /no longer available/);
+    answer = () => ({ status: 403, body: { error: { message: 'denied' } } });
+    seen.length = 0; r = await send(u.token);
+    assert.equal(r.status, 502); assert.equal(seen.length, 1, 'bad credentials: no pointless retries');
+  } finally { answer = prev; }
 });
 
 test('no speech → 422 no_speech (no invented text); provider errors → clear message, no key leak', async () => {
