@@ -1,5 +1,5 @@
 {
- "note": "Approx AI version registry. One record per version: commit, Vercel deployment, status and every health-gate result. Statuses: candidate \u2192 active \u2192 retired (kept for rollback, never deleted), or failed / rolled_back. Updated with scripts/release/bluegreen.mjs record.",
+ "note": "Approx AI version registry. One record per version: commit, Vercel deployment, status and every health-gate result. Statuses: candidate → active → retired (kept for rollback, never deleted), or failed / rolled_back. Updated with scripts/release/bluegreen.mjs record.",
  "project": "prj_cbiZFEFan0GcWvmhSsRftMhyX09G",
  "domain": "approx-ai.vercel.app",
  "versions": [
@@ -7,7 +7,7 @@
    "version": 1,
    "commit": "c220dd2439324e29caf967cb0e27bf8770f84d30",
    "deployment": "dpl_GwZ3VxwmdNNL6wPZynGdxBKnE9Hq",
-   "status": "active",
+   "status": "retired",
    "since": "2026-12-27",
    "notes": "Latest approved release (Dec 19 UI, maintenance notify control, questions, winter). Live before the version system existed, so it serves no /version.json. 1 Jan 2027: a production redeploy of the same build (rehearsal) took the domain although auto-assign had been turned off; identical code and settings.",
    "gates": [
@@ -47,16 +47,37 @@
    ],
    "previous_deployments": [
     "dpl_6qMuvRpV45Lf7vXBDZeZTcfq1JgW"
-   ]
+   ],
+   "retired_at": "2027-01-01T19:53:29.471Z"
   },
   {
    "version": 2,
-   "commit": null,
-   "deployment": null,
-   "status": "candidate",
-   "since": null,
+   "commit": "33616808de858e581a5ffbce07876854825344d5",
+   "deployment": "dpl_9ovwTuFEPdHFnvpHFNPAyJKYgUjW",
+   "status": "active",
+   "since": "2027-01-01T19:53:29.471Z",
    "notes": "Version 1 + voice fix (9518a2e) + release system (5c4f7c6). Commit filled in when staged.",
-   "gates": []
+   "gates": [
+    {
+     "at": "2027-01-01T19:53:29.471Z",
+     "target": "approx-ai.vercel.app (dpl_9ovwTuFEPdHFnvpHFNPAyJKYgUjW)",
+     "passed": true,
+     "source": "live checks after deploy, read-only",
+     "checks": [
+      "version 2 served at /version.json",
+      "application PASS",
+      "static assets PASS",
+      "api PASS",
+      "database PASS",
+      "ai PASS (health probe)",
+      "maintenance gate PASS (off)",
+      "authentication PASS (401)",
+      "speech self-test PASS (word match 1, 725 ms)",
+      "runtime errors: none in 15 min",
+      "file exporters DOCX/PPTX/PDF: real files opened with python-docx/python-pptx/pypdf (local, same code)"
+     ]
+    }
+   ]
   }
  ]
 }
