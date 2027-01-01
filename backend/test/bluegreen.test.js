@@ -21,6 +21,7 @@ async function fakeApp(opts = {}) {
     if (req.url === '/styles.css') { res.writeHead(200); return res.end('x'.repeat(2000)); }
     if (req.url === '/api/health') return json(brokenLive ? 503 : 200, { status: brokenLive ? 'degraded' : 'ok', database: opts.dbDown || brokenLive ? 'error' : 'ok', foreign_keys: 'on',
       auth_configured: !opts.noAuth, fallback: { ok: !opts.aiDown, serving: !opts.aiDown, latency_ms: 12 } });
+    if (req.url === '/version.json') return opts.version ? json(200, { version: opts.version }) : json(404, {});
     if (req.url === '/api/maintenance') return json(200, { on: Boolean(opts.maintenance) });
     if (req.url === '/api/chats') return json(opts.openChats ? 200 : opts.maintenance ? 503 : 401, {});
     res.writeHead(404); res.end();
@@ -193,4 +194,47 @@ test('canary is refused: no fake percentages on the Hobby plan', async () => {
     const r = await w.run(['canary']);
     assert.equal(r.code, 1); assert.match(r.out, /Rolling Releases need the Pro plan/); assert.deepEqual(w.st.calls, []);
   } finally { w.close(); }
+});
+
+test('gate: Green must serve the expected version number at /version.json', async () => {
+  const w = await world({ green: { version: 2 } });
+  try {
+    const ok = await w.run(['gate', '--deployment', 'dpl_green', '--version', '2']);
+    assert.equal(ok.code, 0, ok.out); assert.match(ok.out, /ok {3}version:/);
+    const bad = await w.run(['gate', '--deployment', 'dpl_green', '--version', '3']);
+    assert.equal(bad.code, 1); assert.match(bad.out, /FAIL version/);
+  } finally { w.close(); }
+});
+
+test('version registry: numbers are consecutive; active needs a deployment and a passing gate; the old active is retired, not deleted', async () => {
+  const fs = await import('node:fs'); const os = await import('node:os');
+  const { record } = await import(SCRIPT);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'approx-ver-')); const file = path.join(dir, 'versions.json');
+  fs.writeFileSync(file, JSON.stringify({ versions: [{ version: 1, commit: 'a', deployment: 'dpl_v1', status: 'active', gates: [{ passed: true }] }] }));
+  assert.throws(() => record({ version: '3' }, file), /next version number is 2/);
+  record({ version: '2', commit: 'b' }, file);
+  assert.throws(() => record({ version: '2', status: 'active' }, file), /no deployment/);
+  record({ version: '2', deployment: 'dpl_v2' }, file);
+  assert.throws(() => record({ version: '2', status: 'active' }, file), /no passing health gate/);
+  const failed = path.join(dir, 'g1.json'); fs.writeFileSync(failed, JSON.stringify({ passed: false, checks: ['database FAIL'] }));
+  record({ version: '2', gate: failed }, file);
+  assert.throws(() => record({ version: '2', status: 'active' }, file), /no passing health gate/);
+  const passed = path.join(dir, 'g2.json'); fs.writeFileSync(passed, JSON.stringify({ passed: true, checks: ['all ok'] }));
+  record({ version: '2', gate: passed }, file);
+  record({ version: '2', status: 'active' }, file);
+  const reg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(reg.versions.map((v) => [v.version, v.status]), [[1, 'retired'], [2, 'active']]);
+  assert.equal(reg.versions[0].deployment, 'dpl_v1', 'the retired version keeps its deployment for rollback');
+  assert.equal(reg.versions[1].gates.length, 2, 'failed and passed gates are both kept in the history');
+  assert.throws(() => record({ version: '2', status: 'live' }, file), /--status must be one of/);
+});
+
+test('the repository registry is valid: exactly one active version, consecutive numbers, and web/version.json names a registered version', async () => {
+  const fs = await import('node:fs');
+  const root = path.resolve(path.dirname(SCRIPT), '../..');
+  const reg = JSON.parse(fs.readFileSync(path.join(root, 'docs/deployment/versions.json'), 'utf8'));
+  assert.equal(reg.versions.filter((v) => v.status === 'active').length, 1);
+  reg.versions.forEach((v, i) => assert.equal(v.version, i + 1));
+  const served = JSON.parse(fs.readFileSync(path.join(root, 'web/version.json'), 'utf8'));
+  assert.ok(reg.versions.some((v) => v.version === served.version));
 });

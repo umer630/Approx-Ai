@@ -1,0 +1,5 @@
+{
+ "version": 2,
+ "label": "Version 2",
+ "changes": ["Voice: speech-to-text HTTP 400 fixed (no thinking budget, current models, bounded fallback)", "Release system: staged Green, health gate, verified promote, one-shot rollback"]
+}

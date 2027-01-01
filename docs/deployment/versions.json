@@ -1,0 +1,28 @@
+{
+ "note": "Approx AI version registry. One record per version: commit, Vercel deployment, status and every health-gate result. Statuses: candidate → active → retired (kept for rollback, never deleted), or failed / rolled_back. Updated with scripts/release/bluegreen.mjs record.",
+ "project": "prj_cbiZFEFan0GcWvmhSsRftMhyX09G",
+ "domain": "approx-ai.vercel.app",
+ "versions": [
+  {
+   "version": 1,
+   "commit": "c220dd2439324e29caf967cb0e27bf8770f84d30",
+   "deployment": "dpl_6qMuvRpV45Lf7vXBDZeZTcfq1JgW",
+   "status": "active",
+   "since": "2026-12-27",
+   "notes": "Latest approved release (Dec 19 UI, maintenance notify control, questions, winter). Live before the version system existed, so it serves no /version.json.",
+   "gates": [
+    { "at": "2027-01-01T17:20:00Z", "target": "approx-ai.vercel.app", "passed": true, "source": "bluegreen.mjs appChecks, read-only",
+      "checks": ["application ok", "static assets ok", "api ok", "database ok", "ai ok (cached health probe)", "maintenance gate ok", "authentication ok (401)"] }
+   ]
+  },
+  {
+   "version": 2,
+   "commit": null,
+   "deployment": null,
+   "status": "candidate",
+   "since": null,
+   "notes": "Version 1 + voice fix (9518a2e) + release system (5c4f7c6). Commit filled in when staged.",
+   "gates": []
+  }
+ ]
+}

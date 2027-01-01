@@ -107,7 +107,7 @@ export async function appChecks(base, { bypass = true } = {}) {
   return checks;
 }
 
-export async function gate(id, { sha } = {}) {
+export async function gate(id, { sha, version } = {}) {
   const d = await deployment(id);
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail });
@@ -116,7 +116,13 @@ export async function gate(id, { sha } = {}) {
   add('production build', d.target === 'production',
     d.target === 'production' ? 'built with the production settings (promote will not rebuild it)' : `target is ${d.target || 'preview'}: promoting a preview rebuilds it, so the tested build would not be the one that goes live`);
   if (sha) add('commit', commit && commit.startsWith(sha), `deployment commit ${commit ? commit.slice(0, 12) : 'unknown'}, expected ${sha.slice(0, 12)}`);
-  if (d.readyState === 'READY') checks.push(...await appChecks(`${SCHEME}://${d.url}`));
+  if (d.readyState === 'READY') {
+    checks.push(...await appChecks(`${SCHEME}://${d.url}`));
+    if (version) {
+      const v = await probe(`${SCHEME}://${d.url}`, '/version.json');
+      add('version', v.status === 200 && v.json?.version === Number(version), `/version.json answered ${v.status}, version ${v.json?.version ?? 'missing'}, expected ${version}`);
+    }
+  }
   return { deployment: { id: d.id || d.uid || id, url: d.url, commit, target: d.target || 'preview', created: d.createdAt || d.created }, checks, passed: checks.every((c) => c.ok) };
 }
 
@@ -212,6 +218,37 @@ export async function auto() {
   return promote({ green: cand.uid, expectCurrent: live, sha: cand.meta?.githubCommitSha });
 }
 
+// ---- version registry (docs/deployment/versions.json) ----
+const STATUSES = new Set(['candidate', 'active', 'retired', 'failed', 'rolled_back']);
+/** Records one event for a version: --version N [--commit sha] [--deployment dpl_] [--status s] [--gate gate.json].
+ * Making a version active retires the previous active one (kept for rollback, never deleted). */
+export function record(a, file = env.VERSIONS_FILE || new URL('../../docs/deployment/versions.json', import.meta.url)) {
+  const n = Number(a.version);
+  if (!Number.isInteger(n) || n < 1) throw new Stop('--version must be a positive whole number');
+  if (a.status && !STATUSES.has(a.status)) throw new Stop(`--status must be one of ${[...STATUSES].join(', ')}`);
+  const reg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let v = reg.versions.find((x) => x.version === n);
+  if (!v) {
+    const top = Math.max(0, ...reg.versions.map((x) => x.version));
+    if (n !== top + 1) throw new Stop(`the next version number is ${top + 1}, not ${n}`);
+    v = { version: n, commit: null, deployment: null, status: 'candidate', since: null, notes: a.notes || '', gates: [] }; reg.versions.push(v);
+  }
+  if (a.commit) v.commit = a.commit;
+  if (a.deployment) v.deployment = a.deployment;
+  if (a.gate) { const g = JSON.parse(fs.readFileSync(a.gate, 'utf8')); v.gates.push({ at: new Date().toISOString(), ...g }); }
+  if (a.status) {
+    if (a.status === 'active') {
+      if (!v.deployment) throw new Stop(`version ${n} has no deployment recorded`);
+      if (!v.gates.some((g) => g.passed)) throw new Stop(`version ${n} has no passing health gate recorded; it cannot become active`);
+      for (const o of reg.versions) if (o !== v && o.status === 'active') { o.status = 'retired'; o.retired_at = new Date().toISOString(); }
+    }
+    v.status = a.status; if (a.status === 'active') v.since = new Date().toISOString();
+  }
+  fs.writeFileSync(file, JSON.stringify(reg, null, 1) + '\n');
+  say(`version ${n}: ${v.status}${v.deployment ? ` (${v.deployment})` : ''}`);
+  return v;
+}
+
 function args(argv) {
   const o = {};
   for (let i = 0; i < argv.length; i++) if (argv[i].startsWith('--')) o[argv[i].slice(2)] = argv[i + 1]?.startsWith('--') ? true : argv[++i];
@@ -222,12 +259,13 @@ export async function main(argv) {
   const [cmd, ...rest] = argv; const a = args(rest);
   switch (cmd) {
     case 'status': return status();
-    case 'gate': { if (!a.deployment) throw new Stop('--deployment is required'); const g = await gate(a.deployment, { sha: a.sha }); report(`Green ${a.deployment} gate`, g); if (!g.passed) throw new Stop('Gate failed.'); return g; }
+    case 'gate': { if (!a.deployment) throw new Stop('--deployment is required'); const g = await gate(a.deployment, { sha: a.sha, version: a.version }); report(`Green ${a.deployment} gate`, g); if (!g.passed) throw new Stop('Gate failed.'); return g; }
     case 'promote': return promote({ green: a.deployment, expectCurrent: a['expect-current'], sha: a.sha });
     case 'rollback': return rollback({ to: a.deployment, reason: a.reason });
     case 'auto': return auto();
+    case 'record': return record(a);
     case 'canary': throw new Stop('Canary / percentage rollout is not supported: Vercel Rolling Releases need the Pro plan, and this project is on Hobby. No percentage was applied.');
-    default: throw new Stop('usage: bluegreen.mjs status | gate | promote | rollback | auto | canary');
+    default: throw new Stop('usage: bluegreen.mjs status | gate | promote | rollback | auto | record | canary');
   }
 }
 

@@ -64,3 +64,23 @@ stops. It never retries.
   - Green's URL is protected by Vercel Authentication, so without this secret the gate's HTTP checks get 401 and the
     gate fails, which is a safe failure.
   - Create it in Vercel → Project → Settings → Deployment Protection → Protection Bypass for Automation.
+
+## Versions (same URL, numbered releases)
+- Every build serves `/version.json` with its version number, so `https://approx-ai.vercel.app/version.json` shows
+  the ACTIVE version.
+- `docs/deployment/versions.json` records, for every version:
+  - commit and Vercel deployment;
+  - status: candidate → active → retired (kept for rollback, never deleted), or failed / rolled_back;
+  - every health-gate result.
+- `node scripts/release/bluegreen.mjs record --version N …` updates the registry.
+  - A version can become active only with a recorded deployment and a passing gate.
+  - Activating it retires the previous active version.
+
+## Staging without a Vercel token (owner decision pending)
+Vercel's documented ways to build a production deployment without the live domain:
+- `vercel deploy --prod --skip-domain`, which needs a CLI credential;
+- the project setting **Auto-assign Custom Production Domains = off**. With it off, a production build, including
+  one created by the existing Vercel connector, is staged instead of going live, and promote assigns the domain.
+
+Preview deployments cannot stand in for Green: they are kept off the production database and have no AI key, so
+database, sign-in and AI checks cannot run there. Promoting a preview also rebuilds it.
